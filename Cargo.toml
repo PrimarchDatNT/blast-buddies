@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+members = ["crates/sim", "crates/proto", "crates/server", "crates/client"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+bb-sim = { path = "crates/sim" }
+bb-proto = { path = "crates/proto" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+
+# The bot-match tests run whole rounds; unoptimised they take ~15 s.
+[profile.dev.package.bb-sim]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+
+[profile.release.package.bb-client]
+opt-level = "s"

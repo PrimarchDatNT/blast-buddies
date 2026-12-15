@@ -1,0 +1,1758 @@
+//! Canvas drawing of a game state, seen from above at a slant: the floor
+//! is the simulation's square grid, and blocks, bombs and heroes stand up
+//! from it showing their top and front. Everything is vector shapes with
+//! ink outlines, no images.
+//!
+//! Coordinates are game pixels (GAME_W × GAME_H); `draw` scales them to the
+//! canvas, whose backing store follows its on-screen size.
+
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+use bb_sim::monsters::{STOMP_TICKS, stomp_cells};
+use bb_sim::{
+    Act, BOSS_LIVES, BOSS_OWNER, BOSS_ROUND_TICKS, CELLS, COUNTDOWN_TICKS, Dir, FLAME_CENTER, FLAME_H, FLAME_TICKS, FLAME_V, H, Item, Kind, Mode, Monster, Phase,
+    ROUND_TICKS, State, TICK_HZ, TILE, TRAP_TICKS, Tile, W,
+};
+use wasm_bindgen::JsCast;
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
+
+use crate::heroes::{self, Arms, Eyes, Pose, teardrop};
+use crate::monsters;
+use crate::style::*;
+
+/// Size of a floor tile.
+const T: f64 = 48.0;
+pub const HUD: f64 = 72.0;
+/// Space between the board and the edges of the picture.
+const MARGIN: f64 = 30.0;
+/// Screen position of the board's top-left corner.
+const OX: f64 = MARGIN;
+const OY: f64 = HUD + MARGIN;
+pub const GAME_W: u32 = (2.0 * MARGIN) as u32 + W as u32 * T as u32;
+pub const GAME_H: u32 = (HUD + 2.0 * MARGIN) as u32 + H as u32 * T as u32;
+/// Thickness of the slab the board sits on.
+const SLAB: f64 = 10.0;
+const WALL_H: f64 = 19.0;
+const CRATE_H: f64 = 15.0;
+/// How far below a hero's centre its feet are drawn.
+const FEET: f64 = 2.0;
+/// Outline width of the scenery.
+const LW: f64 = 2.6;
+const SHADOW: &str = "rgba(42,37,33,0.2)";
+/// How far below the cell's centre a bomb rests, so it sits in its cell.
+const BOMB_DROP: f64 = 4.0;
+
+const BREAK_MS: f64 = 420.0;
+const DEATH_MS: f64 = 2300.0;
+const PLACE_MS: f64 = 220.0;
+const SPARKLE_MS: f64 = 380.0;
+/// How long a bomb the boss throws takes to fall.
+const DROP_MS: f64 = 380.0;
+const DROP_HEIGHT: f64 = 260.0;
+
+pub struct View<'a> {
+    pub st: &'a State,
+    pub me: Option<usize>,
+    pub names: &'a [String],
+    /// Per-player offsets in tiles that smooth out prediction corrections.
+    pub offsets: &'a [(f64, f64)],
+    pub time: f64,
+    pub ping: Option<f64>,
+    pub hint: Option<&'a str>,
+}
+
+/// An offscreen canvas the size of the game's.
+pub struct Layer {
+    canvas: HtmlCanvasElement,
+    ctx: CanvasRenderingContext2d,
+}
+
+impl Layer {
+    fn new(doc: &web_sys::Document) -> Option<Layer> {
+        let canvas: HtmlCanvasElement = doc.create_element("canvas").ok()?.dyn_into().ok()?;
+        let ctx = canvas.get_context("2d").ok()??.dyn_into().ok()?;
+        Some(Layer { canvas, ctx })
+    }
+
+    /// Matches the size of `ctx`'s canvas; returns that size.
+    fn fit(&self, ctx: &CanvasRenderingContext2d) -> (u32, u32) {
+        let (w, h) = ctx.canvas().map_or((0, 0), |c| (c.width(), c.height()));
+        if self.canvas.width() != w || self.canvas.height() != h {
+            self.canvas.set_width(w);
+            self.canvas.set_height(h);
+        }
+        (w, h)
+    }
+}
+
+/// An offscreen copy of the scenery that does not change during a round,
+/// so each frame starts from one image instead of redrawing it.
+pub struct Layers {
+    ground: Layer,
+    /// Theme and pixel size, as last drawn.
+    ground_key: Option<(usize, u32, u32)>,
+}
+
+impl Layers {
+    pub fn new(doc: &web_sys::Document) -> Option<Layers> {
+        Some(Layers { ground: Layer::new(doc)?, ground_key: None })
+    }
+
+    /// Lays the backdrop and board onto `ctx`, redrawing them only when the
+    /// theme or the canvas size changed.
+    fn paint_ground(&mut self, ctx: &CanvasRenderingContext2d, kind: usize, zoom: f64) {
+        let (w, h) = self.ground.fit(ctx);
+        let key = (kind, w, h);
+        if self.ground_key != Some(key) {
+            let g = &self.ground.ctx;
+            let _ = g.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+            g.clear_rect(0.0, 0.0, w as f64, h as f64);
+            draw_ground(g, kind, zoom);
+            self.ground_key = Some(key);
+        }
+        ctx.save();
+        let _ = ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+        let _ = ctx.draw_image_with_html_canvas_element(&self.ground.canvas, 0.0, 0.0);
+        ctx.restore();
+    }
+}
+
+fn draw_ground(ctx: &CanvasRenderingContext2d, kind: usize, zoom: f64) {
+    begin(ctx, zoom);
+    draw_backdrop(ctx);
+    draw_board(ctx, &THEMES[kind], kind);
+}
+
+fn ground(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usize, zoom: f64) {
+    match layers {
+        Some(l) => l.paint_ground(ctx, kind, zoom),
+        None => draw_ground(ctx, kind, zoom),
+    }
+}
+
+pub fn units_to_tiles(u: i32) -> f64 {
+    u as f64 / TILE as f64
+}
+
+/// The screen point of a floor point in grid space.
+fn pos(gx: f64, gy: f64) -> (f64, f64) {
+    (OX + gx * T, OY + gy * T)
+}
+
+/// A point `z` px above the floor.
+fn pos3(gx: f64, gy: f64, z: f64) -> (f64, f64) {
+    let (x, y) = pos(gx, gy);
+    (x, y - z)
+}
+
+fn cell_grid(c: usize) -> (i32, i32) {
+    (c as i32 % W, c as i32 / W)
+}
+
+fn cell_center(c: usize) -> (f64, f64) {
+    let (tx, ty) = cell_grid(c);
+    (tx as f64 + 0.5, ty as f64 + 0.5)
+}
+
+/// A stable pseudo-random number per cell, for variations.
+fn cell_hash(c: usize, salt: u32) -> u32 {
+    let mut h = (c as u32).wrapping_mul(0x9E37_79B1) ^ salt.wrapping_mul(0x85EB_CA77);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    h
+}
+
+// ---------------------------------------------------------------- effects
+
+struct Death {
+    player: usize,
+    hero: usize,
+    gx: f64,
+    gy: f64,
+    start: f64,
+}
+
+/// Animations the simulation has no state for (a crate breaking, a hero
+/// fading out), started by comparing each frame's state with the last.
+#[derive(Default)]
+pub struct Fx {
+    tick: u32,
+    tiles: Vec<Tile>,
+    items: Vec<Option<Item>>,
+    alive: Vec<bool>,
+    bombs: Vec<u32>,
+    breaks: Vec<(usize, f64)>,
+    deaths: Vec<Death>,
+    placed: Vec<f64>,
+    sparkles: Vec<(f64, f64, f64)>,
+    /// Bombs the boss threw and when they appeared.
+    drops: Vec<(u32, f64)>,
+}
+
+impl Fx {
+    pub fn update(&mut self, st: &State, now: f64) {
+        let fresh = self.tiles.len() != st.tiles.len() || st.tick < self.tick || self.alive.len() != st.players.len();
+        if fresh {
+            self.breaks.clear();
+            self.deaths.clear();
+            self.sparkles.clear();
+            self.drops.clear();
+            self.placed = vec![f64::MIN; st.players.len()];
+        } else {
+            for c in 0..CELLS {
+                if self.tiles[c] == Tile::Crate && st.tiles[c] == Tile::Floor {
+                    self.breaks.push((c, now));
+                }
+                if self.items[c].is_some() && st.items[c].is_none() && st.flames[c] == 0 {
+                    let (gx, gy) = cell_center(c);
+                    self.sparkles.push((gx, gy, now));
+                }
+            }
+            for (i, p) in st.players.iter().enumerate() {
+                if self.alive[i] && !p.alive {
+                    let (gx, gy) = (units_to_tiles(p.x), units_to_tiles(p.y));
+                    self.deaths.push(Death { player: i, hero: p.hero as usize, gx, gy, start: now });
+                }
+            }
+            for b in &st.bombs {
+                if self.bombs.contains(&b.id) {
+                    continue;
+                }
+                if b.owner == BOSS_OWNER {
+                    self.drops.push((b.id, now));
+                } else if let Some(t) = self.placed.get_mut(b.owner as usize) {
+                    *t = now;
+                }
+            }
+        }
+        self.tick = st.tick;
+        self.tiles.clone_from(&st.tiles);
+        self.items.clone_from(&st.items);
+        self.alive = st.players.iter().map(|p| p.alive).collect();
+        self.bombs = st.bombs.iter().map(|b| b.id).collect();
+        self.breaks.retain(|b| now - b.1 < BREAK_MS);
+        self.deaths.retain(|d| now - d.start < DEATH_MS && !st.players.get(d.player).is_some_and(|p| p.alive));
+        self.sparkles.retain(|s| now - s.2 < SPARKLE_MS);
+        self.drops.retain(|d| now - d.1 < DROP_MS);
+    }
+
+    /// How far (1 → 0) bomb `id` still has to fall.
+    fn falling(&self, id: u32, now: f64) -> f64 {
+        self.drops.iter().find(|d| d.0 == id).map_or(0.0, |d| (1.0 - (now - d.1) / DROP_MS).clamp(0.0, 1.0))
+    }
+}
+
+// ---------------------------------------------------------------- themes
+
+struct Theme {
+    /// Checkerboard floor colours.
+    floor: [&'static str; 2],
+    seam: &'static str,
+    /// The front of the slab.
+    side: &'static str,
+    /// The tinted footprint under the slab.
+    halo: &'static str,
+    /// Top and front faces, and a darker shade for details.
+    wall: [&'static str; 3],
+    crate_: [&'static str; 3],
+    /// Planks, ribbon or tape on the crates.
+    trim: &'static str,
+    decor: &'static str,
+}
+
+/// In `bb_sim::maps` theme order: meadow, frost, workshop, lava.
+const THEMES: [Theme; 4] = [
+    Theme {
+        floor: ["#d3ebb5", "#c2e09d"],
+        seam: "#a9cf85",
+        side: "#b38a57",
+        halo: "#9fd36f",
+        wall: ["#9fd36f", "#6cae47", "#4c8c31"],
+        crate_: ["#f2c879", "#d99f4c", "#b77a35"],
+        trim: "#93602a",
+        decor: "#5f9f3c",
+    },
+    Theme {
+        floor: ["#e1eefc", "#cbdff7"],
+        seam: "#adc8ec",
+        side: "#93b0da",
+        halo: "#93bdf0",
+        wall: ["#cfe5ff", "#8bb9ee", "#5e93d8"],
+        crate_: ["#d6c2fa", "#ae90ec", "#8a69d4"],
+        trim: "#e0453a",
+        decor: "#ffffff",
+    },
+    Theme {
+        floor: ["#f0ddb9", "#e3cba0"],
+        seam: "#cdb083",
+        side: "#b08b5b",
+        halo: "#f2c879",
+        wall: ["#dad5ce", "#a59d92", "#776f64"],
+        crate_: ["#ecc283", "#d29d55", "#ae7b3a"],
+        trim: "#f8e8c6",
+        decor: "#a88e66",
+    },
+    Theme {
+        floor: ["#f3d3b0", "#e8c093"],
+        seam: "#d39f72",
+        side: "#8c4b33",
+        halo: "#f59a5b",
+        wall: ["#8f8aa8", "#5f5a7e", "#403c5c"],
+        crate_: ["#e9b15c", "#c98636", "#9f6221"],
+        trim: "#5b3a2a",
+        decor: "#e0572f",
+    },
+];
+
+// ---------------------------------------------------------------- shapes
+
+/// A box on cells x0..x1 × y0..y1, raised `z` and `h` tall, with its top
+/// and front faces in `fill`.
+fn block(ctx: &CanvasRenderingContext2d, (x0, y0, x1, y1): (f64, f64, f64, f64), z: f64, h: f64, fill: [&str; 2]) {
+    let t = z + h;
+    let (l, r) = (OX + x0 * T, OX + x1 * T);
+    let (back, front) = (OY + y0 * T, OY + y1 * T);
+    ctx.set_fill_style_str(fill[0]);
+    ctx.fill_rect(l, back - t, r - l, front - back);
+    ctx.set_fill_style_str(fill[1]);
+    ctx.fill_rect(l, front - t, r - l, h);
+    // one outline: the silhouette and the edge between the faces
+    ctx.begin_path();
+    ctx.rect(l, back - t, r - l, front - back + h);
+    ctx.move_to(l, front - t);
+    ctx.line_to(r, front - t);
+    ctx.set_stroke_style_str(INK);
+    ctx.set_line_width(LW);
+    ctx.stroke();
+}
+
+/// A filled quad without outline, corners given in grid space and height.
+fn patch(ctx: &CanvasRenderingContext2d, pts: [(f64, f64, f64); 4], fill: &str) {
+    poly(ctx, &pts.map(|(gx, gy, z)| pos3(gx, gy, z)));
+    ctx.set_fill_style_str(fill);
+    ctx.fill();
+}
+
+/// Adds a floor-level ellipse to the current path.
+fn add_ellipse(ctx: &CanvasRenderingContext2d, x: f64, y: f64, rx: f64, ry: f64) {
+    ctx.move_to(x + rx, y);
+    let _ = ctx.ellipse(x, y, rx, ry, 0.0, 0.0, TAU);
+}
+
+/// Adds a floor rectangle (in grid space) to the current path.
+fn add_rect(ctx: &CanvasRenderingContext2d, x0: f64, y0: f64, x1: f64, y1: f64) {
+    ctx.rect(OX + x0 * T, OY + y0 * T, (x1 - x0) * T, (y1 - y0) * T);
+}
+
+/// Adds the shadow a box whose right side runs y0..y1 at x1 casts to its
+/// right, `reach` tiles long.
+fn add_block_shadow(ctx: &CanvasRenderingContext2d, x1: f64, y0: f64, y1: f64, reach: f64) {
+    let pts = [pos(x1, y0), pos(x1 + reach, y0 + reach * 0.6), pos(x1 + reach, y1), pos(x1, y1)];
+    ctx.move_to(pts[0].0, pts[0].1);
+    for p in &pts[1..] {
+        ctx.line_to(p.0, p.1);
+    }
+    ctx.close_path();
+}
+
+fn is_team_game(st: &State) -> bool {
+    st.players.iter().enumerate().any(|(i, p)| st.players[..i].iter().any(|q| q.team == p.team))
+}
+
+fn player_color(st: &State, i: usize, teams: bool) -> &'static str {
+    if teams { TEAM_COLORS[st.players[i].team as usize % 4] } else { PLAYER_COLORS[i % 8] }
+}
+
+fn player_grid(v: &View, i: usize) -> (f64, f64) {
+    let p = &v.st.players[i];
+    let o = v.offsets.get(i).copied().unwrap_or((0.0, 0.0));
+    (units_to_tiles(p.x) + o.0, units_to_tiles(p.y) + o.1)
+}
+
+// ---------------------------------------------------------------- items
+
+fn item_fill(item: Item) -> &'static str {
+    match item {
+        Item::BombUp => "#93bcf2",
+        Item::RangeUp => "#f4a091",
+        Item::SpeedUp => "#a9db8c",
+        Item::RangeMax => "#f6cd5f",
+        Item::Needle => "#bea6f0",
+    }
+}
+
+fn flame_glyph(ctx: &CanvasRenderingContext2d, x: f64, y: f64, s: f64, outer: &str) {
+    teardrop(ctx, (x, y + s * 0.3), s * 0.62, (x + s * 0.15, y - s));
+    inked(ctx, outer, 1.3);
+    teardrop(ctx, (x, y + s * 0.45), s * 0.32, (x + s * 0.08, y - s * 0.2));
+    ctx.set_fill_style_str(GOLD);
+    ctx.fill();
+}
+
+/// The picture of a power-up within radius `s` (badges and the HUD).
+fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, s: f64) {
+    match item {
+        Item::BombUp => {
+            let (bx, by) = (x - s * 0.12, y + s * 0.2);
+            line(ctx, (bx + s * 0.3, by - s * 0.5), (x + s * 0.55, y - s * 0.66), 1.3, INK);
+            circle(ctx, bx, by, s * 0.62);
+            inked(ctx, CHARCOAL, 1.2);
+            blob(ctx, "rgba(255,255,255,0.55)", bx - s * 0.22, by - s * 0.22, s * 0.16, s * 0.11);
+            star(ctx, x + s * 0.62, y - s * 0.74, s * 0.4, 5, ORANGE, 0.0);
+        }
+        Item::RangeUp => flame_glyph(ctx, x, y, s, ORANGE),
+        Item::SpeedUp => {
+            let pts = [(0.2, -1.0), (-0.55, 0.15), (-0.05, 0.15), (-0.25, 1.0), (0.55, -0.2), (0.05, -0.2)];
+            poly(ctx, &pts.map(|(px, py)| (x + px * s, y + py * s)));
+            inked(ctx, GOLD, 1.3);
+        }
+        Item::RangeMax => {
+            flame_glyph(ctx, x - s * 0.08, y + s * 0.06, s, "#e0604a");
+            star(ctx, x + s * 0.62, y - s * 0.62, s * 0.4, 5, PAPER, 1.1);
+        }
+        Item::Needle => {
+            let (a, b) = ((x - s * 0.75, y + s * 0.75), (x + s * 0.6, y - s * 0.6));
+            ctx.set_line_cap("round");
+            line(ctx, a, b, 3.4, INK);
+            line(ctx, a, b, 1.5, "#e8edf4");
+            ctx.begin_path();
+            ctx.move_to(b.0 - s * 0.1, b.1 + s * 0.1);
+            ctx.quadratic_curve_to(x + s * 1.05, y + s * 0.15, x + s * 0.15, y + s * 0.55);
+            ctx.set_stroke_style_str(RED_D);
+            ctx.set_line_width(1.2);
+            ctx.stroke();
+        }
+    }
+}
+
+/// A power-up badge with a hard ink shadow.
+fn draw_badge(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, r: f64) {
+    circle(ctx, x, y + 2.5, r);
+    ctx.set_fill_style_str(INK);
+    ctx.fill();
+    circle(ctx, x, y, r);
+    inked(ctx, item_fill(item), LW);
+    item_glyph(ctx, item, x, y, r * 0.64);
+}
+
+/// A soap bubble around a trapped hero.
+fn bubble(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, t: f64) {
+    let wob = (t / 160.0).sin() * 0.04;
+    let (rx, ry) = (r * (1.0 + wob), r * (1.0 - wob));
+    oval(ctx, x, y, rx, ry, 0.0);
+    ctx.set_fill_style_str("rgba(200,224,250,0.40)");
+    ctx.fill();
+    ctx.set_stroke_style_str(INK);
+    ctx.set_line_width(LW);
+    ctx.stroke();
+    ctx.begin_path();
+    let _ = ctx.ellipse(x, y, rx * 0.74, ry * 0.74, 0.0, PI * 1.08, PI * 1.4);
+    ctx.set_stroke_style_str("rgba(255,255,255,0.95)");
+    ctx.set_line_width(3.0);
+    ctx.stroke();
+    blob(ctx, "rgba(255,255,255,0.95)", x + r * 0.45, y + r * 0.3, 2.0, 2.0);
+}
+
+/// A bomb resting on (x, y); a `lava` one is the boss's.
+#[allow(clippy::too_many_arguments)]
+fn draw_bomb(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, time: f64, hurry: bool, seed: f64, lava: bool) {
+    let cy = y - r - 1.0;
+    let flash = hurry && (time / 90.0) as i64 % 2 == 0;
+    let cap = (x + r * 0.22, cy - r - 1.0);
+    let end = (cap.0 + 7.5, cap.1 - 6.5);
+    ctx.set_line_cap("round");
+    ctx.begin_path();
+    ctx.move_to(cap.0, cap.1);
+    ctx.quadratic_curve_to(cap.0 + 1.0, cap.1 - 7.0, end.0, end.1);
+    ctx.set_stroke_style_str(INK);
+    ctx.set_line_width(2.0 + LW * 2.0);
+    ctx.stroke();
+    ctx.set_stroke_style_str("#d9a86a");
+    ctx.set_line_width(2.0);
+    ctx.stroke();
+    circle(ctx, x, cy, r);
+    inked(ctx, if flash { RED_D } else if lava { "#5a2a22" } else { CHARCOAL }, LW);
+    if lava {
+        // glowing cracks
+        ctx.begin_path();
+        ctx.move_to(x - r * 0.6, cy + r * 0.1);
+        ctx.line_to(x - r * 0.15, cy + r * 0.3);
+        ctx.line_to(x + r * 0.1, cy - r * 0.1);
+        ctx.line_to(x + r * 0.6, cy + r * 0.2);
+        ctx.move_to(x - r * 0.15, cy + r * 0.3);
+        ctx.line_to(x - r * 0.05, cy + r * 0.75);
+        ctx.set_stroke_style_str(if (time / 120.0 + seed).sin() > 0.0 { "#ff8a3a" } else { GOLD });
+        ctx.set_line_width(2.0);
+        ctx.stroke();
+    }
+    oval(ctx, x - r * 0.38, cy - r * 0.38, r * 0.3, r * 0.19, -0.7);
+    ctx.set_fill_style_str("rgba(255,255,255,0.5)");
+    ctx.fill();
+    rrect(ctx, cap.0 - 3.2, cap.1 - 1.5, 6.4, 4.6, 1.5);
+    inked(ctx, "#8a8178", 1.4);
+    let s = 4.2 + (time / 45.0 + seed).sin() * 1.3;
+    star(ctx, end.0, end.1, s + 1.6, 7, ORANGE, 0.0);
+    star(ctx, end.0, end.1, s * 0.6, 5, "#fff4cf", 0.0);
+}
+
+// ---------------------------------------------------------------- arena
+
+fn draw_backdrop(ctx: &CanvasRenderingContext2d) {
+    let (gw, gh) = (GAME_W as f64, GAME_H as f64);
+    rect(ctx, BG, 0.0, 0.0, gw, gh);
+    let step = T / 2.0;
+    ctx.begin_path();
+    let mut x = OX % step;
+    while x < gw {
+        ctx.move_to(x, HUD);
+        ctx.line_to(x, gh);
+        x += step;
+    }
+    let mut y = HUD + (OY - HUD) % step;
+    while y < gh {
+        ctx.move_to(0.0, y);
+        ctx.line_to(gw, y);
+        y += step;
+    }
+    ctx.set_stroke_style_str(GRID);
+    ctx.set_line_width(1.0);
+    ctx.stroke();
+}
+
+/// The board on its slab, with the floor pattern.
+fn draw_board(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
+    let (w, h) = (W as f64 * T, H as f64 * T);
+    let m = 0.3 * T;
+    ctx.begin_path();
+    ctx.rect(OX - m, OY - m + SLAB + 3.0, w + 2.0 * m, h + 2.0 * m);
+    ctx.set_global_alpha(0.45);
+    ctx.set_fill_style_str(th.halo);
+    ctx.fill();
+    ctx.set_global_alpha(1.0);
+    ctx.set_stroke_style_str(th.halo);
+    ctx.set_line_width(2.5);
+    ctx.stroke();
+
+    ctx.begin_path();
+    ctx.rect(OX, OY + h, w, SLAB);
+    inked(ctx, th.side, LW);
+
+    rect(ctx, th.floor[0], OX, OY, w, h);
+    ctx.begin_path();
+    for ty in 0..H {
+        for tx in 0..W {
+            if (tx + ty) % 2 == 1 {
+                add_rect(ctx, tx as f64, ty as f64, tx as f64 + 1.0, ty as f64 + 1.0);
+            }
+        }
+    }
+    ctx.set_fill_style_str(th.floor[1]);
+    ctx.fill();
+
+    ctx.begin_path();
+    for k in 1..W {
+        let x = OX + k as f64 * T;
+        ctx.move_to(x, OY);
+        ctx.line_to(x, OY + h);
+    }
+    let rows = if kind == 2 { 2 * H } else { H };
+    for k in 1..rows {
+        // the workshop's floorboards get a seam through every row
+        let y = OY + k as f64 * h / rows as f64;
+        ctx.move_to(OX, y);
+        ctx.line_to(OX + w, y);
+    }
+    ctx.set_stroke_style_str(th.seam);
+    ctx.set_line_width(1.0);
+    ctx.stroke();
+    draw_decor(ctx, th, kind);
+
+    ctx.begin_path();
+    ctx.rect(OX, OY, w, h);
+    ctx.set_stroke_style_str(INK);
+    ctx.set_line_width(LW);
+    ctx.stroke();
+}
+
+/// Grass tufts, snow glints or nail heads on some floor cells.
+fn draw_decor(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
+    for c in 0..CELLS {
+        let r = cell_hash(c, 5);
+        let (tx, ty) = cell_grid(c);
+        let (gx, gy) = (tx as f64 + 0.3 + (r % 40) as f64 / 100.0, ty as f64 + 0.3 + ((r >> 8) % 40) as f64 / 100.0);
+        let (x, y) = pos(gx, gy);
+        match (kind, r % 9) {
+            (0, 0 | 1) => {
+                ctx.begin_path();
+                for (dx, tip) in [(-2.6, -3.2), (0.0, -0.4), (2.6, 2.6)] {
+                    ctx.move_to(x + dx, y);
+                    ctx.line_to(x + dx + tip * 0.4, y - 5.0);
+                }
+                ctx.set_stroke_style_str(th.decor);
+                ctx.set_line_width(1.3);
+                ctx.stroke();
+            }
+            (0, 2) => {
+                for k in 0..4 {
+                    let a = k as f64 * FRAC_PI_2 + 0.4;
+                    blob(ctx, "#ffffff", x + a.cos() * 2.2, y + a.sin() * 1.8, 1.8, 1.5);
+                }
+                blob(ctx, GOLD, x, y, 1.3, 1.2);
+            }
+            (1, 0 | 1) => star(ctx, x, y, 3.0, 4, th.decor, 0.0),
+            (1, 2) => {
+                oval(ctx, x, y, 5.5, 3.5, 0.0);
+                ctx.set_fill_style_str("#ffffff");
+                ctx.fill();
+                ctx.set_stroke_style_str(th.seam);
+                ctx.set_line_width(1.0);
+                ctx.stroke();
+            }
+            (2, 0 | 1) => {
+                blob(ctx, th.decor, x - 3.5, y, 1.1, 1.0);
+                blob(ctx, th.decor, x + 3.5, y, 1.1, 1.0);
+            }
+            (2, 2) => blob(ctx, "rgba(90,70,40,0.07)", x, y, 7.0, 4.5),
+            (3, 0) => {
+                // a glowing crack in the rock
+                let flip = if r & 512 == 0 { 1.0 } else { -1.0 };
+                ctx.begin_path();
+                ctx.move_to(x - 7.0, y - 2.0 * flip);
+                ctx.line_to(x - 2.0, y + 1.5 * flip);
+                ctx.line_to(x + 2.0, y - 1.5 * flip);
+                ctx.line_to(x + 7.0, y + 2.0 * flip);
+                ctx.set_line_cap("round");
+                ctx.set_stroke_style_str("#7a3a22");
+                ctx.set_line_width(3.4);
+                ctx.stroke();
+                ctx.set_stroke_style_str(th.decor);
+                ctx.set_line_width(1.6);
+                ctx.stroke();
+                ctx.set_line_cap("butt");
+            }
+            (3, 2) => {
+                for (dx, dy, s) in [(-3.0, 0.0, 2.4), (2.0, -1.5, 1.8), (2.5, 2.0, 1.4)] {
+                    oval(ctx, x + dx, y + dy, s, s * 0.8, 0.0);
+                    inked(ctx, "#a59a90", 1.0);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn draw_wall(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize, c: usize) {
+    let (tx, ty) = cell_grid(c);
+    let (x0, y0) = (tx as f64 + 0.02, ty as f64 + 0.02);
+    let (x1, y1) = (tx as f64 + 0.98, ty as f64 + 0.98);
+    block(ctx, (x0, y0, x1, y1), 0.0, WALL_H, [th.wall[0], th.wall[1]]);
+    let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    let r = cell_hash(c, 11);
+    match kind {
+        0 => {
+            // leaves on the hedge
+            let o = (r % 3) as f64 * 0.06;
+            for (gx, z, a) in [(0.2 + o, 6.0, 0.4), (0.55 + o, 12.0, -0.3), (0.85 - o, 5.0, 0.2)] {
+                let (x, y) = pos3(x0 + gx * (x1 - x0), y1, z);
+                oval(ctx, x, y, 3.4, 2.0, a);
+                ctx.set_fill_style_str(th.wall[2]);
+                ctx.fill();
+            }
+            for (gx, gy) in [(0.25, 0.3), (0.7, 0.22), (0.35, 0.72), (0.78, 0.66)] {
+                let (x, y) = pos3(x0 + gx * (x1 - x0), y0 + gy * (y1 - y0), WALL_H);
+                ctx.begin_path();
+                let _ = ctx.arc(x, y, 3.2, PI * 1.1, PI * 1.9);
+                ctx.set_stroke_style_str(th.wall[2]);
+                ctx.set_line_width(1.5);
+                ctx.stroke();
+            }
+            if r.is_multiple_of(4) {
+                let (x, y) = pos3(xm, ym, WALL_H);
+                for k in 0..5 {
+                    let a = k as f64 / 5.0 * TAU;
+                    oval(ctx, x + a.cos() * 3.2, y + a.sin() * 3.2, 2.4, 2.0, a);
+                    inked(ctx, "#ffffff", 1.0);
+                }
+                blob(ctx, GOLD, x, y, 2.0, 2.0);
+            }
+        }
+        1 => {
+            // glints on the ice
+            let o = (r % 3) as f64 * 0.08;
+            patch(ctx, [(x0 + 0.12 + o, y1, 3.0), (x0 + 0.24 + o, y1, 3.0), (x0 + 0.36 + o, y1, WALL_H - 3.0), (x0 + 0.24 + o, y1, WALL_H - 3.0)], "rgba(255,255,255,0.8)");
+            patch(ctx, [(x0 + 0.32 + o, y1, 3.0), (x0 + 0.37 + o, y1, 3.0), (x0 + 0.47 + o, y1, 14.0), (x0 + 0.42 + o, y1, 14.0)], "rgba(255,255,255,0.7)");
+            let (x, y) = pos3(x0 + 0.32, y0 + 0.3, WALL_H);
+            oval(ctx, x, y, 8.0, 4.0, -0.6);
+            ctx.set_fill_style_str("rgba(255,255,255,0.9)");
+            ctx.fill();
+            blob(ctx, "rgba(255,255,255,0.9)", x + 9.0, y - 4.0, 2.0, 2.0);
+        }
+        3 => {
+            // basalt with a glowing crack down the front
+            let o = (r % 3) as f64 * 0.1;
+            let pts = [(0.22 + o, 2.0), (0.36 + o, 7.0), (0.27 + o, 11.5), (0.42 + o, WALL_H - 1.0)];
+            ctx.begin_path();
+            for (k, &(gx, z)) in pts.iter().enumerate() {
+                let (x, y) = pos3(x0 + gx * (x1 - x0), y1, z);
+                if k == 0 {
+                    ctx.move_to(x, y);
+                } else {
+                    ctx.line_to(x, y);
+                }
+            }
+            let (x, y) = pos3(x0 + (0.42 + o) * (x1 - x0), y0 + 0.62, WALL_H);
+            ctx.line_to(x + 4.0, y - 3.0);
+            ctx.line_to(x + 9.0, y - 1.0);
+            ctx.set_line_cap("round");
+            ctx.set_stroke_style_str(INK);
+            ctx.set_line_width(3.6);
+            ctx.stroke();
+            ctx.set_stroke_style_str("#ff7a2c");
+            ctx.set_line_width(1.8);
+            ctx.stroke();
+            ctx.set_line_cap("butt");
+            // a lighter facet on the top
+            patch(ctx, [(x0 + 0.1, y0 + 0.1, WALL_H), (x0 + 0.5, y0 + 0.1, WALL_H), (x0 + 0.3, y0 + 0.36, WALL_H), (x0 + 0.1, y0 + 0.4, WALL_H)], "rgba(255,255,255,0.22)");
+            if r.is_multiple_of(3) {
+                let (x, y) = pos3(x0 + 0.72, y0 + 0.3, WALL_H);
+                blob(ctx, GOLD, x, y, 1.6, 1.4);
+            }
+        }
+        _ => {
+            // a little server rack: vents, slots and a light
+            ctx.begin_path();
+            for z in [7.0, 12.5] {
+                let (a, b) = (pos3(x0 + 0.14, y1, z), pos3(x0 + 0.62, y1, z));
+                ctx.move_to(a.0, a.1);
+                ctx.line_to(b.0, b.1);
+            }
+            for k in 0..3 {
+                let gy = y0 + 0.36 + k as f64 * 0.14;
+                let (a, b) = (pos3(x0 + 0.3, gy, WALL_H), pos3(x1 - 0.3, gy, WALL_H));
+                ctx.move_to(a.0, a.1);
+                ctx.line_to(b.0, b.1);
+            }
+            ctx.set_stroke_style_str(th.wall[2]);
+            ctx.set_line_width(2.0);
+            ctx.stroke();
+            let (x, y) = pos3(x0 + 0.82, y1, 9.5);
+            let lit = !r.is_multiple_of(3);
+            circle(ctx, x, y, 2.0);
+            inked(ctx, if lit { "#7ccf5a" } else { "#e2a92a" }, 1.0);
+            for (gx, gy) in [(0.12, 0.12), (0.88, 0.12), (0.88, 0.88), (0.12, 0.88)] {
+                let (x, y) = pos3(x0 + gx * (x1 - x0), y0 + gy * (y1 - y0), WALL_H);
+                blob(ctx, th.wall[2], x, y, 1.7, 1.7);
+            }
+        }
+    }
+}
+
+/// A crate, `sink` (0..1) of the way into the floor.
+fn draw_crate(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize, c: usize, sink: f64) {
+    let (tx, ty) = cell_grid(c);
+    let (x0, y0, x1, y1) = (tx as f64 + 0.1, ty as f64 + 0.1, tx as f64 + 0.9, ty as f64 + 0.9);
+    let h = CRATE_H * (1.0 - sink);
+    if h < 1.0 {
+        return;
+    }
+    block(ctx, (x0, y0, x1, y1), 0.0, h, [th.crate_[0], th.crate_[1]]);
+    let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    match kind {
+        0 => {
+            // planks: a seam across the front, two across the lid, a brace
+            ctx.begin_path();
+            for (a, b) in [
+                (pos3(x0, y1, h / 2.0), pos3(x1, y1, h / 2.0)),
+                (pos3(x0, y0 + 0.27, h), pos3(x1, y0 + 0.27, h)),
+                (pos3(x0, y0 + 0.53, h), pos3(x1, y0 + 0.53, h)),
+                (pos3(x0 + 0.08, y0 + 0.08, h), pos3(x1 - 0.08, y1 - 0.08, h)),
+            ] {
+                ctx.move_to(a.0, a.1);
+                ctx.line_to(b.0, b.1);
+            }
+            ctx.set_stroke_style_str(th.trim);
+            ctx.set_line_width(1.3);
+            ctx.stroke();
+        }
+        1 => {
+            // a ribbon round the gift, tied in a bow on top
+            let w = 0.07;
+            patch(ctx, [(x0, ym - w, h), (x1, ym - w, h), (x1, ym + w, h), (x0, ym + w, h)], th.trim);
+            patch(ctx, [(xm - w, y0, h), (xm + w, y0, h), (xm + w, y1, h), (xm - w, y1, h)], th.trim);
+            patch(ctx, [(xm - w, y1, 0.0), (xm + w, y1, 0.0), (xm + w, y1, h), (xm - w, y1, h)], th.trim);
+            let (x, y) = pos3(xm, ym, h);
+            oval(ctx, x - 4.5, y - 1.5, 4.5, 3.0, 0.5);
+            inked(ctx, th.trim, 1.3);
+            oval(ctx, x + 4.5, y - 1.5, 4.5, 3.0, -0.5);
+            inked(ctx, th.trim, 1.3);
+            circle(ctx, x, y, 2.2);
+            inked(ctx, th.trim, 1.2);
+        }
+        3 => {
+            // an ore crate: iron bands and glowing nuggets on the lid
+            let w = 0.06;
+            for gx in [x0 + 0.14, x1 - 0.14] {
+                patch(ctx, [(gx - w, y0, h), (gx + w, y0, h), (gx + w, y1, h), (gx - w, y1, h)], th.trim);
+                patch(ctx, [(gx - w, y1, 0.0), (gx + w, y1, 0.0), (gx + w, y1, h), (gx - w, y1, h)], th.trim);
+            }
+            for (gx, gy, color) in [(xm - 0.08, ym - 0.06, "#ff7a2c"), (xm + 0.12, ym + 0.08, GOLD)] {
+                let (x, y) = pos3(gx, gy, h);
+                star(ctx, x, y, 3.6, 4, color, 1.1);
+            }
+        }
+        _ => {
+            // tape along the lid and down the front, and a label
+            let w = 0.09;
+            patch(ctx, [(xm - w, y0, h), (xm + w, y0, h), (xm + w, y1, h), (xm - w, y1, h)], th.trim);
+            patch(ctx, [(xm - w, y1, 0.0), (xm + w, y1, 0.0), (xm + w, y1, h), (xm - w, y1, h)], th.trim);
+            if h > 10.0 {
+                patch(ctx, [(x0 + 0.06, y1, h - 10.0), (x0 + 0.22, y1, h - 10.0), (x0 + 0.22, y1, h - 4.0), (x0 + 0.06, y1, h - 4.0)], "#fffaf0");
+            }
+        }
+    }
+}
+
+fn draw_break(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize, c: usize, t: f64) {
+    if t < 0.5 {
+        ctx.set_global_alpha(1.0 - t * 2.0);
+        draw_crate(ctx, th, kind, c, t * 1.6);
+        ctx.set_global_alpha(1.0);
+    }
+    let (gx, gy) = cell_center(c);
+    let (cx, cy) = pos3(gx, gy, 10.0);
+    ctx.set_global_alpha((1.0 - t).clamp(0.0, 1.0));
+    for i in 0..6 {
+        let a = i as f64 / 6.0 * TAU + c as f64;
+        let d = t * 30.0;
+        let (x, y) = (cx + a.cos() * d, cy + a.sin() * d * 0.7 - t * 22.0 + t * t * 34.0);
+        let s = 4.5 * (1.0 - t * 0.4);
+        let rot = t * 6.0 + i as f64;
+        let pts: Vec<(f64, f64)> = (0..4)
+            .map(|k| {
+                let b = rot + k as f64 * FRAC_PI_2;
+                (x + b.cos() * s, y + b.sin() * s * 0.8)
+            })
+            .collect();
+        poly(ctx, &pts);
+        inked(ctx, th.crate_[i % 3], 1.8);
+    }
+    ctx.set_global_alpha(1.0);
+}
+
+// ---------------------------------------------------------------- flames
+
+/// How big a burning cell's flame is: it flares up, then dies down.
+fn flame_scale(left: u8) -> f64 {
+    let age = FLAME_TICKS.saturating_sub(left) as f64;
+    0.35 + 0.65 * (age / 4.0).min(1.0).min(left as f64 / 8.0)
+}
+
+fn burning(st: &State, tx: i32, ty: i32, bits: u8) -> bool {
+    (0..W).contains(&tx) && (0..H).contains(&ty) && {
+        let c = (ty * W + tx) as usize;
+        st.flames[c] > 0 && st.flame_shape[c] & (bits | FLAME_CENTER) != 0
+    }
+}
+
+/// The path of every blast arm, `width` tiles from its axis, laid on the
+/// floor. Built in grid space through a scaling transform; the caller
+/// fills and strokes it with the plain transform.
+fn flame_path(ctx: &CanvasRenderingContext2d, st: &State, width: f64, time: f64) {
+    ctx.save();
+    let _ = ctx.transform(T, 0.0, 0.0, T, OX, OY);
+    ctx.begin_path();
+    for c in 0..CELLS {
+        let left = st.flames[c];
+        if left == 0 {
+            continue;
+        }
+        let w = width * flame_scale(left) * (1.0 + (time / 70.0 + c as f64 * 1.7).sin() * 0.05);
+        let (tx, ty) = cell_grid(c);
+        let (cx, cy) = (tx as f64 + 0.5, ty as f64 + 0.5);
+        let shape = st.flame_shape[c];
+        if shape & (FLAME_H | FLAME_CENTER) != 0 {
+            let x0 = if burning(st, tx - 1, ty, FLAME_H) { tx as f64 } else { cx };
+            let x1 = if burning(st, tx + 1, ty, FLAME_H) { tx as f64 + 1.0 } else { cx };
+            if x1 > x0 {
+                ctx.rect(x0, cy - w, x1 - x0, 2.0 * w);
+            }
+        }
+        if shape & (FLAME_V | FLAME_CENTER) != 0 {
+            let y0 = if burning(st, tx, ty - 1, FLAME_V) { ty as f64 } else { cy };
+            let y1 = if burning(st, tx, ty + 1, FLAME_V) { ty as f64 + 1.0 } else { cy };
+            if y1 > y0 {
+                ctx.rect(cx - w, y0, 2.0 * w, y1 - y0);
+            }
+        }
+        let r = if shape & FLAME_CENTER != 0 { w * 1.35 } else { w };
+        ctx.move_to(cx + r, cy);
+        let _ = ctx.arc(cx, cy, r, 0.0, TAU);
+    }
+    ctx.restore();
+}
+
+fn draw_flame_floor(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
+    if !st.flames.iter().any(|&f| f > 0) {
+        return;
+    }
+    flame_path(ctx, st, 0.36, time);
+    ctx.set_stroke_style_str(INK);
+    ctx.set_line_width(LW * 2.0);
+    ctx.stroke();
+    ctx.set_fill_style_str(ORANGE);
+    ctx.fill();
+    flame_path(ctx, st, 0.24, time);
+    ctx.set_fill_style_str(GOLD);
+    ctx.fill();
+    flame_path(ctx, st, 0.11, time);
+    ctx.set_fill_style_str("#fff4cf");
+    ctx.fill();
+}
+
+/// The flame licking up from a burning cell.
+fn draw_fire(ctx: &CanvasRenderingContext2d, st: &State, c: usize, time: f64) {
+    let (gx, gy) = cell_center(c);
+    let (x, y) = pos(gx, gy + 0.12);
+    let size = if st.flame_shape[c] & FLAME_CENTER != 0 { 1.25 } else { 0.8 } * flame_scale(st.flames[c]);
+    let seed = c as f64 * 2.3;
+    let hgt = (21.0 + (time / 55.0 + seed).sin() * 3.0) * size;
+    let r = 7.0 * size;
+    let sway = (time / 90.0 + seed).sin() * 2.0 * size;
+    teardrop(ctx, (x, y - r), r, (x + sway, y - hgt));
+    inked(ctx, ORANGE, LW);
+    teardrop(ctx, (x, y - r * 0.8), r * 0.55, (x + sway * 0.6, y - hgt * 0.6));
+    ctx.set_fill_style_str(GOLD);
+    ctx.fill();
+}
+
+// ---------------------------------------------------------------- frame
+
+fn begin(ctx: &CanvasRenderingContext2d, zoom: f64) {
+    let _ = ctx.set_transform(zoom, 0.0, 0.0, zoom, 0.0, 0.0);
+    ctx.set_line_join("round");
+    ctx.set_line_cap("butt");
+    ctx.set_global_alpha(1.0);
+}
+
+#[derive(Clone, Copy)]
+enum Obj {
+    Wall(usize),
+    Crate(usize),
+    Break(usize, f64),
+    Item(usize),
+    Bomb(usize),
+    Fire(usize),
+    Death(usize),
+    Player(usize),
+    Monster(usize),
+}
+
+/// Where a hero standing at grid (gx, gy) has its feet on screen.
+fn feet(gx: f64, gy: f64) -> (f64, f64) {
+    let (x, y) = pos(gx, gy);
+    (x, y + FEET)
+}
+
+pub fn draw(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, v: &View, fx: &Fx, zoom: f64) {
+    let st = v.st;
+    let kind = st.theme as usize % THEMES.len();
+    let th = &THEMES[kind];
+    let teams = is_team_game(st);
+    ground(ctx, layers, kind, zoom);
+    begin(ctx, zoom);
+
+    // shadows on the floor, as one path so overlaps don't darken
+    ctx.begin_path();
+    for (c, tile) in st.tiles.iter().enumerate() {
+        let (tx, ty) = cell_grid(c);
+        let (m, reach) = match tile {
+            Tile::Wall => (0.02, 0.3),
+            Tile::Crate => (0.1, 0.24),
+            Tile::Floor => continue,
+        };
+        add_block_shadow(ctx, tx as f64 + 1.0 - m, ty as f64 + m, ty as f64 + 1.0 - m, reach);
+    }
+    for b in &st.bombs {
+        let (x, y) = pos(b.tx as f64 + 0.5, b.ty as f64 + 0.5);
+        add_ellipse(ctx, x + 2.0, y + BOMB_DROP, 11.0, 5.5);
+    }
+    for (c, item) in st.items.iter().enumerate() {
+        if item.is_some() {
+            let (gx, gy) = cell_center(c);
+            let (x, y) = pos(gx, gy);
+            add_ellipse(ctx, x, y + 4.0, 9.0, 4.0);
+        }
+    }
+    for (i, p) in st.players.iter().enumerate() {
+        if p.alive {
+            let (gx, gy) = player_grid(v, i);
+            let (x, y) = feet(gx, gy);
+            add_ellipse(ctx, x, y, 12.0, 5.5);
+        }
+    }
+    for m in &st.monsters {
+        let (gx, gy) = (units_to_tiles(m.x), units_to_tiles(m.y));
+        if m.big() {
+            let k = 1.0 - monsters::hover(m, v.time) / monsters::LAND_HEIGHT * 0.7;
+            let (x, y) = pos(gx, gy + 0.55);
+            add_ellipse(ctx, x, y, 54.0 * k, 18.0 * k);
+        } else if matches!(m.act, Act::Roam) {
+            let (x, y) = feet(gx, gy);
+            let k = if m.kind == Kind::Bee { 0.6 } else { 1.0 };
+            add_ellipse(ctx, x, y, 14.0 * k, 6.0 * k);
+        }
+    }
+    ctx.set_fill_style_str(SHADOW);
+    ctx.fill();
+    for (i, p) in st.players.iter().enumerate() {
+        if p.alive {
+            let (gx, gy) = player_grid(v, i);
+            let (x, y) = feet(gx, gy);
+            oval(ctx, x, y, 15.0, 7.0, 0.0);
+            ctx.set_stroke_style_str(player_color(st, i, teams));
+            ctx.set_line_width(3.2);
+            ctx.stroke();
+        }
+    }
+    draw_flame_floor(ctx, st, v.time);
+    draw_warnings(ctx, st, v.time);
+    draw_homecomings(ctx, v);
+
+    // everything standing up, from the back row forward
+    let mut objs: Vec<(f64, u8, Obj)> = Vec::new();
+    for c in 0..CELLS {
+        let (_, gy) = cell_center(c);
+        match st.tiles[c] {
+            Tile::Wall => objs.push((gy, 0, Obj::Wall(c))),
+            Tile::Crate => objs.push((gy, 0, Obj::Crate(c))),
+            Tile::Floor => {}
+        }
+        if st.items[c].is_some() {
+            objs.push((gy, 1, Obj::Item(c)));
+        }
+        if st.flames[c] > 0 {
+            objs.push((gy, 3, Obj::Fire(c)));
+        }
+    }
+    for &(c, t) in &fx.breaks {
+        objs.push((cell_center(c).1, 0, Obj::Break(c, t)));
+    }
+    for (k, b) in st.bombs.iter().enumerate() {
+        objs.push((b.ty as f64 + 0.5, 2, Obj::Bomb(k)));
+    }
+    for (k, d) in fx.deaths.iter().enumerate() {
+        objs.push((d.gy, 4, Obj::Death(k)));
+    }
+    for (i, p) in st.players.iter().enumerate() {
+        if p.alive {
+            objs.push((player_grid(v, i).1, 5, Obj::Player(i)));
+        }
+    }
+    for (k, m) in st.monsters.iter().enumerate() {
+        objs.push((monster_feet(m).1, 5, Obj::Monster(k)));
+    }
+    objs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    for &(_, _, obj) in &objs {
+        match obj {
+            Obj::Wall(c) => draw_wall(ctx, th, kind, c),
+            Obj::Crate(c) => draw_crate(ctx, th, kind, c, 0.0),
+            Obj::Break(c, t) => draw_break(ctx, th, kind, c, ((v.time - t) / BREAK_MS).clamp(0.0, 1.0)),
+            Obj::Item(c) => {
+                if let Some(item) = st.items[c] {
+                    let (gx, gy) = cell_center(c);
+                    let bob = (v.time / 260.0 + c as f64 * 0.7).sin() * 2.0;
+                    let (x, y) = pos3(gx, gy, 8.0 + bob);
+                    draw_badge(ctx, item, x, y, 13.0);
+                }
+            }
+            Obj::Bomb(k) => {
+                let b = &st.bombs[k];
+                let (x, y) = pos(b.tx as f64 + 0.5, b.ty as f64 + 0.5);
+                let hurry = b.fuse < 45;
+                let r = 12.0 * (1.0 + (v.time / if hurry { 60.0 } else { 150.0 }).sin() * if hurry { 0.08 } else { 0.04 });
+                let lava = b.owner == BOSS_OWNER;
+                let fall = fx.falling(b.id, v.time);
+                if fall > 0.0 {
+                    // a target ring where it will land
+                    oval(ctx, x, y + BOMB_DROP - 2.0, 15.0 * (1.2 - fall * 0.5), 7.0 * (1.2 - fall * 0.5), 0.0);
+                    ctx.set_stroke_style_str(RED_D);
+                    ctx.set_line_width(2.5);
+                    ctx.stroke();
+                }
+                draw_bomb(ctx, x, y + BOMB_DROP - fall * fall * DROP_HEIGHT, r, v.time, hurry, b.id as f64, lava);
+            }
+            Obj::Fire(c) => draw_fire(ctx, st, c, v.time),
+            Obj::Death(k) => draw_death(ctx, &fx.deaths[k], v.time),
+            Obj::Player(i) => draw_player(ctx, v, fx, i),
+            Obj::Monster(k) => {
+                let m = &st.monsters[k];
+                let (x, y) = monster_feet(m);
+                monsters::draw_monster(ctx, m, x, y, v.time);
+            }
+        }
+    }
+    for s in &fx.sparkles {
+        let t = (v.time - s.2) / SPARKLE_MS;
+        let (x, y) = pos3(s.0, s.1, 6.0);
+        let r = 6.0 + t * 18.0;
+        ctx.set_global_alpha(1.0 - t);
+        for k in 0..6 {
+            let a = k as f64 / 6.0 * TAU + t;
+            star(ctx, x + a.cos() * r, y + a.sin() * r * 0.8, 3.5, 4, if k % 2 == 0 { GOLD } else { PAPER }, 1.0);
+        }
+        ctx.set_global_alpha(1.0);
+    }
+    // the HUD goes over bubbles and ghosts that rise past the top row
+    draw_hud(ctx, v, teams);
+    draw_boss_status(ctx, v);
+    draw_labels(ctx, v, teams);
+    draw_overlay(ctx, v, teams);
+}
+
+/// Where a monster's feet are on screen: the boss stands along the front
+/// of its 2×2 cells.
+fn monster_feet(m: &Monster) -> (f64, f64) {
+    let (gx, gy) = (units_to_tiles(m.x), units_to_tiles(m.y));
+    if m.big() { pos(gx, gy + 0.9) } else { feet(gx, gy) }
+}
+
+fn add_cell(ctx: &CanvasRenderingContext2d, c: usize, inset: f64) {
+    let (tx, ty) = cell_grid(c);
+    add_rect(ctx, tx as f64 + inset, ty as f64 + inset, tx as f64 + 1.0 - inset, ty as f64 + 1.0 - inset);
+}
+
+/// Marks on the floor for what the boss is about to do: the cells a stomp
+/// will burn, the lane it will slide along, the spot it lands on.
+fn draw_warnings(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
+    let pulse = 0.5 + 0.5 * (time / 80.0).sin();
+    let mark = |ctx: &CanvasRenderingContext2d, alpha: f64| {
+        ctx.set_fill_style_str(&format!("rgba(226,62,40,{alpha:.3})"));
+        ctx.fill();
+        ctx.set_stroke_style_str(RED_D);
+        ctx.set_line_width(2.0);
+        ctx.stroke();
+    };
+    for m in st.monsters.iter().filter(|m| m.big()) {
+        match m.act {
+            Act::Stomp(left) => {
+                let k = 1.0 - left as f64 / STOMP_TICKS as f64;
+                ctx.begin_path();
+                for (c, _) in stomp_cells(st, m) {
+                    add_cell(ctx, c, 0.1);
+                }
+                mark(ctx, 0.12 + 0.3 * k * (0.6 + 0.4 * pulse));
+            }
+            Act::Spin(_) | Act::Slide => {
+                let (ax, ay) = m.anchor();
+                let (dx, dy) = m.facing.delta();
+                ctx.begin_path();
+                let mut n = 0;
+                for s in 1..W {
+                    let (x, y) = (ax + dx * s, ay + dy * s);
+                    if [(0, 0), (1, 0), (0, 1), (1, 1)].iter().any(|&(i, j)| st.tile(x + i, y + j) == Tile::Wall) {
+                        break;
+                    }
+                    // the leading edge of the shell at this step
+                    let (ex, ey) = (if dx > 0 { x + 1 } else { x }, if dy > 0 { y + 1 } else { y });
+                    for (i, j) in if dx != 0 { [(0, 0), (0, 1)] } else { [(0, 0), (1, 0)] } {
+                        add_cell(ctx, ((ey + j) * W + ex + i) as usize, 0.14);
+                    }
+                    n += 1;
+                }
+                if n > 0 {
+                    mark(ctx, 0.12 + 0.12 * pulse);
+                }
+            }
+            Act::Land(_) => land_mark(ctx, m.anchor(), pulse),
+            _ => {}
+        }
+    }
+    if st.wave_in > 0 {
+        land_mark(ctx, (st.lair.0 as i32, st.lair.1 as i32), pulse);
+    }
+}
+
+/// A target over the 2×2 cells from (ax, ay), where the boss will land.
+fn land_mark(ctx: &CanvasRenderingContext2d, (ax, ay): (i32, i32), pulse: f64) {
+    let (x, y) = pos(ax as f64 + 1.0, ay as f64 + 1.0);
+    oval(ctx, x, y, T * 0.95, T * 0.8, 0.0);
+    ctx.set_fill_style_str(&format!("rgba(226,62,40,{:.3})", 0.12 + 0.16 * pulse));
+    ctx.fill();
+    ctx.set_stroke_style_str(RED_D);
+    ctx.set_line_width(3.0);
+    let _ = ctx.set_line_dash(&js_sys::Array::of2(&8.0.into(), &6.0.into()));
+    ctx.stroke();
+    let _ = ctx.set_line_dash(&js_sys::Array::new());
+    ink_text(ctx, "!", (x, y + 1.0), 30.0, 800, RED_D, "center");
+}
+
+/// A countdown on the home cell of each player about to come back.
+fn draw_homecomings(ctx: &CanvasRenderingContext2d, v: &View) {
+    for (i, p) in v.st.players.iter().enumerate() {
+        if p.alive || p.respawn == 0 {
+            continue;
+        }
+        let (x, y) = pos(p.home.0 as f64 + 0.5, p.home.1 as f64 + 0.5);
+        let k = p.respawn as f64 / bb_sim::RESPAWN_TICKS as f64;
+        circle(ctx, x, y, 17.0);
+        ctx.set_fill_style_str("rgba(255,253,248,0.75)");
+        ctx.fill();
+        ctx.begin_path();
+        let _ = ctx.arc(x, y, 17.0, -FRAC_PI_2, -FRAC_PI_2 + (1.0 - k) * TAU);
+        ctx.set_stroke_style_str(player_color(v.st, i, false));
+        ctx.set_line_width(4.0);
+        ctx.stroke();
+        circle(ctx, x, y, 17.0);
+        ctx.set_stroke_style_str(INK);
+        ctx.set_line_width(1.5);
+        ctx.stroke();
+        ink_text(ctx, &p.respawn.div_ceil(TICK_HZ as u16).to_string(), (x, y + 1.0), 15.0, 800, INK, "center");
+    }
+}
+
+/// Boss mode: the boss's health bar, or how many monsters are left, in the
+/// strip above the board.
+fn draw_boss_status(ctx: &CanvasRenderingContext2d, v: &View) {
+    let st = v.st;
+    if st.mode != Mode::Boss {
+        return;
+    }
+    let cx = GAME_W as f64 / 2.0;
+    let cy = HUD + MARGIN / 2.0;
+    if let Some(b) = st.monsters.iter().find(|m| m.big()) {
+        let (w, h) = (470.0, 24.0);
+        let (x, y) = (cx - w / 2.0, cy - h / 2.0);
+        card(ctx, (x, y, w, h), h / 2.0, PAPER, 2.0);
+        circle(ctx, x + 18.0, cy, 15.0);
+        inked(ctx, RED, 2.0);
+        ctx.save();
+        circle(ctx, x + 18.0, cy, 14.0);
+        ctx.clip();
+        monsters::icon(ctx, Kind::Boss, x + 18.0, cy + 3.0, 34.0, v.time);
+        ctx.restore();
+        circle(ctx, x + 18.0, cy, 15.0);
+        ctx.set_stroke_style_str(INK);
+        ctx.set_line_width(2.0);
+        ctx.stroke();
+        ink_text(ctx, monsters::BOSS_NAME, (x + 40.0, cy + 0.5), 11.0, 800, INK, "left");
+        let (bx, bw) = (x + 160.0, w - 172.0);
+        rrect(ctx, bx, cy - 6.0, bw, 12.0, 6.0);
+        ctx.set_fill_style_str(LINE);
+        ctx.fill();
+        let frac = b.hp as f64 / b.max_hp.max(1) as f64;
+        if frac > 0.0 {
+            rrect(ctx, bx, cy - 6.0, (bw * frac).max(12.0), 12.0, 6.0);
+            let flash = b.hurt > 0 && (b.hurt / 4).is_multiple_of(2);
+            ctx.set_fill_style_str(if flash { "#ffffff" } else if b.angry() { RED_D } else { "#e0453a" });
+            ctx.fill();
+        }
+        rrect(ctx, bx, cy - 6.0, bw, 12.0, 6.0);
+        ctx.set_stroke_style_str(INK);
+        ctx.set_line_width(2.0);
+        ctx.stroke();
+    } else if st.wave_in > 0 {
+        pill(ctx, cx, cy, "Boss sắp tới!", 12.0, None, RED);
+    } else if st.wave == 1 {
+        let left = st.monsters.iter().filter(|m| m.alive()).count();
+        pill(ctx, cx, cy, &format!("Đợt 1 · còn {left} quái"), 12.0, None, AMBER);
+    }
+}
+
+/// Length of a round in this mode.
+fn round_ticks(st: &State) -> u32 {
+    if st.mode == Mode::Boss { BOSS_ROUND_TICKS } else { ROUND_TICKS }
+}
+
+/// A heart for lives in the HUD.
+fn heart(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, full: bool) {
+    ctx.begin_path();
+    ctx.move_to(x, y + r);
+    ctx.bezier_curve_to(x - r * 1.6, y - r * 0.2, x - r * 0.9, y - r * 1.5, x, y - r * 0.55);
+    ctx.bezier_curve_to(x + r * 0.9, y - r * 1.5, x + r * 1.6, y - r * 0.2, x, y + r);
+    ctx.close_path();
+    inked(ctx, if full { "#e8493a" } else { PAPER }, 1.3);
+}
+
+fn player_pose(v: &View, fx: &Fx, i: usize) -> Pose {
+    let st = v.st;
+    let p = &st.players[i];
+    let won = matches!(st.phase, Phase::Over { winner: Some(w), .. } if w == p.team);
+    let placing = fx.placed.get(i).is_some_and(|&t| v.time - t < PLACE_MS);
+    let mut pose = Pose {
+        back: p.facing == Dir::Up,
+        side: matches!(p.facing, Dir::Left | Dir::Right),
+        flip: p.facing == Dir::Right,
+        time: v.time,
+        ..Pose::default()
+    };
+    if p.trapped > 0 {
+        pose.back = false;
+        pose.side = false;
+        pose.arms = Arms::Up;
+        pose.eyes = Eyes::Wide;
+        pose.lift = 12.0 + (v.time / 280.0).sin() * 3.0;
+        pose.tilt = (v.time / 330.0).sin() * 0.12;
+    } else if won {
+        pose.back = false;
+        pose.side = false;
+        pose.arms = Arms::Up;
+        pose.eyes = Eyes::Happy;
+        pose.lift = (v.time / 170.0).sin().abs() * 8.0;
+    } else if placing && !p.moving {
+        pose.arms = Arms::Forward;
+    } else if p.moving {
+        pose.walk = Some((p.walk % 28) as f64 / 28.0);
+    }
+    pose
+}
+
+fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: usize) {
+    let st = v.st;
+    let p = &st.players[i];
+    let (gx, gy) = player_grid(v, i);
+    let (x, y) = feet(gx, gy);
+    let pose = player_pose(v, fx, i);
+    if p.invuln > 0 && (st.tick / 4).is_multiple_of(2) {
+        ctx.set_global_alpha(0.45);
+    }
+    heroes::draw_hero(ctx, p.hero as usize, x, y, 1.0, &pose);
+    ctx.set_global_alpha(1.0);
+
+    if p.trapped > 0 {
+        let (bx, by, r) = (x, y - pose.lift - 24.0, 28.0);
+        bubble(ctx, bx, by, r, v.time);
+        let frac = p.trapped as f64 / TRAP_TICKS as f64;
+        ctx.set_stroke_style_str(if frac < 0.3 { RED_D } else { "rgba(42,37,33,0.7)" });
+        ctx.set_line_width(2.5);
+        ctx.set_line_cap("round");
+        ctx.begin_path();
+        let start = -FRAC_PI_2;
+        let _ = ctx.arc(bx, by, r + 5.0, start, start + frac * TAU);
+        ctx.stroke();
+        ctx.set_line_cap("butt");
+    }
+}
+
+fn draw_death(ctx: &CanvasRenderingContext2d, d: &Death, now: f64) {
+    let t = now - d.start;
+    let (x, y) = feet(d.gx, d.gy);
+    let pose = Pose { eyes: Eyes::Dizzy, blink: false, time: now, ..Pose::default() };
+    if t < 650.0 {
+        heroes::draw_hero(ctx, d.hero, x, y, 1.0, &Pose { tilt: (t / 90.0).sin() * 0.18, ..pose });
+    } else if t < 1150.0 {
+        heroes::draw_hero(ctx, d.hero, x, y, 1.0, &Pose { squash: 0.32, eyes: Eyes::Shut, ..pose });
+    } else {
+        let k = (t - 1150.0) / (DEATH_MS - 1150.0);
+        ctx.set_global_alpha((1.0 - k).clamp(0.0, 1.0) * 0.9);
+        heroes::draw_ghost(ctx, d.hero, x + (k * 9.0).sin() * 4.0, y - 6.0 - k * 40.0, 1.0, now);
+        ctx.set_global_alpha(1.0);
+    }
+}
+
+// ---------------------------------------------------------------- labels
+
+const LABEL_SIZE: f64 = 10.0;
+
+/// Name pills above the heroes, last so nothing covers them. Pills that
+/// would overlap move a row up or down; our own goes on top.
+fn draw_labels(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
+    let st = v.st;
+    let h = LABEL_SIZE + 9.0;
+    let step = h + 3.0;
+    let mut order: Vec<usize> = (0..st.players.len()).filter(|&i| st.players[i].alive).collect();
+    // heroes further forward keep their place, the ones behind them move
+    order.sort_by(|&a, &b| {
+        let (pa, pb) = (&st.players[a], &st.players[b]);
+        pb.y.cmp(&pa.y)
+    });
+    let mut placed: Vec<(f64, f64, f64, usize)> = Vec::new();
+    for i in order {
+        let p = &st.players[i];
+        let (gx, gy) = player_grid(v, i);
+        let (cx, fy) = feet(gx, gy);
+        let lift = if p.trapped > 0 { -26.0 } else { 0.0 };
+        // under the hero when there is no room above it
+        let above = fy - 70.0 + lift;
+        let base = if above >= HUD + 14.0 { above } else { fy + 16.0 };
+        let name = v.names.get(i).map(String::as_str).unwrap_or("?");
+        let half = pill_width(ctx, name, LABEL_SIZE, true) / 2.0;
+        let free = |y: f64| !placed.iter().any(|&(x, w, py, _)| (cx - x).abs() < half + w && (y - py).abs() < h + 2.0);
+        // try the usual spot, then one row up, one down, two up, …
+        let y = (0..12u32)
+            .map(|k| {
+                let sign = if k % 2 == 1 { -1.0 } else { 1.0 };
+                base + sign * step * k.div_ceil(2) as f64
+            })
+            .find(|&y| y >= HUD + 14.0 && free(y))
+            .unwrap_or(base);
+        placed.push((cx, half, y, i));
+    }
+    placed.sort_by_key(|p| v.me == Some(p.3));
+    for (cx, _, y, i) in placed {
+        draw_label(ctx, v, i, teams, cx, y);
+    }
+}
+
+fn draw_label(ctx: &CanvasRenderingContext2d, v: &View, i: usize, teams: bool, cx: f64, y: f64) {
+    let name = v.names.get(i).map(String::as_str).unwrap_or("?");
+    let me = v.me == Some(i);
+    let top = pill(ctx, cx, y, name, LABEL_SIZE, Some(player_color(v.st, i, teams)), if me { GREEN } else { PAPER });
+    if me {
+        let tip = top - 3.0 + (v.time / 180.0).sin() * 1.5;
+        if tip - 7.0 > HUD {
+            poly(ctx, &[(cx - 5.0, tip - 7.0), (cx + 5.0, tip - 7.0), (cx, tip)]);
+            ctx.set_fill_style_str(INK);
+            ctx.fill();
+        }
+    }
+}
+
+// ---------------------------------------------------------------- HUD
+
+fn draw_hud(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
+    let st = v.st;
+    let gw = GAME_W as f64;
+    rect(ctx, PANEL, 0.0, 0.0, gw, HUD);
+    rect(ctx, LINE, 0.0, HUD - 2.0, gw, 2.0);
+
+    let clock_w = 96.0;
+    let n = st.players.len().max(1) as f64;
+    let cw = ((gw - 20.0 - clock_w - 10.0) / n).min(180.0);
+    for (i, p) in st.players.iter().enumerate() {
+        let (x, y, w, h) = (10.0 + i as f64 * cw, 9.0, cw - 8.0, HUD - 22.0);
+        let me = v.me == Some(i);
+        let pastel = if teams { TEAM_PASTELS[p.team as usize % 4] } else { PLAYER_PASTELS[i % 8] };
+        card(ctx, (x, y, w, h), 10.0, if me { KNOW } else { CARD }, 3.0);
+        // portrait in a rounded, tinted frame
+        let ps = h - 10.0;
+        let (px, py) = (x + 5.0, y + 5.0);
+        rrect(ctx, px, py, ps, ps, 8.0);
+        ctx.set_fill_style_str(pastel);
+        ctx.fill();
+        ctx.save();
+        ctx.clip();
+        heroes::portrait(ctx, p.hero as usize, px + ps / 2.0, py + ps / 2.0, ps);
+        ctx.restore();
+        rrect(ctx, px, py, ps, ps, 8.0);
+        ctx.set_stroke_style_str(INK);
+        ctx.set_line_width(1.5);
+        ctx.stroke();
+        if p.trapped > 0 {
+            bubble(ctx, px + ps / 2.0, py + ps / 2.0, ps / 2.0 - 1.0, v.time);
+        }
+        if st.mode == Mode::Boss {
+            for k in 0..BOSS_LIVES {
+                let hx = px + ps / 2.0 + (k as f64 - (BOSS_LIVES as f64 - 1.0) / 2.0) * 10.0;
+                heart(ctx, hx, py + ps - 1.0, 4.2, k < p.lives);
+            }
+        }
+        // name and stats
+        let (sx, room) = (px + ps + 7.0, w - ps - 16.0);
+        let stats = [(Item::BombUp, p.bombs), (Item::RangeUp, p.range), (Item::SpeedUp, p.speed + 1), (Item::Needle, p.needles)];
+        if room >= 58.0 {
+            let name = v.names.get(i).map(String::as_str).unwrap_or("?");
+            let max = (room / 7.2) as usize;
+            let shown: String = if name.chars().count() > max { name.chars().take(max.saturating_sub(1)).chain(['…']).collect() } else { name.to_string() };
+            dot(ctx, sx + 4.0, y + 13.0, 3.5, player_color(st, i, teams));
+            ink_text(ctx, &shown, (sx + 11.0, y + 13.5), 11.0, 800, INK, "left");
+            let fit = ((room + 4.0) / 29.0).floor().min(4.0) as usize;
+            for (k, (item, value)) in stats.iter().take(fit).enumerate() {
+                let ix = sx + k as f64 * 29.0;
+                item_glyph(ctx, *item, ix + 6.0, y + 33.0, 6.0);
+                ink_text(ctx, &value.to_string(), (ix + 15.0, y + 33.5), 11.0, 700, INK, "left");
+            }
+        } else if room >= 18.0 {
+            for (k, (item, value)) in stats.iter().take(2).enumerate() {
+                let iy = y + 12.0 + k as f64 * 20.0;
+                item_glyph(ctx, *item, sx + 5.0, iy, 6.0);
+                ink_text(ctx, &value.to_string(), (sx + 14.0, iy + 0.5), 11.0, 700, INK, "left");
+            }
+        }
+        if !p.alive && p.respawn > 0 {
+            rrect(ctx, px, py, ps, ps, 8.0);
+            ctx.set_fill_style_str("rgba(242,235,223,0.8)");
+            ctx.fill();
+            ink_text(ctx, &p.respawn.div_ceil(TICK_HZ as u16).to_string(), (px + ps / 2.0, py + ps / 2.0), 20.0, 800, INK, "center");
+        } else if !p.alive {
+            rrect(ctx, x, y, w, h, 10.0);
+            ctx.set_fill_style_str("rgba(242,235,223,0.72)");
+            ctx.fill();
+            ctx.set_stroke_style_str(RED_D);
+            ctx.set_line_width(3.0);
+            ctx.set_line_cap("round");
+            ctx.begin_path();
+            ctx.move_to(px + 8.0, py + 8.0);
+            ctx.line_to(px + ps - 8.0, py + ps - 8.0);
+            ctx.move_to(px + ps - 8.0, py + 8.0);
+            ctx.line_to(px + 8.0, py + ps - 8.0);
+            ctx.stroke();
+            ctx.set_line_cap("butt");
+        }
+    }
+
+    let (kx, ky, kh) = (gw - clock_w - 10.0, 9.0, HUD - 22.0);
+    let secs = st.time_left.div_ceil(TICK_HZ);
+    let hurry = secs <= 30;
+    card(ctx, (kx, ky, clock_w, kh), 10.0, if hurry { RED } else { PAPER }, 3.0);
+    let clock = format!("{}:{:02}", secs / 60, secs % 60);
+    let clock_y = if v.ping.is_some() { ky + 18.0 } else { ky + kh / 2.0 + 1.0 };
+    ink_text(ctx, &clock, (kx + clock_w / 2.0, clock_y), 21.0, 800, if hurry { RED_D } else { INK }, "center");
+    if let Some(ms) = v.ping {
+        ink_text(ctx, &format!("{ms:.0} ms"), (kx + clock_w / 2.0, ky + 37.0), 10.0, 600, MUTED, "center");
+    }
+}
+
+fn draw_overlay(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
+    let st = v.st;
+    let (cx, cy) = pos(W as f64 / 2.0, H as f64 / 2.0);
+    match st.phase {
+        Phase::Countdown(t) => {
+            let n = (t as u32).div_ceil(TICK_HZ);
+            let pop = 1.0 + (t as f64 % TICK_HZ as f64) / TICK_HZ as f64 * 0.25;
+            let r = 44.0 * pop;
+            circle(ctx, cx, cy + 5.0, r);
+            ctx.set_fill_style_str(INK);
+            ctx.fill();
+            circle(ctx, cx, cy, r);
+            inked(ctx, PAPER, 3.0);
+            ink_text(ctx, &n.to_string(), (cx, cy + 2.0), 52.0 * pop, 800, INK, "center");
+            if t == COUNTDOWN_TICKS || n == 3 {
+                let note = if st.mode == Mode::Boss { "Cùng nhau dọn quái, rồi hạ boss!" } else { "Sẵn sàng!" };
+                pill(ctx, cx, cy + r + 30.0, note, 14.0, None, AMBER);
+            }
+        }
+        Phase::Playing if st.time_left > round_ticks(st) - 50 => {
+            let (w, h) = (300.0, 76.0);
+            card(ctx, (cx - w / 2.0, cy - h / 2.0, w, h), 16.0, GREEN, 4.0);
+            ink_text(ctx, "BẮT ĐẦU!", (cx, cy + 2.0), 38.0, 800, INK, "center");
+        }
+        Phase::Playing if st.wave_in > bb_sim::monsters::WAVE_GAP / 3 => {
+            let (w, h) = (380.0, 86.0);
+            let wob = (v.time / 70.0).sin() * 2.0;
+            card(ctx, (cx - w / 2.0, cy - h / 2.0 - 60.0 + wob, w, h), 16.0, RED, 4.0);
+            ink_text(ctx, "BOSS ĐANG TỚI!", (cx, cy - 72.0 + wob), 32.0, 800, RED_D, "center");
+            ink_text(ctx, "Tránh xa vòng đỏ", (cx, cy - 40.0 + wob), 12.0, 700, INK, "center");
+        }
+        Phase::Over { winner, .. } => {
+            rect(ctx, "rgba(42,37,33,0.28)", 0.0, HUD, GAME_W as f64, GAME_H as f64 - HUD);
+            let mine = v.me.map(|m| st.players[m].team);
+            let boss = st.mode == Mode::Boss;
+            let title = match winner {
+                Some(_) if boss => "HẠ BOSS RỒI!".to_string(),
+                None if boss && st.time_left == 0 => "HẾT GIỜ!".to_string(),
+                None if boss => "THUA RỒI…".to_string(),
+                None => "HOÀ!".to_string(),
+                Some(w) if mine == Some(w) => "THẮNG RỒI!".to_string(),
+                Some(w) if teams => format!("Đội {} thắng", TEAM_NAMES[w as usize % 4]),
+                Some(w) => {
+                    let who = st.players.iter().position(|p| p.team == w).and_then(|i| v.names.get(i));
+                    format!("{} thắng", who.map(String::as_str).unwrap_or("?"))
+                }
+            };
+            let fill = match winner {
+                Some(_) if boss => GREEN,
+                None if boss => RED,
+                None => AMBER,
+                Some(w) if mine == Some(w) => GREEN,
+                _ => PAPER,
+            };
+            let w = (text_width(ctx, &title, 36.0, 800) + 80.0).max(380.0);
+            let h = if v.hint.is_some() { 150.0 } else { 118.0 };
+            let (x, y) = (cx - w / 2.0, cy - h / 2.0);
+            card(ctx, (x, y, w, h), 16.0, fill, 5.0);
+            ink_text(ctx, "KẾT THÚC VÁN", (cx, y + 24.0), 11.0, 700, MUTED, "center");
+            ink_text(ctx, &title, (cx, y + 62.0), 36.0, 800, INK, "center");
+            if let Some(hint) = v.hint {
+                rect(ctx, LINE, x + 20.0, y + 98.0, w - 40.0, 1.5);
+                ink_text(ctx, hint, (cx, y + 122.0), 12.0, 600, MUTED, "center");
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The screen behind the menus: a quiet board with the heroes walking by.
+pub fn draw_idle(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, time: f64, zoom: f64) {
+    let kind = ((time / 9000.0) as usize) % THEMES.len();
+    let th = &THEMES[kind];
+    ground(ctx, layers, kind, zoom);
+    begin(ctx, zoom);
+    rect(ctx, PANEL, 0.0, 0.0, GAME_W as f64, HUD);
+    rect(ctx, LINE, 0.0, HUD - 2.0, GAME_W as f64, 2.0);
+
+    let row = H as f64 / 2.0;
+    let mut objs: Vec<(f64, Option<usize>, usize)> = Vec::new();
+    ctx.begin_path();
+    for ty in (1..H).step_by(2) {
+        for tx in (1..W).step_by(2) {
+            let c = (ty * W + tx) as usize;
+            add_block_shadow(ctx, tx as f64 + 0.98, ty as f64 + 0.02, ty as f64 + 0.98, 0.3);
+            objs.push((ty as f64 + 0.5, None, c));
+        }
+    }
+    let span = W as f64 - 0.6;
+    let walkers: Vec<(usize, f64)> = (0..heroes::HERO_COLORS.len()).map(|h| (h, 0.3 + (time / 700.0 + h as f64 * span / 8.0) % span)).collect();
+    for &(_, gx) in &walkers {
+        let (x, y) = feet(gx, row);
+        add_ellipse(ctx, x, y, 12.0, 5.5);
+    }
+    for h in 0..walkers.len() {
+        objs.push((row, Some(h), 0));
+    }
+    ctx.set_fill_style_str(SHADOW);
+    ctx.fill();
+    objs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, hero, c) in objs {
+        match hero {
+            None => draw_wall(ctx, th, kind, c),
+            Some(h) => {
+                let gx = walkers[h].1;
+                let (x, y) = feet(gx, row);
+                let fade = ((gx - 0.3) / 0.6).min((span + 0.3 - gx) / 0.6).clamp(0.0, 1.0);
+                ctx.set_global_alpha(fade);
+                let pose = Pose { flip: true, side: true, walk: Some((time / 470.0 + h as f64 * 0.3) % 1.0), time, ..Pose::default() };
+                heroes::draw_hero(ctx, h, x, y, 1.0, &pose);
+                ctx.set_global_alpha(1.0);
+            }
+        }
+    }
+}
+
+const SHEET_CELL: (f64, f64) = (64.0, 84.0);
+const SHEET_COLUMNS: [&str; 12] = ["trước", "bước", "bước", "nghiêng", "bước", "bước", "sau", "bước", "bị nhốt", "thắng", "đặt bom", "choáng"];
+/// Size of the hero sheet in CSS pixels.
+pub const HERO_SHEET: (f64, f64) = (SHEET_CELL.0 * 12.0 + 20.0, SHEET_CELL.1 * 8.0 + 30.0);
+
+/// Every hero in every pose, for checking the art.
+pub fn draw_hero_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64) {
+    let _ = ctx.set_transform(scale, 0.0, 0.0, scale, 0.0, 0.0);
+    rect(ctx, BG, 0.0, 0.0, HERO_SHEET.0, HERO_SHEET.1);
+    let (cw, ch) = SHEET_CELL;
+    for (col, label) in SHEET_COLUMNS.iter().enumerate() {
+        ink_text(ctx, label, (20.0 + (col as f64 + 0.5) * cw, 14.0), 10.0, 600, MUTED, "center");
+    }
+    for hero in 0..heroes::HERO_COLORS.len() {
+        for col in 0..SHEET_COLUMNS.len() {
+            let (x, y) = (20.0 + (col as f64 + 0.5) * cw, 30.0 + (hero as f64 + 1.0) * ch - 12.0);
+            if (hero + col) % 2 == 0 {
+                rect(ctx, GRID, x - cw / 2.0, y - ch + 12.0, cw, ch);
+            }
+            blob(ctx, SHADOW, x, y, 12.0, 5.5);
+            let base = Pose { time, ..Pose::default() };
+            let pose = match col {
+                0 => base,
+                1 | 2 => Pose { walk: Some(if col == 1 { 0.25 } else { 0.75 }), ..base },
+                3 => Pose { side: true, ..base },
+                4 | 5 => Pose { side: true, walk: Some(if col == 4 { 0.25 } else { 0.75 }), ..base },
+                6 => Pose { back: true, ..base },
+                7 => Pose { back: true, walk: Some(0.25), ..base },
+                8 => Pose { arms: Arms::Up, eyes: Eyes::Wide, ..base },
+                9 => Pose { arms: Arms::Up, eyes: Eyes::Happy, ..base },
+                10 => Pose { arms: Arms::Forward, ..base },
+                _ => Pose { eyes: Eyes::Dizzy, ..base },
+            };
+            heroes::draw_hero(ctx, hero, x, y, 1.0, &pose);
+        }
+    }
+}
+
+/// A hero portrait for the page's menus, on a canvas of its own.
+pub fn draw_portrait(ctx: &CanvasRenderingContext2d, hero: usize, size: f64, scale: f64) {
+    let _ = ctx.set_transform(scale, 0.0, 0.0, scale, 0.0, 0.0);
+    ctx.clear_rect(0.0, 0.0, size, size);
+    heroes::portrait(ctx, hero, size / 2.0, size / 2.0, size);
+}
+
+const BEAST_CELL: (f64, f64) = (135.0, 80.0);
+const BOSS_ROW: f64 = 165.0;
+const BEAST_COLUMNS: [&str; 8] = ["trước", "bước", "nghiêng", "bước", "sau", "trúng đòn", "tan 30%", "tan 70%"];
+const BOSS_COLUMNS: [[&str; 8]; 2] =
+    [["trước", "bước", "nghiêng", "sau", "dậm (gồng)", "phun bom", "xoay mai", "gầm"], ["đang rơi", "choáng", "trúng đòn", "giận", "chết 25%", "chết 55%", "chết 80%", ""]];
+/// Size of the monster sheet in CSS pixels.
+pub const MONSTER_SHEET: (f64, f64) = (BEAST_CELL.0 * 8.0 + 20.0, 30.0 + BEAST_CELL.1 * 4.0 + 2.0 * (BOSS_ROW + 20.0));
+
+fn sample(kind: Kind, facing: Dir, act: Act) -> Monster {
+    Monster { id: 3, kind, x: 0, y: 0, facing, moving: false, walk: 0, hp: 9, max_hp: 9, hurt: 0, act, step_left: 0, timer: 0, calls: 0 }
+}
+
+/// Every monster in every pose, for checking the art.
+pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64) {
+    let _ = ctx.set_transform(scale, 0.0, 0.0, scale, 0.0, 0.0);
+    ctx.set_line_join("round");
+    rect(ctx, BG, 0.0, 0.0, MONSTER_SHEET.0, MONSTER_SHEET.1);
+    let (cw, ch) = BEAST_CELL;
+    for (col, label) in BEAST_COLUMNS.iter().enumerate() {
+        ink_text(ctx, label, (20.0 + (col as f64 + 0.5) * cw, 14.0), 10.0, 600, MUTED, "center");
+    }
+    let kinds = [Kind::Slime, Kind::Shroom, Kind::Bee, Kind::Beetle];
+    for (row, &kind) in kinds.iter().enumerate() {
+        for col in 0..8 {
+            let (x, y) = (20.0 + (col as f64 + 0.5) * cw, 30.0 + (row as f64 + 1.0) * ch - 12.0);
+            if (row + col) % 2 == 0 {
+                rect(ctx, GRID, x - cw / 2.0, y - ch + 12.0, cw, ch);
+            }
+            let dying = bb_sim::monsters::DYING_TICKS as f64;
+            let mut m = sample(kind, Dir::Down, Act::Roam);
+            match col {
+                1 | 3 => {
+                    m.moving = true;
+                    m.walk = 6;
+                    if col == 3 {
+                        m.facing = Dir::Left;
+                    }
+                }
+                2 => m.facing = Dir::Left,
+                4 => m.facing = Dir::Up,
+                5 => {
+                    m.hurt = 8;
+                    m.hp = 1;
+                }
+                6 => m.act = Act::Dying((dying * 0.7) as u16),
+                7 => m.act = Act::Dying((dying * 0.3) as u16),
+                _ => {}
+            }
+            blob(ctx, SHADOW, x, y, 14.0, 6.0);
+            monsters::draw_monster(ctx, &m, x, y, time);
+        }
+    }
+    let top = 30.0 + ch * 4.0;
+    let dying = bb_sim::monsters::BOSS_DYING_TICKS as f64;
+    for (row, labels) in BOSS_COLUMNS.iter().enumerate() {
+        let y0 = top + row as f64 * (BOSS_ROW + 20.0);
+        for (col, label) in labels.iter().enumerate() {
+            if label.is_empty() {
+                continue;
+            }
+            let x = 20.0 + (col as f64 + 0.5) * cw;
+            ink_text(ctx, label, (x, y0 + 10.0), 10.0, 600, MUTED, "center");
+            if (row + col) % 2 == 0 {
+                rect(ctx, GRID, x - cw / 2.0, y0 + 20.0, cw, BOSS_ROW);
+            }
+            let y = y0 + 20.0 + BOSS_ROW - 18.0;
+            let mut m = sample(Kind::Boss, Dir::Down, Act::Roam);
+            match (row, col) {
+                (0, 1) => {
+                    m.moving = true;
+                    m.walk = 6;
+                }
+                (0, 2) => m.facing = Dir::Left,
+                (0, 3) => m.facing = Dir::Up,
+                (0, 4) => m.act = Act::Stomp(6),
+                (0, 5) => m.act = Act::Erupt(4),
+                (0, 6) => m.act = Act::Slide,
+                (0, 7) => m.act = Act::Roar(10),
+                (1, 0) => m.act = Act::Land(bb_sim::monsters::LAND_TICKS / 5),
+                (1, 1) => m.act = Act::Dazed(30),
+                (1, 2) => m.hurt = 8,
+                (1, 3) => m.hp = 2,
+                (1, 4) => m.act = Act::Dying((dying * 0.75) as u16),
+                (1, 5) => m.act = Act::Dying((dying * 0.45) as u16),
+                (1, 6) => m.act = Act::Dying((dying * 0.2) as u16),
+                _ => {}
+            }
+            blob(ctx, SHADOW, x, y - 18.0, 54.0, 18.0);
+            monsters::draw_monster(ctx, &m, x, y, time);
+        }
+    }
+}

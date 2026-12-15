@@ -1,0 +1,486 @@
+//! Blast Buddies browser client: the game loop, rendering and prediction
+//! run here; web/main.js owns the menus and the WebSocket.
+//!
+//! Online, the client runs its own copy of the simulation ahead of the
+//! server: every tick it applies the local input immediately and sends it.
+//! When a snapshot arrives it restarts from the server's state and replays
+//! the inputs the server has not applied yet (`ack` says which).
+
+mod heroes;
+mod monsters;
+mod render;
+mod style;
+
+use std::collections::VecDeque;
+
+use bb_proto::{C2S, PROTOCOL, S2C};
+use bb_sim::{Dir, HEROES, Input, Mode as GameMode, Phase, PlayerSpec, State, TICK_HZ, ai::Brain, maps};
+use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::*;
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
+
+const STEP_MS: f64 = 1000.0 / TICK_HZ as f64;
+/// Inputs kept for replay; beyond this the server is not answering anyway.
+const MAX_PENDING: usize = 180;
+
+#[wasm_bindgen(start)]
+pub fn start() {
+    console_error_panic_hook::set_once();
+}
+
+#[derive(Default)]
+struct Keys {
+    /// Held directions, most recent last; the most recent one wins.
+    dirs: Vec<Dir>,
+    bomb: bool,
+    needle: bool,
+    /// Presses since the last tick, so a tap shorter than a tick still
+    /// counts.
+    bomb_tap: bool,
+    needle_tap: bool,
+}
+
+impl Keys {
+    /// This tick's input; consumes the taps.
+    fn take_input(&mut self) -> Input {
+        let input = Input {
+            dir: self.dirs.last().copied(),
+            bomb: self.bomb || self.bomb_tap,
+            needle: self.needle || self.needle_tap,
+        };
+        self.bomb_tap = false;
+        self.needle_tap = false;
+        input
+    }
+}
+
+#[derive(Clone)]
+struct OfflineSetup {
+    name: String,
+    hero: u8,
+    bots: u8,
+    map: u8,
+    teams: bool,
+}
+
+struct Offline {
+    st: State,
+    brains: Vec<Option<Brain>>,
+    names: Vec<String>,
+    setup: OfflineSetup,
+}
+
+struct Online {
+    st: State,
+    me: usize,
+    names: Vec<String>,
+    pending: VecDeque<(u32, Input)>,
+    seq: u32,
+    /// Inputs not sent yet, starting at sequence number `out_seq`.
+    out: Vec<u8>,
+    out_seq: u32,
+    /// The room went back to its lobby; keep showing the last state.
+    done: bool,
+}
+
+enum Mode {
+    Idle,
+    Offline(Offline),
+    Online(Online),
+}
+
+fn random_seed() -> u64 {
+    (js_sys::Math::random() * u32::MAX as f64) as u64 ^ (((js_sys::Math::random() * u32::MAX as f64) as u64) << 32)
+}
+
+/// The inputs to predict one tick: ours, and everyone else's last known.
+fn predicted_inputs(st: &State, me: usize, mine: Input) -> Vec<Input> {
+    let mut inputs: Vec<Input> = st.players.iter().map(|p| p.input).collect();
+    if let Some(slot) = inputs.get_mut(me) {
+        *slot = mine;
+    }
+    inputs
+}
+
+#[wasm_bindgen]
+pub struct App {
+    canvas: HtmlCanvasElement,
+    ctx: CanvasRenderingContext2d,
+    /// Offscreen canvases; drawing works without them, only slower.
+    layers: Option<render::Layers>,
+    fx: render::Fx,
+    keys: Keys,
+    mode: Mode,
+    acc: f64,
+    last: f64,
+    now: f64,
+    offsets: Vec<(f64, f64)>,
+    ping: Option<f64>,
+    events: VecDeque<String>,
+}
+
+#[wasm_bindgen]
+impl App {
+    /// The page sizes the canvas's backing store to its on-screen size (see
+    /// `size` in the catalog); drawing scales to it.
+    #[wasm_bindgen(constructor)]
+    pub fn new(canvas_id: &str) -> Result<App, JsValue> {
+        let doc = web_sys::window().and_then(|w| w.document()).ok_or("no document")?;
+        let canvas: HtmlCanvasElement = doc.get_element_by_id(canvas_id).ok_or("no canvas element")?.dyn_into()?;
+        canvas.set_width(render::GAME_W);
+        canvas.set_height(render::GAME_H);
+        let ctx: CanvasRenderingContext2d = canvas.get_context("2d")?.ok_or("no 2d context")?.dyn_into()?;
+        Ok(App {
+            canvas,
+            ctx,
+            layers: render::Layers::new(&doc),
+            fx: render::Fx::default(),
+            keys: Keys::default(),
+            mode: Mode::Idle,
+            acc: 0.0,
+            last: 0.0,
+            now: 0.0,
+            offsets: Vec::new(),
+            ping: None,
+            events: VecDeque::new(),
+        })
+    }
+
+    /// Hero, map and team names for the menus, as JSON.
+    pub fn catalog() -> String {
+        let maps: Vec<&str> = maps::MAPS.iter().map(|m| m.name).collect();
+        let boss: Vec<bool> = maps::MAPS.iter().map(|m| m.mode == GameMode::Boss).collect();
+        serde_json::json!({
+            "heroes": HEROES,
+            "heroColors": heroes::HERO_COLORS,
+            "size": [render::GAME_W, render::GAME_H],
+            "maps": maps,
+            "bossMaps": boss,
+            "teams": style::TEAM_NAMES,
+            "teamColors": style::TEAM_COLORS,
+        })
+        .to_string()
+    }
+
+    /// A key went down or up (`KeyboardEvent.code`). Returns whether the
+    /// game used it, so the page can prevent scrolling.
+    pub fn key(&mut self, code: &str, down: bool) -> bool {
+        let dir = match code {
+            "ArrowUp" | "KeyW" => Some(Dir::Up),
+            "ArrowDown" | "KeyS" => Some(Dir::Down),
+            "ArrowLeft" | "KeyA" => Some(Dir::Left),
+            "ArrowRight" | "KeyD" => Some(Dir::Right),
+            _ => None,
+        };
+        if let Some(d) = dir {
+            self.keys.dirs.retain(|&x| x != d);
+            if down {
+                self.keys.dirs.push(d);
+            }
+            return true;
+        }
+        match code {
+            "Space" | "KeyJ" => {
+                self.keys.bomb_tap |= down && !self.keys.bomb;
+                self.keys.bomb = down;
+            }
+            "ShiftLeft" | "ShiftRight" | "KeyK" | "KeyE" => {
+                self.keys.needle_tap |= down && !self.keys.needle;
+                self.keys.needle = down;
+            }
+            "Enter" if down => {
+                if let Mode::Offline(o) = &self.mode
+                    && matches!(o.st.phase, Phase::Over { .. })
+                {
+                    let s = o.setup.clone();
+                    self.start_offline(&s.name, s.hero, s.bots, s.map, s.teams);
+                }
+            }
+            "Escape" if down => {
+                if matches!(self.mode, Mode::Offline(_)) {
+                    self.mode = Mode::Idle;
+                    self.events.push_back(r#"{"Menu":null}"#.into());
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Forget held keys (the window lost focus).
+    pub fn clear_keys(&mut self) {
+        self.keys = Keys::default();
+    }
+
+    /// Starts a round against bots. On a boss map the bots are teammates
+    /// and there may be none.
+    pub fn start_offline(&mut self, name: &str, hero: u8, bots: u8, map: u8, teams: bool) {
+        let boss = maps::get(map).mode == GameMode::Boss;
+        let bots = if boss { bots.min(7) } else { bots.clamp(1, 7) } as usize;
+        let seed = random_seed();
+        let mut heroes: Vec<u8> = (0..HEROES.len() as u8).filter(|&h| h != hero).collect();
+        let mut rng = bb_sim::splitmix(seed);
+        for i in (1..heroes.len()).rev() {
+            heroes.swap(i, bb_sim::rand_next(&mut rng) as usize % (i + 1));
+        }
+        let team_of = |i: usize| if teams { (i % 2) as u8 } else { i as u8 };
+        let mut specs = vec![PlayerSpec { team: team_of(0), hero }];
+        let mut names = vec![if name.trim().is_empty() { "Bạn".to_string() } else { name.trim().to_string() }];
+        for b in 0..bots {
+            let h = heroes[b % heroes.len()];
+            specs.push(PlayerSpec { team: team_of(b + 1), hero: h });
+            names.push(format!("Bot {}", HEROES[h as usize]));
+        }
+        let st = bb_sim::new_game(map, seed, &specs);
+        let brains = (0..specs.len()).map(|i| (i > 0).then(|| Brain::new(seed ^ ((i as u64) << 20)))).collect();
+        self.offsets = vec![(0.0, 0.0); specs.len()];
+        self.mode = Mode::Offline(Offline {
+            st,
+            brains,
+            names,
+            setup: OfflineSetup { name: name.to_string(), hero, bots: bots as u8, map, teams },
+        });
+    }
+
+    /// Back to the menu backdrop.
+    pub fn stop(&mut self) {
+        self.mode = Mode::Idle;
+        self.ping = None;
+    }
+
+    pub fn in_game(&self) -> bool {
+        match &self.mode {
+            Mode::Idle => false,
+            Mode::Offline(_) => true,
+            Mode::Online(n) => !n.done,
+        }
+    }
+
+    /// Runs the ticks due by time `t` (ms, from requestAnimationFrame) and
+    /// draws.
+    pub fn frame(&mut self, t: f64) {
+        if self.last == 0.0 {
+            self.last = t;
+        }
+        let dt = (t - self.last).clamp(0.0, 250.0);
+        self.last = t;
+        self.now = t;
+        self.acc += dt;
+        while self.acc >= STEP_MS {
+            self.acc -= STEP_MS;
+            self.tick();
+        }
+        for o in &mut self.offsets {
+            o.0 *= 0.82;
+            o.1 *= 0.82;
+        }
+        self.draw();
+    }
+
+    fn tick(&mut self) {
+        let input = if matches!(self.mode, Mode::Idle) { Input::default() } else { self.keys.take_input() };
+        match &mut self.mode {
+            Mode::Idle => {}
+            Mode::Offline(o) => {
+                let inputs: Vec<Input> = (0..o.st.players.len())
+                    .map(|i| match o.brains[i].as_mut() {
+                        Some(brain) => bb_sim::ai::think(&o.st, i, brain),
+                        None => input,
+                    })
+                    .collect();
+                bb_sim::step(&mut o.st, &inputs);
+            }
+            Mode::Online(n) if !n.done => {
+                n.seq += 1;
+                n.pending.push_back((n.seq, input));
+                if n.pending.len() > MAX_PENDING {
+                    n.pending.pop_front();
+                }
+                if n.out.is_empty() {
+                    n.out_seq = n.seq;
+                }
+                n.out.push(input.to_byte());
+                let inputs = predicted_inputs(&n.st, n.me, input);
+                bb_sim::step(&mut n.st, &inputs);
+            }
+            Mode::Online(_) => {}
+        }
+    }
+
+    fn draw(&mut self) {
+        let zoom = self.canvas.width() as f64 / render::GAME_W as f64;
+        let (st, me, names, ping, hint) = match &self.mode {
+            Mode::Idle => return render::draw_idle(&self.ctx, self.layers.as_mut(), self.now, zoom),
+            Mode::Offline(o) => {
+                let hint = matches!(o.st.phase, Phase::Over { .. }).then_some("Enter: chơi lại  ·  Esc: về menu");
+                (&o.st, Some(0), &o.names, None, hint)
+            }
+            Mode::Online(n) => (&n.st, Some(n.me), &n.names, self.ping, None),
+        };
+        self.fx.update(st, self.now);
+        let view = render::View { st, me, names, offsets: &self.offsets, time: self.now, ping, hint };
+        render::draw(&self.ctx, self.layers.as_mut(), &view, &self.fx, zoom);
+    }
+
+    /// The input frame to send now, if any.
+    pub fn take_input_packet(&mut self) -> Option<Vec<u8>> {
+        let Mode::Online(n) = &mut self.mode else { return None };
+        if n.out.is_empty() {
+            return None;
+        }
+        let inputs = std::mem::take(&mut n.out);
+        Some(bb_proto::encode(&C2S::Input { seq: n.out_seq, inputs }))
+    }
+
+    pub fn hello(name: &str, password: &str) -> Vec<u8> {
+        bb_proto::encode(&C2S::Hello { name: name.into(), password: password.into(), protocol: PROTOCOL })
+    }
+
+    pub fn ping_packet(&self) -> Vec<u8> {
+        bb_proto::encode(&C2S::Ping { t: js_sys::Date::now() })
+    }
+
+    /// Encodes a lobby command given as JSON, e.g. `{"JoinRoom":{"room":3}}`.
+    pub fn encode(json: &str) -> Result<Vec<u8>, JsValue> {
+        let msg: C2S = serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        Ok(bb_proto::encode(&msg))
+    }
+
+    /// Handles a server frame. Game frames are consumed here; lobby frames
+    /// come back as JSON for the page.
+    pub fn handle_server(&mut self, bytes: &[u8]) -> Option<String> {
+        let msg: S2C = bb_proto::decode(bytes)?;
+        match msg {
+            S2C::Snapshot { ack, state } => {
+                self.reconcile(ack, state);
+                None
+            }
+            S2C::GameStart { you, names, state } => {
+                self.offsets = vec![(0.0, 0.0); state.players.len()];
+                self.mode = Mode::Online(Online {
+                    st: state,
+                    me: you as usize,
+                    names,
+                    pending: VecDeque::new(),
+                    seq: 0,
+                    out: Vec::new(),
+                    out_seq: 1,
+                    done: false,
+                });
+                Some(serde_json::json!({ "GameStart": { "you": you } }).to_string())
+            }
+            S2C::Pong { t } => {
+                self.ping = Some(js_sys::Date::now() - t);
+                None
+            }
+            S2C::Room { room } => {
+                if !room.in_game
+                    && let Mode::Online(n) = &mut self.mode
+                {
+                    n.done = true;
+                }
+                serde_json::to_string(&S2C::Room { room }).ok()
+            }
+            S2C::LeftRoom => {
+                self.stop();
+                serde_json::to_string(&S2C::LeftRoom).ok()
+            }
+            other => serde_json::to_string(&other).ok(),
+        }
+    }
+
+    /// A summary of the running game for tests and debugging (JSON).
+    pub fn debug_json(&self) -> String {
+        let (mode, st, me, pending) = match &self.mode {
+            Mode::Idle => return r#"{"mode":"idle"}"#.into(),
+            Mode::Offline(o) => ("offline", &o.st, 0, 0),
+            Mode::Online(n) => ("online", &n.st, n.me, n.pending.len()),
+        };
+        let players: Vec<_> = st
+            .players
+            .iter()
+            .map(|p| serde_json::json!({ "x": p.x, "y": p.y, "alive": p.alive, "trapped": p.trapped, "team": p.team }))
+            .collect();
+        serde_json::json!({
+            "mode": mode,
+            "tick": st.tick,
+            "me": me,
+            "phase": format!("{:?}", st.phase),
+            "bombs": st.bombs.len(),
+            "boss": st.mode == GameMode::Boss,
+            "wave": st.wave,
+            "monsters": st.monsters.len(),
+            "pending": pending,
+            "ping": self.ping,
+            "players": players,
+        })
+        .to_string()
+    }
+
+    /// Pops one event for the page (JSON), such as `{"Menu":null}`.
+    pub fn take_event(&mut self) -> Option<String> {
+        self.events.pop_front()
+    }
+}
+
+/// Draws hero `hero` into a square canvas for the menus; `scale` is the
+/// canvas's pixels per CSS pixel.
+#[wasm_bindgen]
+pub fn portrait(canvas: &HtmlCanvasElement, hero: u8, scale: f64) -> Result<(), JsValue> {
+    let ctx: CanvasRenderingContext2d = canvas.get_context("2d")?.ok_or("no 2d context")?.dyn_into()?;
+    render::draw_portrait(&ctx, hero as usize, canvas.width() as f64 / scale, scale);
+    Ok(())
+}
+
+/// Draws every hero in every pose, one row each, for checking the art:
+/// `blastBuddies.heroSheet()` in the console. Returns the size it needs.
+#[wasm_bindgen]
+pub fn hero_sheet(canvas: &HtmlCanvasElement, scale: f64, time: f64) -> Result<Vec<u32>, JsValue> {
+    let (w, h) = render::HERO_SHEET;
+    canvas.set_width((w * scale) as u32);
+    canvas.set_height((h * scale) as u32);
+    let ctx: CanvasRenderingContext2d = canvas.get_context("2d")?.ok_or("no 2d context")?.dyn_into()?;
+    render::draw_hero_sheet(&ctx, scale, time);
+    Ok(vec![canvas.width(), canvas.height()])
+}
+
+/// Draws every monster in every pose, for checking the art:
+/// `blastBuddies.monsterSheet()` in the console.
+#[wasm_bindgen]
+pub fn monster_sheet(canvas: &HtmlCanvasElement, scale: f64, time: f64) -> Result<Vec<u32>, JsValue> {
+    let (w, h) = render::MONSTER_SHEET;
+    canvas.set_width((w * scale) as u32);
+    canvas.set_height((h * scale) as u32);
+    let ctx: CanvasRenderingContext2d = canvas.get_context("2d")?.ok_or("no 2d context")?.dyn_into()?;
+    render::draw_monster_sheet(&ctx, scale, time);
+    Ok(vec![canvas.width(), canvas.height()])
+}
+
+impl App {
+    fn reconcile(&mut self, ack: u32, state: State) {
+        let Mode::Online(n) = &mut self.mode else { return };
+        if n.done {
+            n.st = state;
+            return;
+        }
+        while n.pending.front().is_some_and(|&(s, _)| s <= ack) {
+            n.pending.pop_front();
+        }
+        let mut st = state;
+        for &(_, input) in &n.pending {
+            let inputs = predicted_inputs(&st, n.me, input);
+            bb_sim::step(&mut st, &inputs);
+        }
+        // Keep each player where it was drawn and ease into the corrected
+        // position over the next frames.
+        for (i, p) in st.players.iter().enumerate() {
+            let (Some(old), Some(o)) = (n.st.players.get(i), self.offsets.get_mut(i)) else { continue };
+            o.0 += render::units_to_tiles(old.x - p.x);
+            o.1 += render::units_to_tiles(old.y - p.y);
+            if o.0.abs() > 2.0 || o.1.abs() > 2.0 {
+                *o = (0.0, 0.0);
+            }
+        }
+        n.st = st;
+    }
+}

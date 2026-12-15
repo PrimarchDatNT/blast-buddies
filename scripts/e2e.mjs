@@ -1,0 +1,162 @@
+// Browser smoke test: an offline round, then an online round with two
+// players and a bot. Needs a running server and playwright-core:
+//   BB_ADDR=127.0.0.1:8090 BB_PASSWORD=test target/release/bb-server &
+//   PLAYWRIGHT=/path/to/playwright-core node scripts/e2e.mjs http://127.0.0.1:8090 test [shots-dir]
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT || 'playwright-core');
+const [url = 'http://127.0.0.1:8090', password = '', shots = ''] = process.argv.slice(2);
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const state = (page) => page.evaluate(() => JSON.parse(window.blastBuddies.app.debug_json()));
+const shot = async (page, name) => shots && page.screenshot({ path: `${shots}/${name}.png` });
+let failures = 0;
+const check = (ok, msg) => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`);
+  if (!ok) failures++;
+};
+
+async function hold(page, key, ms) {
+  await page.keyboard.down(key);
+  await sleep(ms);
+  await page.keyboard.up(key);
+}
+
+/// Waits out the countdown.
+async function waitPlaying(page) {
+  for (let i = 0; i < 100; i++) {
+    if ((await state(page)).phase === 'Playing') return;
+    await sleep(100);
+  }
+  throw new Error('round never started');
+}
+
+const browser = await chromium.launch();
+const errors = [];
+const newPage = async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 820 } });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await page.goto(url);
+  await page.waitForFunction(() => window.blastBuddies);
+  return page;
+};
+
+// ---- offline ----
+{
+  const page = await newPage();
+  await shot(page, '1-menu');
+  await page.fill('#name', 'Tester');
+  await page.click('#play-offline');
+  await waitPlaying(page);
+  const before = (await state(page)).players[0];
+  // Spawn 1 is the top-left corner: down then right are open lanes.
+  await hold(page, 'ArrowDown', 300);
+  const after = (await state(page)).players[0];
+  check(after.y > before.y, `offline: holding ↓ moves the player (${before.y} → ${after.y})`);
+  const bombsBefore = (await state(page)).bombs;
+  await page.keyboard.press('Space');
+  await sleep(50);
+  check((await state(page)).bombs > bombsBefore, 'offline: a quick Space tap places a bomb');
+  await hold(page, 'ArrowUp', 400);
+  await hold(page, 'ArrowRight', 500);
+  await sleep(2500);
+  await shot(page, '2-offline');
+  const s = await state(page);
+  check(s.players.filter((p) => p.alive).length >= 2, `offline: bots are alive and playing (tick ${s.tick})`);
+  await page.keyboard.press('Escape');
+  await sleep(100);
+  check(await page.isVisible('#menu'), 'offline: Esc returns to the menu');
+  await page.context().close();
+}
+
+// ---- offline boss round ----
+{
+  const page = await newPage();
+  await page.selectOption('#off-mode', 'boss');
+  const bossMap = await page.$eval('#off-map', (s) => s.value);
+  await page.selectOption('#bots', '1');
+  await page.click('#play-offline');
+  await waitPlaying(page);
+  const s = await state(page);
+  check(s.boss && s.wave === 1 && s.monsters >= 5 && s.players.length === 2 && s.players.every((p) => p.team === 0),
+    `offline boss: map ${bossMap}, 2 teammates against ${s.monsters} monsters`);
+  await sleep(1500);
+  await shot(page, '2b-boss');
+  await page.keyboard.press('Escape');
+  await page.context().close();
+}
+
+// ---- online ----
+{
+  const a = await newPage();
+  const b = await newPage();
+  for (const [page, name] of [[a, 'An'], [b, 'Bình']]) {
+    await page.fill('#name', name);
+    await page.fill('#password', password);
+    await page.click('#connect');
+    await page.waitForSelector('#rooms:not([hidden])', { timeout: 5000 });
+  }
+  check(true, 'online: both players reached the room list');
+  await a.fill('#room-name', 'Phòng test');
+  await a.click('#create-room');
+  await a.waitForSelector('#lobby:not([hidden])');
+  await b.waitForSelector('#room-list li.clickable');
+  await b.click('#room-list li.clickable');
+  await b.waitForSelector('#lobby:not([hidden])');
+  await a.click('#add-bot');
+  await sleep(200);
+  check((await a.locator('#slots li').count()) === 3, 'online: lobby shows 2 players + 1 bot');
+  await shot(a, '3-lobby');
+  await a.click('#start');
+  await waitPlaying(a);
+  await waitPlaying(b);
+
+  const meA = (await state(a)).me;
+  const start = (await state(a)).players[meA];
+  await hold(a, 'ArrowDown', 400);
+  await sleep(400);
+  const predicted = (await state(a)).players[meA];
+  const seenByB = (await state(b)).players[meA];
+  check(predicted.y > start.y, `online: An moves on its own screen (${start.y} → ${predicted.y})`);
+  check(Math.abs(seenByB.y - predicted.y) < 64 && seenByB.x === predicted.x,
+    `online: Bình sees An where An predicted (${seenByB.y} vs ${predicted.y})`);
+  const bombsBefore = (await state(a)).bombs;
+  await b.keyboard.press('Space');
+  await sleep(300);
+  check((await state(a)).bombs > bombsBefore, "online: Bình's quick tap places a bomb An can see");
+  await sleep(2200);
+  const sa = await state(a);
+  check(sa.ping !== null && sa.ping < 50, `online: ping on localhost ${sa.ping?.toFixed(1)} ms`);
+  check(sa.pending < 20, `online: unacknowledged inputs stay low (${sa.pending})`);
+  await shot(a, '4-online-a');
+  await shot(b, '5-online-b');
+}
+
+// ---- online boss round, alone ----
+{
+  const c = await newPage();
+  await c.fill('#name', 'Cường');
+  await c.fill('#password', password);
+  await c.click('#connect');
+  await c.waitForSelector('#rooms:not([hidden])', { timeout: 5000 });
+  await c.fill('#room-name', 'Đánh boss');
+  await c.click('#create-room');
+  await c.waitForSelector('#lobby:not([hidden])');
+  const boss = await c.$eval('#room-map optgroup:last-child option', (o) => o.value);
+  await c.selectOption('#room-map', boss);
+  await c.waitForSelector('#boss-note:not([hidden])');
+  check(await c.isHidden('#team-pick'), 'online boss: a boss map hides the team choice');
+  await c.click('#start');
+  await waitPlaying(c);
+  await sleep(1000);
+  const s = await state(c);
+  check(s.boss && s.monsters >= 5 && s.players.length === 1, `online boss: one player starts against ${s.monsters} monsters`);
+  await shot(c, '6-online-boss');
+}
+
+check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
+await browser.close();
+process.exit(failures ? 1 : 0);

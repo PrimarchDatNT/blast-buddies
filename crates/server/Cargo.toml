@@ -1,0 +1,12 @@
+[package]
+name = "bb-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bb-sim.workspace = true
+bb-proto.workspace = true
+axum = { version = "0.8", features = ["ws"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
+tower-http = { version = "0.6", features = ["fs"] }

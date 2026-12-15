@@ -1,0 +1,782 @@
+//! Blast Buddies game rules.
+//!
+//! The simulation is deterministic and integer-only, so the server (native)
+//! and the browser client (wasm32) compute identical states from identical
+//! inputs. The client uses that to predict its own player between server
+//! snapshots.
+
+use serde::{Deserialize, Serialize};
+
+pub mod ai;
+pub mod maps;
+pub mod monsters;
+
+pub use monsters::{Act, Kind, Monster};
+
+pub const W: i32 = 19;
+pub const H: i32 = 13;
+pub const CELLS: usize = (W * H) as usize;
+/// World units per tile. Positions are player centres in these units.
+pub const TILE: i32 = 1024;
+pub const HALF: i32 = TILE / 2;
+pub const TICK_HZ: u32 = 60;
+pub const FUSE_TICKS: u16 = 150;
+pub const FLAME_TICKS: u8 = 30;
+pub const TRAP_TICKS: u16 = 330;
+pub const INVULN_TICKS: u16 = 90;
+pub const COUNTDOWN_TICKS: u16 = 180;
+pub const ROUND_TICKS: u32 = 210 * TICK_HZ;
+pub const BOSS_ROUND_TICKS: u32 = 300 * TICK_HZ;
+pub const OVER_TICKS: u16 = 240;
+/// Boss mode: lives each player starts with, and ticks before a player
+/// who lost one comes back.
+pub const BOSS_LIVES: u8 = 3;
+pub const RESPAWN_TICKS: u16 = 180;
+const RESPAWN_INVULN: u16 = 150;
+pub const MAX_PLAYERS: usize = 8;
+pub const MAX_BOMBS: u8 = 8;
+pub const MAX_RANGE: u8 = 8;
+pub const MAX_SPEED: u8 = 6;
+pub const MAX_NEEDLES: u8 = 3;
+pub const START_RANGE: u8 = 2;
+/// `Bomb::owner` of the bombs the boss rains down.
+pub const BOSS_OWNER: u8 = u8::MAX;
+
+/// Hero names, indexed by `Player::hero`.
+pub const HEROES: [&str; 8] = ["Ộp", "Lửa", "Bông", "Bíp", "Sao", "Đào", "Mochi", "Cam"];
+pub const TEAMS: u8 = 4;
+
+/// Perpendicular offset from a lane centre beyond which a blocked move
+/// slides the player toward the neighbouring lane instead.
+const CORNER_MIN: i32 = TILE / 6;
+/// A player keeps walking over a bomb it stood on until it is this far away.
+const OVERLAP: i32 = TILE - 96;
+/// Centre distance at which a free player touches a trapped one.
+const TOUCH: i32 = 640;
+const TRAPPED_SPEED: i32 = 12;
+
+pub const FLAME_H: u8 = 1;
+pub const FLAME_V: u8 = 2;
+pub const FLAME_CENTER: u8 = 4;
+
+pub fn speed_units(level: u8) -> i32 {
+    56 + 7 * level as i32
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Dir {
+    #[default]
+    Down,
+    Up,
+    Left,
+    Right,
+}
+
+impl Dir {
+    pub const ALL: [Dir; 4] = [Dir::Up, Dir::Down, Dir::Left, Dir::Right];
+
+    pub fn delta(self) -> (i32, i32) {
+        match self {
+            Dir::Down => (0, 1),
+            Dir::Up => (0, -1),
+            Dir::Left => (-1, 0),
+            Dir::Right => (1, 0),
+        }
+    }
+}
+
+/// One tick of player intent. `bomb` and `needle` act on the press, not
+/// while held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Input {
+    pub dir: Option<Dir>,
+    pub bomb: bool,
+    pub needle: bool,
+}
+
+const BTN_BOMB: u8 = 1;
+const BTN_NEEDLE: u8 = 2;
+
+impl Input {
+    pub fn to_byte(self) -> u8 {
+        let d = match self.dir {
+            None => 0,
+            Some(Dir::Down) => 1,
+            Some(Dir::Up) => 2,
+            Some(Dir::Left) => 3,
+            Some(Dir::Right) => 4,
+        };
+        d | ((self.bomb as u8) << 3) | ((self.needle as u8) << 4)
+    }
+
+    pub fn from_byte(b: u8) -> Self {
+        let dir = match b & 7 {
+            1 => Some(Dir::Down),
+            2 => Some(Dir::Up),
+            3 => Some(Dir::Left),
+            4 => Some(Dir::Right),
+            _ => None,
+        };
+        Input { dir, bomb: b & 8 != 0, needle: b & 16 != 0 }
+    }
+
+    fn buttons(self) -> u8 {
+        ((self.bomb as u8) * BTN_BOMB) | ((self.needle as u8) * BTN_NEEDLE)
+    }
+}
+
+/// What a round is about, set by its map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Mode {
+    /// Everyone against everyone, or team against team.
+    #[default]
+    Battle,
+    /// All players together against waves of monsters, then a boss.
+    Boss,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tile {
+    Floor,
+    Wall,
+    Crate,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Item {
+    BombUp,
+    RangeUp,
+    SpeedUp,
+    Needle,
+    RangeMax,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bomb {
+    pub id: u32,
+    pub owner: u8,
+    pub tx: u8,
+    pub ty: u8,
+    pub fuse: u16,
+    pub range: u8,
+    /// Players allowed to stand on this bomb: those on it when it was placed,
+    /// until they step off.
+    pub pass: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Player {
+    pub team: u8,
+    pub hero: u8,
+    pub x: i32,
+    pub y: i32,
+    pub facing: Dir,
+    pub moving: bool,
+    pub walk: u16,
+    pub alive: bool,
+    /// Ticks left inside the bubble; 0 when free.
+    pub trapped: u16,
+    pub invuln: u16,
+    pub bombs: u8,
+    pub range: u8,
+    pub speed: u8,
+    pub needles: u8,
+    /// Lives left, counting the current one; a player who loses one with
+    /// more left comes back at `home` after RESPAWN_TICKS.
+    pub lives: u8,
+    /// Ticks until a player who lost a life comes back.
+    pub respawn: u16,
+    pub home: (u8, u8),
+    /// The input applied on the last tick. Prediction repeats it for players
+    /// whose newer input is not known yet.
+    pub input: Input,
+    held: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Phase {
+    Countdown(u16),
+    Playing,
+    Over { winner: Option<u8>, left: u16 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct State {
+    pub tick: u32,
+    pub rng: u64,
+    pub map: u8,
+    pub mode: Mode,
+    pub theme: u8,
+    pub tiles: Vec<Tile>,
+    pub items: Vec<Option<Item>>,
+    /// Ticks left of the flame on each cell.
+    pub flames: Vec<u8>,
+    /// FLAME_H | FLAME_V | FLAME_CENTER bits of each burning cell.
+    pub flame_shape: Vec<u8>,
+    /// Cells burning only with the boss's fire, which spares monsters.
+    pub flame_foe: Vec<bool>,
+    pub bombs: Vec<Bomb>,
+    pub next_bomb: u32,
+    pub players: Vec<Player>,
+    pub monsters: Vec<Monster>,
+    pub next_monster: u32,
+    /// Boss mode: 1 while the first monsters are out, 2 once the boss
+    /// is coming or here.
+    pub wave: u8,
+    /// Ticks until the boss lands; 0 when it is not on its way.
+    pub wave_in: u16,
+    /// Top-left cell of the 2×2 spot where the boss lands.
+    pub lair: (u8, u8),
+    pub phase: Phase,
+    pub time_left: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PlayerSpec {
+    pub team: u8,
+    pub hero: u8,
+}
+
+#[inline]
+pub fn in_bounds(tx: i32, ty: i32) -> bool {
+    (0..W).contains(&tx) && (0..H).contains(&ty)
+}
+
+#[inline]
+pub fn idx(tx: i32, ty: i32) -> usize {
+    (ty * W + tx) as usize
+}
+
+#[inline]
+pub fn tile_of(v: i32) -> i32 {
+    v.div_euclid(TILE)
+}
+
+#[inline]
+pub fn center(t: i32) -> i32 {
+    t * TILE + HALF
+}
+
+pub fn splitmix(seed: u64) -> u64 {
+    let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    (z ^ (z >> 31)) | 1
+}
+
+pub fn rand_next(state: &mut u64) -> u32 {
+    let mut x = *state;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    *state = x;
+    (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32) as u32
+}
+
+/// Starts a round on map `map` with one player per spec, in spawn order.
+pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
+    let def = maps::get(map);
+    let mut rng = splitmix(seed);
+    let built = def.build(&mut rng);
+    let spawns = built.spawns;
+    let boss = def.mode == Mode::Boss;
+    let players: Vec<Player> = specs
+        .iter()
+        .take(MAX_PLAYERS)
+        .enumerate()
+        .map(|(i, s)| {
+            let (tx, ty) = spawns[maps::SPAWN_ORDER[i]];
+            Player {
+                // the boss mode is co-operative
+                team: if boss { 0 } else { s.team },
+                hero: s.hero,
+                x: center(tx),
+                y: center(ty),
+                facing: Dir::Down,
+                moving: false,
+                walk: 0,
+                alive: true,
+                trapped: 0,
+                invuln: 0,
+                bombs: 1,
+                range: START_RANGE,
+                speed: 0,
+                needles: 0,
+                lives: if boss { BOSS_LIVES } else { 1 },
+                respawn: 0,
+                home: (tx as u8, ty as u8),
+                input: Input::default(),
+                held: 0,
+            }
+        })
+        .collect();
+    let mut st = State {
+        tick: 0,
+        rng,
+        map,
+        mode: def.mode,
+        theme: def.theme,
+        tiles: built.tiles,
+        items: vec![None; CELLS],
+        flames: vec![0; CELLS],
+        flame_shape: vec![0; CELLS],
+        flame_foe: vec![false; CELLS],
+        bombs: Vec::new(),
+        next_bomb: 1,
+        players,
+        monsters: Vec::new(),
+        next_monster: 1,
+        wave: 0,
+        wave_in: 0,
+        lair: (built.lair.0 as u8, built.lair.1 as u8),
+        phase: Phase::Countdown(COUNTDOWN_TICKS),
+        time_left: if boss { BOSS_ROUND_TICKS } else { ROUND_TICKS },
+    };
+    if boss {
+        monsters::first_wave(&mut st, &built.monsters);
+    }
+    st
+}
+
+impl State {
+    pub fn tile(&self, tx: i32, ty: i32) -> Tile {
+        if in_bounds(tx, ty) { self.tiles[idx(tx, ty)] } else { Tile::Wall }
+    }
+
+    pub fn bomb_at(&self, tx: i32, ty: i32) -> Option<usize> {
+        self.bombs.iter().position(|b| b.tx as i32 == tx && b.ty as i32 == ty)
+    }
+
+    /// Whether player `pid` cannot enter cell (tx, ty).
+    pub fn solid_for(&self, tx: i32, ty: i32, pid: usize) -> bool {
+        if self.tile(tx, ty) != Tile::Floor {
+            return true;
+        }
+        match self.bomb_at(tx, ty) {
+            Some(b) => self.bombs[b].pass & (1 << pid) == 0,
+            None => false,
+        }
+    }
+
+    pub fn player_tile(&self, i: usize) -> (i32, i32) {
+        let p = &self.players[i];
+        (tile_of(p.x), tile_of(p.y))
+    }
+
+    pub fn active_bombs(&self, owner: usize) -> usize {
+        self.bombs.iter().filter(|b| b.owner as usize == owner).count()
+    }
+
+    pub fn is_over(&self) -> bool {
+        matches!(self.phase, Phase::Over { left: 0, .. })
+    }
+
+    fn rand(&mut self) -> u32 {
+        rand_next(&mut self.rng)
+    }
+
+    /// Whether a monster can be hit on cell `c` by the fire there.
+    fn burns_monsters(&self, c: usize) -> bool {
+        self.flames[c] > 0 && !self.flame_foe[c]
+    }
+}
+
+fn overlaps(p: &Player, tx: i32, ty: i32) -> bool {
+    (p.x - center(tx)).abs() < OVERLAP && (p.y - center(ty)).abs() < OVERLAP
+}
+
+/// Advances the round by one tick. `inputs[i]` is player i's input; missing
+/// entries mean no input.
+pub fn step(st: &mut State, inputs: &[Input]) {
+    st.tick = st.tick.wrapping_add(1);
+    for (i, p) in st.players.iter_mut().enumerate() {
+        p.input = inputs.get(i).copied().unwrap_or_default();
+    }
+    for c in 0..CELLS {
+        if st.flames[c] > 0 {
+            st.flames[c] -= 1;
+            if st.flames[c] == 0 {
+                st.flame_shape[c] = 0;
+                st.flame_foe[c] = false;
+            }
+        }
+    }
+    match st.phase {
+        Phase::Countdown(t) => {
+            st.phase = if t <= 1 { Phase::Playing } else { Phase::Countdown(t - 1) };
+            remember_buttons(st);
+            return;
+        }
+        Phase::Over { winner, left } => {
+            st.phase = Phase::Over { winner, left: left.saturating_sub(1) };
+            remember_buttons(st);
+            return;
+        }
+        Phase::Playing => {}
+    }
+    st.time_left = st.time_left.saturating_sub(1);
+
+    revive(st);
+    for i in 0..st.players.len() {
+        update_player(st, i);
+    }
+    release_bomb_passes(st);
+    monsters::act(st);
+    explode_bombs(st);
+    monsters::take_hits(st);
+    resolve_players(st);
+    monsters::touch_players(st);
+    count_lives(st);
+    check_round_end(st);
+    remember_buttons(st);
+}
+
+fn remember_buttons(st: &mut State) {
+    for p in &mut st.players {
+        p.held = p.input.buttons();
+    }
+}
+
+fn update_player(st: &mut State, i: usize) {
+    let p = &st.players[i];
+    if !p.alive {
+        st.players[i].moving = false;
+        return;
+    }
+    let input = p.input;
+    let pressed = input.buttons() & !p.held;
+
+    if p.trapped > 0 && pressed & BTN_NEEDLE != 0 && p.needles > 0 {
+        let p = &mut st.players[i];
+        p.needles -= 1;
+        p.trapped = 0;
+        p.invuln = INVULN_TICKS;
+    }
+
+    // The bomb goes on the cell the player is in before this tick's move.
+    if st.players[i].trapped == 0 && pressed & BTN_BOMB != 0 {
+        place_bomb(st, i);
+    }
+
+    let p = &st.players[i];
+    let speed = if p.trapped > 0 { TRAPPED_SPEED } else { speed_units(p.speed) };
+    let (mut nx, mut ny) = (p.x, p.y);
+    if let Some(d) = input.dir {
+        (nx, ny) = compute_move(st, i, d, speed);
+    }
+    let p = &mut st.players[i];
+    if let Some(d) = input.dir {
+        p.facing = d;
+    }
+    p.moving = (nx, ny) != (p.x, p.y);
+    if p.moving {
+        p.walk = p.walk.wrapping_add(1);
+    }
+    p.x = nx;
+    p.y = ny;
+}
+
+fn place_bomb(st: &mut State, i: usize) {
+    let (tx, ty) = st.player_tile(i);
+    let p = &st.players[i];
+    if st.tile(tx, ty) != Tile::Floor
+        || st.bomb_at(tx, ty).is_some()
+        || st.active_bombs(i) >= p.bombs as usize
+    {
+        return;
+    }
+    let mut pass = 0u8;
+    for (j, q) in st.players.iter().enumerate() {
+        if q.alive && overlaps(q, tx, ty) {
+            pass |= 1 << j;
+        }
+    }
+    let bomb = Bomb {
+        id: st.next_bomb,
+        owner: i as u8,
+        tx: tx as u8,
+        ty: ty as u8,
+        fuse: FUSE_TICKS,
+        range: p.range,
+        pass,
+    };
+    st.next_bomb = st.next_bomb.wrapping_add(1);
+    st.bombs.push(bomb);
+}
+
+/// Moves player `pid` one tick in direction `d` along the grid lanes and
+/// returns its new centre. A player turning between lanes first slides to
+/// the lane centre; one blocked near a corner slides toward the open lane.
+fn compute_move(st: &State, pid: usize, d: Dir, speed: i32) -> (i32, i32) {
+    let p = &st.players[pid];
+    let (dx, dy) = d.delta();
+    if dx != 0 {
+        move_axis(st, pid, p.x, p.y, dx, speed, true)
+    } else {
+        let (b, a) = move_axis(st, pid, p.y, p.x, dy, speed, false);
+        (a, b)
+    }
+}
+
+/// `a` is the coordinate along the move, `b` the perpendicular one.
+/// Returns (a, b).
+fn move_axis(st: &State, pid: usize, a: i32, b: i32, da: i32, speed: i32, along_x: bool) -> (i32, i32) {
+    let solid = |ta: i32, tb: i32| {
+        if along_x { st.solid_for(ta, tb, pid) } else { st.solid_for(tb, ta, pid) }
+    };
+    let approach = |a: i32, ca: i32, s: i32| {
+        if da > 0 && a < ca {
+            (a + s).min(ca)
+        } else if da < 0 && a > ca {
+            (a - s).max(ca)
+        } else {
+            a
+        }
+    };
+    let (mut a, mut b, mut s) = (a, b, speed);
+    let ta = tile_of(a);
+    let tb = tile_of(b);
+    let cb = center(tb);
+    let off = b - cb;
+    if off != 0 {
+        if !solid(ta + da, tb) {
+            let m = s.min(off.abs());
+            b -= off.signum() * m;
+            s -= m;
+            if b != cb {
+                return (a, b);
+            }
+        } else {
+            let side = off.signum();
+            if off.abs() >= CORNER_MIN && !solid(ta, tb + side) && !solid(ta + da, tb + side) {
+                return (a, b + side * s);
+            }
+            return (approach(a, center(ta), s), b);
+        }
+    }
+    if s == 0 {
+        return (a, b);
+    }
+    if solid(ta + da, tb) {
+        return (approach(a, center(ta), s), b);
+    }
+    a += da * s;
+    let nta = tile_of(a);
+    if nta != ta && solid(nta + da, tb) {
+        let nca = center(nta);
+        a = if da > 0 { a.min(nca) } else { a.max(nca) };
+    }
+    (a, b)
+}
+
+fn release_bomb_passes(st: &mut State) {
+    for b in &mut st.bombs {
+        for (j, p) in st.players.iter().enumerate() {
+            if b.pass & (1 << j) != 0 && (!p.alive || !overlaps(p, b.tx as i32, b.ty as i32)) {
+                b.pass &= !(1 << j);
+            }
+        }
+    }
+}
+
+fn roll_item(st: &mut State) -> Option<Item> {
+    roll_item_with(st, 45)
+}
+
+/// A random item `chance` percent of the time.
+fn roll_item_with(st: &mut State, chance: u32) -> Option<Item> {
+    if st.rand() % 100 >= chance {
+        return None;
+    }
+    Some(match st.rand() % 100 {
+        0..30 => Item::BombUp,
+        30..60 => Item::RangeUp,
+        60..80 => Item::SpeedUp,
+        80..92 => Item::Needle,
+        _ => Item::RangeMax,
+    })
+}
+
+fn explode_bombs(st: &mut State) {
+    for b in &mut st.bombs {
+        b.fuse = b.fuse.saturating_sub(1);
+    }
+    if !st.bombs.iter().any(|b| b.fuse == 0) {
+        return;
+    }
+    let n = st.bombs.len();
+    let mut done = vec![false; n];
+    let mut queue: std::collections::VecDeque<usize> = (0..n).filter(|&k| st.bombs[k].fuse == 0).collect();
+    let mut revealed = vec![false; CELLS];
+    while let Some(k) = queue.pop_front() {
+        if done[k] {
+            continue;
+        }
+        done[k] = true;
+        let (bx, by, range) = (st.bombs[k].tx as i32, st.bombs[k].ty as i32, st.bombs[k].range as i32);
+        let foe = st.bombs[k].owner == BOSS_OWNER;
+        ignite(st, idx(bx, by), FLAME_CENTER, foe, &revealed);
+        for d in Dir::ALL {
+            let (dx, dy) = d.delta();
+            let shape = if dx != 0 { FLAME_H } else { FLAME_V };
+            for r in 1..=range {
+                let (cx, cy) = (bx + dx * r, by + dy * r);
+                if !in_bounds(cx, cy) {
+                    break;
+                }
+                let c = idx(cx, cy);
+                match st.tiles[c] {
+                    Tile::Wall => break,
+                    Tile::Crate => {
+                        st.tiles[c] = Tile::Floor;
+                        ignite(st, c, shape, foe, &revealed);
+                        revealed[c] = true;
+                        st.items[c] = roll_item(st);
+                        break;
+                    }
+                    Tile::Floor => {
+                        if let Some(j) = (0..n).find(|&j| !done[j] && st.bombs[j].tx as i32 == cx && st.bombs[j].ty as i32 == cy) {
+                            st.bombs[j].fuse = 0;
+                            queue.push_back(j);
+                            ignite(st, c, shape, foe, &revealed);
+                            break;
+                        }
+                        ignite(st, c, shape, foe, &revealed);
+                    }
+                }
+            }
+        }
+    }
+    let mut k = 0;
+    st.bombs.retain(|_| {
+        let keep = !done[k];
+        k += 1;
+        keep
+    });
+}
+
+/// Sets cell `c` on fire. `foe` marks the boss's fire; a cell that any
+/// player's bomb also burns hurts monsters.
+fn ignite(st: &mut State, c: usize, shape: u8, foe: bool, revealed: &[bool]) {
+    st.flame_foe[c] = if st.flames[c] > 0 { st.flame_foe[c] && foe } else { foe };
+    st.flames[c] = FLAME_TICKS;
+    st.flame_shape[c] |= shape;
+    if !revealed[c] {
+        st.items[c] = None;
+    }
+}
+
+fn resolve_players(st: &mut State) {
+    for p in st.players.iter_mut().filter(|p| p.alive) {
+        p.invuln = p.invuln.saturating_sub(1);
+        let c = idx(tile_of(p.x), tile_of(p.y));
+        if p.trapped > 0 {
+            p.trapped -= 1;
+            if p.trapped == 0 {
+                p.alive = false;
+            }
+        } else if p.invuln == 0 && st.flames[c] > 0 {
+            p.trapped = TRAP_TICKS;
+        }
+    }
+    for i in 0..st.players.len() {
+        let p = &st.players[i];
+        if !p.alive || p.trapped > 0 {
+            continue;
+        }
+        let c = idx(tile_of(p.x), tile_of(p.y));
+        if let Some(item) = st.items[c].take() {
+            let p = &mut st.players[i];
+            match item {
+                Item::BombUp => p.bombs = (p.bombs + 1).min(MAX_BOMBS),
+                Item::RangeUp => p.range = (p.range + 1).min(MAX_RANGE),
+                Item::SpeedUp => p.speed = (p.speed + 1).min(MAX_SPEED),
+                Item::Needle => p.needles = (p.needles + 1).min(MAX_NEEDLES),
+                Item::RangeMax => p.range = MAX_RANGE,
+            }
+        }
+    }
+    // A free enemy touching a bubble pops it; a free teammate frees the player.
+    for i in 0..st.players.len() {
+        let t = &st.players[i];
+        if !t.alive || t.trapped == 0 {
+            continue;
+        }
+        let mut popped = false;
+        let mut rescued = false;
+        for (j, q) in st.players.iter().enumerate() {
+            if j == i || !q.alive || q.trapped > 0 {
+                continue;
+            }
+            if (q.x - t.x).abs() < TOUCH && (q.y - t.y).abs() < TOUCH {
+                if q.team == t.team { rescued = true } else { popped = true }
+            }
+        }
+        let t = &mut st.players[i];
+        if popped {
+            t.alive = false;
+            t.trapped = 0;
+        } else if rescued {
+            t.trapped = 0;
+            t.invuln = INVULN_TICKS;
+        }
+    }
+}
+
+/// A player who just lost a life with more left waits to come back.
+fn count_lives(st: &mut State) {
+    for p in st.players.iter_mut() {
+        if !p.alive && p.respawn == 0 && p.lives > 0 {
+            p.lives -= 1;
+            if p.lives > 0 {
+                p.respawn = RESPAWN_TICKS;
+            }
+        }
+    }
+}
+
+/// Players whose wait is over come back home, briefly safe.
+fn revive(st: &mut State) {
+    for p in st.players.iter_mut().filter(|p| !p.alive && p.respawn > 0) {
+        p.respawn -= 1;
+        if p.respawn == 0 {
+            p.alive = true;
+            p.trapped = 0;
+            p.invuln = RESPAWN_INVULN;
+            p.x = center(p.home.0 as i32);
+            p.y = center(p.home.1 as i32);
+            p.facing = Dir::Down;
+        }
+    }
+}
+
+fn check_round_end(st: &mut State) {
+    if st.mode == Mode::Boss {
+        let outcome = if !st.players.iter().any(|p| p.alive || p.respawn > 0) {
+            Some(None)
+        } else if monsters::boss_beaten(st) {
+            Some(Some(0))
+        } else if st.time_left == 0 {
+            Some(None)
+        } else {
+            None
+        };
+        if let Some(winner) = outcome {
+            st.phase = Phase::Over { winner, left: OVER_TICKS };
+        }
+        return;
+    }
+    let mut teams = 0u32;
+    for p in st.players.iter().filter(|p| p.alive) {
+        teams |= 1 << p.team;
+    }
+    if teams.count_ones() <= 1 {
+        let winner = if teams == 0 { None } else { Some(teams.trailing_zeros() as u8) };
+        st.phase = Phase::Over { winner, left: OVER_TICKS };
+    } else if st.time_left == 0 {
+        st.phase = Phase::Over { winner: None, left: OVER_TICKS };
+    }
+}
+
+#[cfg(test)]
+mod tests;

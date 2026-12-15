@@ -1,0 +1,6 @@
+/target
+/web/pkg
+.DS_Store
+/.playwright-mcp
+/art-direction/build
+__pycache__/
