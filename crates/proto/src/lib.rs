@@ -4,7 +4,7 @@
 use bb_sim::State;
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL: u16 = 2;
+pub const PROTOCOL: u16 = 3;
 pub const MAX_NAME: usize = 16;
 pub const MAX_ROOM_NAME: usize = 24;
 

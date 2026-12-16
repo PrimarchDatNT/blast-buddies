@@ -6,6 +6,8 @@
 //! When a snapshot arrives it restarts from the server's state and replays
 //! the inputs the server has not applied yet (`ack` says which).
 
+mod hero_art;
+mod item_art;
 mod heroes;
 mod monsters;
 mod render;
@@ -17,7 +19,7 @@ use bb_proto::{C2S, PROTOCOL, S2C};
 use bb_sim::{Dir, HEROES, Input, Mode as GameMode, Phase, PlayerSpec, State, TICK_HZ, ai::Brain, maps};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
-use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement};
 
 const STEP_MS: f64 = 1000.0 / TICK_HZ as f64;
 /// Inputs kept for replay; beyond this the server is not answering anyway.
@@ -421,6 +423,20 @@ impl App {
     pub fn take_event(&mut self) -> Option<String> {
         self.events.pop_front()
     }
+}
+
+/// Hands over the hero sheet (web/assets/heroes.webp) once the page has
+/// loaded it. Until then, or without it, heroes are drawn as vectors.
+#[wasm_bindgen]
+pub fn set_hero_art(img: HtmlImageElement) {
+    heroes::set_art(img);
+}
+
+/// Hands over the power-up icon sheet (web/assets/items.webp) once the page
+/// has loaded it. Until then, or without it, the icons are drawn as vectors.
+#[wasm_bindgen]
+pub fn set_item_art(img: HtmlImageElement) {
+    render::set_item_art(img);
 }
 
 /// Draws hero `hero` into a square canvas for the menus; `scale` is the

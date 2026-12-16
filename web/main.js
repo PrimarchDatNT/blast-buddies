@@ -1,7 +1,15 @@
 // Menus, lobby and the WebSocket. The game itself runs in Rust (pkg/).
-import init, { App, portrait as drawPortrait, hero_sheet as heroSheet, monster_sheet as monsterSheet } from './pkg/bb_client.js';
+import init, { App, portrait as drawPortrait, hero_sheet as heroSheet, monster_sheet as monsterSheet, set_hero_art as setHeroArt, set_item_art as setItemArt } from './pkg/bb_client.js';
 
 await init();
+// The generated hero art, before any portrait is drawn. Without it the game
+// draws its own vector heroes.
+const heroArt = new Image();
+heroArt.src = 'assets/heroes.webp';
+await heroArt.decode().then(() => setHeroArt(heroArt), () => console.warn('hero art missing: vector heroes'));
+const itemArt = new Image();
+itemArt.src = 'assets/items.webp';
+await itemArt.decode().then(() => setItemArt(itemArt), () => console.warn('item art missing: vector icons'));
 // Canvas text needs the font loaded before the first frame.
 await document.fonts.load('800 16px "JetBrains Mono"').catch(() => {});
 const app = new App('game');

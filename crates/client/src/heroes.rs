@@ -7,14 +7,39 @@
 //! ears that trail the body, big eyes, and a shade on the lower right of
 //! each body part. A few have a gait of their own: the penguin waddles, the
 //! robot walks stiffly, the bunny bounces, the capybara ambles.
+//!
+//! Once the page hands over the generated hero sheet (web/assets/heroes.webp,
+//! see hero_art.rs), heroes are drawn from it instead: one front view each,
+//! moved by the same hop, squash, lean and waddle.
 
+use std::cell::RefCell;
 use std::f64::consts::{PI, TAU};
 
-use web_sys::CanvasRenderingContext2d;
+use web_sys::{CanvasRenderingContext2d, HtmlImageElement};
 
+use crate::hero_art;
 use crate::style::{GOLD, INK, PAPER, circle, inked, oval, poly, rrect, star};
 
 type Ctx = CanvasRenderingContext2d;
+
+thread_local! {
+    /// The hero sheet, once the page has loaded it.
+    static ART: RefCell<Option<HtmlImageElement>> = const { RefCell::new(None) };
+}
+
+/// Switches the heroes from vectors to the generated art in `img`.
+pub fn set_art(img: HtmlImageElement) {
+    ART.with(|a| *a.borrow_mut() = Some(img));
+}
+
+fn art() -> Option<HtmlImageElement> {
+    ART.with(|a| a.borrow().clone())
+}
+
+/// Scaling a big picture down looks soft with the default filter.
+pub(crate) fn smooth(ctx: &Ctx) {
+    let _ = js_sys::Reflect::set(ctx, &"imageSmoothingQuality".into(), &"high".into());
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Eyes {
@@ -453,6 +478,10 @@ pub fn draw_hero(ctx: &Ctx, hero: usize, x: f64, y: f64, k: f64, pose: &Pose) {
         7 => m.swing *= 0.6,
         _ => {}
     }
+    if let Some(img) = art() {
+        draw_art(ctx, &img, hero, (x, y), k, pose, &m);
+        return;
+    }
     let mut eyes = pose.eyes;
     if pose.blink && eyes == Eyes::Open && (pose.time + hero as f64 * 911.0).rem_euclid(3400.0) < 130.0 {
         eyes = Eyes::Shut;
@@ -493,6 +522,66 @@ pub fn draw_hero(ctx: &Ctx, hero: usize, x: f64, y: f64, k: f64, pose: &Pose) {
     if eyes == Eyes::Wide && facing != Facing::Back {
         teardrop(ctx, (13.5, hy - 5.0), 2.4, (13.5, hy - 11.0));
         inked(ctx, "#cfe6fb", ink.lw * 0.8);
+    }
+    ctx.restore();
+}
+
+/// Which of a hero's pictures shows `pose`.
+fn art_state(pose: &Pose) -> usize {
+    match (pose.eyes, pose.arms) {
+        (Eyes::Dizzy | Eyes::Shut, _) => hero_art::DIZZY,
+        (Eyes::Wide, Arms::Up) => hero_art::TRAPPED,
+        (Eyes::Happy, Arms::Up) => hero_art::CHEER,
+        _ if pose.back => hero_art::BACK,
+        _ if pose.side => hero_art::SIDE,
+        _ => hero_art::FRONT,
+    }
+}
+
+/// Draws hero `hero` from the generated sheet with its feet at (x, y). Each
+/// state is one still picture (the side view faces left and is mirrored for
+/// walking right), so walking shows as a hop, a squash at each footfall and
+/// a side-to-side waddle.
+fn draw_art(ctx: &Ctx, img: &HtmlImageElement, hero: usize, (x, y): (f64, f64), k: f64, pose: &Pose, m: &Motion) {
+    let a = &hero_art::ART[hero][art_state(pose)];
+    let s = hero_art::SCALE;
+    ctx.save();
+    let _ = ctx.translate(x, y - pose.lift * k);
+    if pose.tilt != 0.0 {
+        let _ = ctx.rotate(pose.tilt);
+    }
+    if m.walking {
+        let lean = if pose.side { -0.07 } else { 0.0 };
+        let _ = ctx.rotate(m.rock * 0.07 + lean);
+    }
+    let wide = 1.0 + (1.0 - pose.squash) * 0.7;
+    let sx = (1.0 + m.squash * 0.8) * wide * k;
+    let sy = (1.0 - m.squash) * pose.squash * k;
+    let _ = ctx.scale(if pose.flip { -sx } else { sx }, sy);
+    smooth(ctx);
+    let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+        img,
+        a.x,
+        a.y,
+        a.w,
+        a.h,
+        -a.ax * s,
+        -a.ay * s - m.bob,
+        a.w * s,
+        a.h * s,
+    );
+    // dizzy stars and a sweat drop around the top of the head
+    let top = -(a.ay - a.top) * s - m.bob;
+    let lw = LW / k;
+    if pose.eyes == Eyes::Dizzy {
+        for i in 0..3 {
+            let t = pose.time / 170.0 + i as f64 * TAU / 3.0;
+            star(ctx, t.cos() * 16.0, top + t.sin() * 4.5, 5.2, 5, GOLD, lw * 0.6);
+        }
+    }
+    if pose.eyes == Eyes::Wide && !pose.back {
+        teardrop(ctx, (17.0, top + 16.0), 2.4, (17.0, top + 10.0));
+        inked(ctx, "#cfe6fb", lw * 0.8);
     }
     ctx.restore();
 }
@@ -1471,6 +1560,28 @@ pub fn draw_ghost(ctx: &CanvasRenderingContext2d, hero: usize, x: f64, y: f64, k
 
 /// A hero's head and shoulders filling a `size` square centred on (cx, cy).
 pub fn portrait(ctx: &CanvasRenderingContext2d, hero: usize, cx: f64, cy: f64, size: f64) {
+    let hero = hero % HERO_COLORS.len();
+    if let Some(img) = art() {
+        // a square from just above the head down through the shoulders
+        let a = &hero_art::ART[hero][hero_art::FRONT];
+        let side = ((a.ay - a.top) * 0.62).min(a.w).min(a.h);
+        let sx = (a.ax - side / 2.0).clamp(0.0, a.w - side);
+        let sy = (a.top - side * 0.04).max(0.0);
+        smooth(ctx);
+        let half = size / 2.0;
+        let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+            &img,
+            a.x + sx,
+            a.y + sy,
+            side,
+            side,
+            cx - half,
+            cy - half,
+            size,
+            size,
+        );
+        return;
+    }
     let k = size / 36.0;
     let pose = Pose { blink: false, ..Pose::default() };
     draw_hero(ctx, hero, cx, cy + 31.0 * k + size * 0.08, k, &pose);

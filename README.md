@@ -2,7 +2,7 @@
 
 Game đặt bom theo lưới, chơi nội bộ team: chơi offline với bot ngay trên trình duyệt, hoặc chơi online qua server. Có hai chế độ: đối kháng, và đánh boss cùng phe. Toàn bộ viết bằng Rust: luật chơi dùng chung cho server (native) và client (WebAssembly).
 
-Tên game, nhân vật (Ộp, Lửa, Bông, Bíp, Sao, Đào, Mochi, Cam), quái vật, boss, bản đồ và hình ảnh đều là bản gốc. Toàn bộ hình được vẽ bằng code (vector phẳng có viền mực, xem mục Đồ hoạ), không dùng file ảnh.
+Tên game, nhân vật (Ộp, Lửa, Bông, Bíp, Sao, Đào, Mochi, Cam), quái vật, boss, bản đồ và hình ảnh đều là bản gốc. Nhân vật dùng ảnh vẽ bằng Gemini theo kiểu 3D hoạt hình (`web/assets/heroes.webp`), icon vật phẩm là ảnh 3D cùng kiểu tạo trên máy (`web/assets/items.webp`); mọi thứ khác được vẽ bằng code (vector phẳng có viền mực, xem mục Đồ hoạ).
 
 ## Chạy
 
@@ -28,11 +28,11 @@ Di chuyển: mũi tên hoặc WASD. Đặt bom: Space hoặc J. Dùng kim thoát
 
 ## Luật chơi
 
-- Bàn 19×13, chạy 60 tick/giây. Bom nổ sau 2,5 giây, tia lửa chặn bởi tường và dừng ở thùng; bom trúng lửa nổ theo dây chuyền.
+- Bàn 23×15, chạy 60 tick/giây. Bom nổ sau 2,5 giây, tia lửa chặn bởi tường và dừng ở thùng; bom trúng lửa nổ theo dây chuyền.
 - Trúng lửa thì bị nhốt trong bong bóng 5,5 giây: đồng đội chạm vào để cứu, đối thủ chạm vào là thua, có kim thì tự thoát. Hết giờ bong bóng vỡ.
 - Thùng vỡ có 45% rơi item: thêm bom, tăng tầm lửa, tăng tốc, kim, tầm lửa tối đa.
 
-Đối kháng (Đồng Cỏ Nắng, Hồ Băng, Xưởng Bánh Răng): mỗi người một phe hoặc chia đội. Còn một đội thì đội đó thắng; hết 3 phút 30 là hoà.
+Đối kháng (Đồng Cỏ Nắng, Hồ Băng, Xưởng Bánh Răng): mỗi người một phe hoặc chia đội. Còn một đội thì đội đó thắng; hết 4 phút là hoà.
 
 Đánh boss (Hang Núi Lửa, Cảng Băng Trôi): mọi người cùng phe, mỗi người 3 mạng, mất mạng thì 3 giây sau hồi sinh ở chỗ xuất phát. Chơi một mình cũng được. Ván dài 5 phút.
 
@@ -56,7 +56,7 @@ crates/server  axum: phục vụ web/, /ws, phòng chơi, bot, 60 tick/giây
 crates/client  WASM: vòng lặp game, vẽ Canvas, dự đoán phía client
 web/           index.html, main.js (menu, sảnh, WebSocket), style.css
 web/assets/    font JetBrains Mono (SIL OFL)
-art-direction/ prompt và sheet Gemini cũ (ref/), build_atlas.py: bộ sprite pixel trước đây, game không còn dùng
+art-direction/ PROMPTS-3D.md: prompt Gemini cho nhân vật, quái, boss kiểu 3D; cutout/: tạo trạng thái bằng mô hình trên máy và cắt ảnh nhân vật thành sprite; heroes/: ảnh trạng thái đã chọn; PROMPTS.md, ref/, build_atlas.py: bộ pixel cũ, game không còn dùng
 ```
 
 ## Đồ hoạ
@@ -65,14 +65,16 @@ Mọi thứ được vẽ bằng path trên Canvas 2D từ Rust, theo kiểu min
 
 - `style.rs`: bảng màu, font và các mảnh UI (thẻ, viên thuốc, chấm màu, ngôi sao).
 - `heroes.rs`: 8 nhân vật chibi, mỗi con có dáng nhìn trước, nhìn nghiêng thật (lật ngang cho hướng phải) và nhìn sau. Tay chân tách rời và vung theo bước, người co giãn mỗi bước chân, đầu, đuôi, tai, khăn đung đưa trễ nhịp, mắt to có đốm sáng, mỗi bộ phận có mảng tối tạo khối. Vài con có dáng đi riêng: cánh cụt lạch bạch, robot đi cứng, thỏ nảy, chuột lang thong thả và mắt lim dim. Các trạng thái: đứng thở, đi bộ, đặt bom, bị nhốt (mắt tròn, giơ tay, giọt mồ hôi), ăn mừng, choáng, bẹp, hồn ma. Trong console, `document.body.append(blastBuddies.heroSheet())` hiện một bảng mọi nhân vật ở mọi tư thế, tiện soát hình.
+- Ảnh nhân vật: khi trang nạp được `web/assets/heroes.webp`, nhân vật được vẽ từ ảnh thay cho bản vector (bản vector vẫn là dự phòng). Mỗi con có 6 ảnh: nhìn trước, nghiêng (quay trái, lật ngang khi đi sang phải), quay lưng, bị nhốt, ăn mừng, choáng; đi bộ được diễn bằng nhún, co giãn và lắc lư. Vị trí từng ảnh trong sheet nằm ở `hero_art.rs`, do script sinh ra. Ảnh nhìn trước lấy từ ảnh 4×2 vẽ bằng Gemini (bước 0 của `art-direction/PROMPTS-3D.md`, thứ tự Ộp, Lửa, Bông, Bíp / Sao, Đào, Mochi, Cam); 5 trạng thái còn lại tạo ngay trên máy bằng FLUX.2 Klein 4B (bản 8-bit ở `~/models/flux2-klein-4b-q8`), sửa từ ảnh nhìn trước, khoảng 1 phút một ảnh; ảnh đã chọn nằm ở `art-direction/heroes/`. Làm lại: `cvpy art-direction/cutout/hero_atlas.py refs ẢNH.png` (ảnh tham khảo), `~/.local/share/uv/tools/mflux/bin/python art-direction/cutout/gen_states.py` (tạo ảnh vào `art-direction/build/gen/out/`), chép ảnh ưng ý thành `art-direction/heroes/<số>_<trạng thái>.png`, rồi `cvpy art-direction/cutout/hero_atlas.py build ẢNH.png` và `scripts/build-web.sh`. Script dùng Vision của macOS để tách nhân vật và tự xoá nền caro mà Gemini vẽ thay cho nền trong suốt.
+- Icon vật phẩm: khi trang nạp được `web/assets/items.webp`, huy hiệu vật phẩm trên sân và các chỉ số trên HUD dùng ảnh này thay cho icon vector (bom có dấu cộng, cầu vồng, tia sét, kim chỉ, cầu vồng có sao). Ảnh tạo bằng FLUX.2 Klein 4B từ chữ: `~/.local/share/uv/tools/mflux/bin/python art-direction/cutout/gen_items.py` (3 ảnh mỗi loại vào `art-direction/build/gen/items/`), chép ảnh ưng ý thành `art-direction/items/<bomb|range|speed|needle|max>.png`, rồi `cvpy art-direction/cutout/item_atlas.py` (ghi `items.webp` và `item_art.rs`) và `scripts/build-web.sh`.
 - `monsters.rs`: quái và boss cùng phong cách với nhân vật, có dáng đi, nhìn nghiêng, nhìn sau, nháy trắng khi trúng đòn và tan thành khói khi chết. Boss là con rùa cõng núi lửa đang bốc khói, có tư thế riêng cho từng chiêu: gồng dậm, núi lửa phun, rụt mai xoay, gầm, choáng, rơi xuống. `document.body.append(blastBuddies.monsterSheet())` hiện bảng mọi quái ở mọi tư thế.
-- `render.rs`: sân 19×13 ô (mỗi ô 48 px) đặt trên bệ. Có 4 theme:
+- `render.rs`: sân 23×15 ô (mỗi ô 48 px) đặt trên bệ. Có 4 theme:
   - đồng cỏ: bụi cây và thùng gỗ;
   - băng: khối băng và hộp quà;
   - xưởng: tủ máy và thùng các-tông;
   - núi lửa: đá bazan có vết nứt dung nham và thùng quặng.
 
-  Ngoài ra còn bom, lửa (vệt trên sàn + ngọn lửa đứng), item, bong bóng và HUD. Chế độ đánh boss có thêm thanh máu boss, số quái còn lại, tim mạng sống, đồng hồ hồi sinh, ô cảnh báo chiêu boss và bom dung nham rơi từ trên xuống.
+  Ngoài ra còn bom, vụ nổ cầu vồng (dải 7 màu trên sàn + ngọn lửa đổi màu theo cầu vồng), nền huy hiệu item màu đậm, bong bóng và HUD. Chế độ đánh boss có thêm thanh máu boss, số quái còn lại, tim mạng sống, đồng hồ hồi sinh, ô cảnh báo chiêu boss và bom dung nham rơi từ trên xuống.
 
 Mỗi khung hình vẽ các vật đứng theo từng hàng, từ hàng trên cùng xuống. Phần không đổi trong ván (nền, bệ, hoa văn sàn) chỉ vẽ một lần ra canvas phụ.
 

@@ -13,8 +13,8 @@ pub mod monsters;
 
 pub use monsters::{Act, Kind, Monster};
 
-pub const W: i32 = 19;
-pub const H: i32 = 13;
+pub const W: i32 = 23;
+pub const H: i32 = 15;
 pub const CELLS: usize = (W * H) as usize;
 /// World units per tile. Positions are player centres in these units.
 pub const TILE: i32 = 1024;
@@ -25,7 +25,7 @@ pub const FLAME_TICKS: u8 = 30;
 pub const TRAP_TICKS: u16 = 330;
 pub const INVULN_TICKS: u16 = 90;
 pub const COUNTDOWN_TICKS: u16 = 180;
-pub const ROUND_TICKS: u32 = 210 * TICK_HZ;
+pub const ROUND_TICKS: u32 = 240 * TICK_HZ;
 pub const BOSS_ROUND_TICKS: u32 = 300 * TICK_HZ;
 pub const OVER_TICKS: u16 = 240;
 /// Boss mode: lives each player starts with, and ticks before a player

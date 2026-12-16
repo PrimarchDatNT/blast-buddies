@@ -6,6 +6,7 @@
 //! Coordinates are game pixels (GAME_W × GAME_H); `draw` scales them to the
 //! canvas, whose backing store follows its on-screen size.
 
+use std::cell::RefCell;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use bb_sim::monsters::{STOMP_TICKS, stomp_cells};
@@ -14,9 +15,10 @@ use bb_sim::{
     ROUND_TICKS, State, TICK_HZ, TILE, TRAP_TICKS, Tile, W,
 };
 use wasm_bindgen::JsCast;
-use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement};
 
 use crate::heroes::{self, Arms, Eyes, Pose, teardrop};
+use crate::item_art;
 use crate::monsters;
 use crate::style::*;
 
@@ -372,26 +374,66 @@ fn player_grid(v: &View, i: usize) -> (f64, f64) {
 
 // ---------------------------------------------------------------- items
 
+thread_local! {
+    /// The power-up icon sheet, once the page has loaded it.
+    static ITEM_ART: RefCell<Option<HtmlImageElement>> = const { RefCell::new(None) };
+}
+
+/// Switches the power-up icons from vectors to the generated art in `img`.
+pub fn set_item_art(img: HtmlImageElement) {
+    ITEM_ART.with(|a| *a.borrow_mut() = Some(img));
+}
+
 fn item_fill(item: Item) -> &'static str {
     match item {
-        Item::BombUp => "#93bcf2",
-        Item::RangeUp => "#f4a091",
-        Item::SpeedUp => "#a9db8c",
-        Item::RangeMax => "#f6cd5f",
-        Item::Needle => "#bea6f0",
+        Item::BombUp => "#5b97ea",
+        Item::RangeUp => "#ee6f5c",
+        Item::SpeedUp => "#5fbf45",
+        Item::RangeMax => "#f2b01c",
+        Item::Needle => "#9271e3",
     }
 }
 
-fn flame_glyph(ctx: &CanvasRenderingContext2d, x: f64, y: f64, s: f64, outer: &str) {
-    teardrop(ctx, (x, y + s * 0.3), s * 0.62, (x + s * 0.15, y - s));
-    inked(ctx, outer, 1.3);
-    teardrop(ctx, (x, y + s * 0.45), s * 0.32, (x + s * 0.08, y - s * 0.2));
-    ctx.set_fill_style_str(GOLD);
-    ctx.fill();
+/// A little rainbow arch on two clouds, the picture of a blast's reach.
+fn rainbow_glyph(ctx: &CanvasRenderingContext2d, x: f64, y: f64, s: f64) {
+    let (cx, cy) = (x, y + s * 0.42);
+    let (outer, inner) = (s * 0.98, s * 0.4);
+    let bands = &RAINBOW[..6];
+    let step = (outer - inner) / bands.len() as f64;
+    let arch = |r0: f64, r1: f64| {
+        ctx.begin_path();
+        let _ = ctx.arc(cx, cy, r0, PI, TAU);
+        let _ = ctx.arc_with_anticlockwise(cx, cy, r1, TAU, PI, true);
+        ctx.close_path();
+    };
+    for (i, (color, _)) in bands.iter().enumerate() {
+        let r0 = outer - step * i as f64;
+        arch(r0, r0 - step);
+        ctx.set_fill_style_str(color);
+        ctx.fill();
+    }
+    arch(outer, inner);
+    ctx.set_stroke_style_str(INK);
+    ctx.set_line_width(1.3);
+    ctx.stroke();
+    let foot = (outer + inner) / 2.0;
+    for side in [-1.0, 1.0] {
+        circle(ctx, cx + side * foot, cy - s * 0.02, s * 0.3);
+        inked(ctx, PAPER, 1.1);
+    }
 }
 
 /// The picture of a power-up within radius `s` (badges and the HUD).
 fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, s: f64) {
+    if let Some(img) = ITEM_ART.with(|a| a.borrow().clone()) {
+        let (sx, sy) = item_art::cell(item as usize);
+        let side = s * 2.4;
+        heroes::smooth(ctx);
+        let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+            &img, sx, sy, item_art::CELL, item_art::CELL, x - side / 2.0, y - side / 2.0, side, side,
+        );
+        return;
+    }
     match item {
         Item::BombUp => {
             let (bx, by) = (x - s * 0.12, y + s * 0.2);
@@ -401,14 +443,14 @@ fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, s: f64
             blob(ctx, "rgba(255,255,255,0.55)", bx - s * 0.22, by - s * 0.22, s * 0.16, s * 0.11);
             star(ctx, x + s * 0.62, y - s * 0.74, s * 0.4, 5, ORANGE, 0.0);
         }
-        Item::RangeUp => flame_glyph(ctx, x, y, s, ORANGE),
+        Item::RangeUp => rainbow_glyph(ctx, x, y, s),
         Item::SpeedUp => {
             let pts = [(0.2, -1.0), (-0.55, 0.15), (-0.05, 0.15), (-0.25, 1.0), (0.55, -0.2), (0.05, -0.2)];
             poly(ctx, &pts.map(|(px, py)| (x + px * s, y + py * s)));
             inked(ctx, GOLD, 1.3);
         }
         Item::RangeMax => {
-            flame_glyph(ctx, x - s * 0.08, y + s * 0.06, s, "#e0604a");
+            rainbow_glyph(ctx, x - s * 0.08, y + s * 0.12, s);
             star(ctx, x + s * 0.62, y - s * 0.62, s * 0.4, 5, PAPER, 1.1);
         }
         Item::Needle => {
@@ -892,25 +934,35 @@ fn flame_path(ctx: &CanvasRenderingContext2d, st: &State, width: f64, time: f64)
     ctx.restore();
 }
 
+/// The bands of a blast, outside in: each colour and its half-width in tiles.
+const RAINBOW: [(&str, f64); 7] = [
+    ("#ff4d5e", 0.36),
+    ("#ff9a2e", 0.31),
+    ("#ffd93b", 0.26),
+    ("#5cd16b", 0.21),
+    ("#3fa6ff", 0.16),
+    ("#8f6bff", 0.11),
+    ("#fffaf0", 0.055),
+];
+
+/// Blasts lie on the floor as rainbow ribbons.
 fn draw_flame_floor(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
     if !st.flames.iter().any(|&f| f > 0) {
         return;
     }
-    flame_path(ctx, st, 0.36, time);
-    ctx.set_stroke_style_str(INK);
-    ctx.set_line_width(LW * 2.0);
-    ctx.stroke();
-    ctx.set_fill_style_str(ORANGE);
-    ctx.fill();
-    flame_path(ctx, st, 0.24, time);
-    ctx.set_fill_style_str(GOLD);
-    ctx.fill();
-    flame_path(ctx, st, 0.11, time);
-    ctx.set_fill_style_str("#fff4cf");
-    ctx.fill();
+    for (i, (color, width)) in RAINBOW.iter().enumerate() {
+        flame_path(ctx, st, *width, time);
+        if i == 0 {
+            ctx.set_stroke_style_str(INK);
+            ctx.set_line_width(LW * 2.0);
+            ctx.stroke();
+        }
+        ctx.set_fill_style_str(color);
+        ctx.fill();
+    }
 }
 
-/// The flame licking up from a burning cell.
+/// The flame licking up from a burning cell, in rainbow colours.
 fn draw_fire(ctx: &CanvasRenderingContext2d, st: &State, c: usize, time: f64) {
     let (gx, gy) = cell_center(c);
     let (x, y) = pos(gx, gy + 0.12);
@@ -919,10 +971,12 @@ fn draw_fire(ctx: &CanvasRenderingContext2d, st: &State, c: usize, time: f64) {
     let hgt = (21.0 + (time / 55.0 + seed).sin() * 3.0) * size;
     let r = 7.0 * size;
     let sway = (time / 90.0 + seed).sin() * 2.0 * size;
+    // the colour runs through the rainbow, each cell a step ahead of the last
+    let hue = (time / 5.0 + c as f64 * 47.0) % 360.0;
     teardrop(ctx, (x, y - r), r, (x + sway, y - hgt));
-    inked(ctx, ORANGE, LW);
+    inked(ctx, &format!("hsl({hue:.0}, 95%, 60%)"), LW);
     teardrop(ctx, (x, y - r * 0.8), r * 0.55, (x + sway * 0.6, y - hgt * 0.6));
-    ctx.set_fill_style_str(GOLD);
+    ctx.set_fill_style_str(&format!("hsl({:.0}, 100%, 86%)", (hue + 50.0) % 360.0));
     ctx.fill();
 }
 
@@ -1063,7 +1117,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, v: &Vie
                     let (gx, gy) = cell_center(c);
                     let bob = (v.time / 260.0 + c as f64 * 0.7).sin() * 2.0;
                     let (x, y) = pos3(gx, gy, 8.0 + bob);
-                    draw_badge(ctx, item, x, y, 13.0);
+                    draw_badge(ctx, item, x, y, 15.0);
                 }
             }
             Obj::Bomb(k) => {
