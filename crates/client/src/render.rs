@@ -10,14 +10,15 @@ use std::cell::RefCell;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use bb_sim::monsters::{STOMP_TICKS, stomp_cells};
+use bb_sim::raid::{RAID_FALL, RAID_WARN};
 use bb_sim::{
     Act, BOSS_LIVES, BOSS_OWNER, BOSS_ROUND_TICKS, CELLS, COUNTDOWN_TICKS, Dir, FLAME_CENTER, FLAME_H, FLAME_TICKS, FLAME_V, H, Item, Kind, Mode, Monster, Phase,
-    ROUND_TICKS, State, TICK_HZ, TILE, TRAP_TICKS, Tile, W,
+    ROUND_TICKS, Raid, State, THROW_TICKS, TICK_HZ, TILE, TRAP_TICKS, Tile, W,
 };
 use wasm_bindgen::JsCast;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement};
 
-use crate::heroes::{self, Arms, Eyes, Pose, teardrop};
+use crate::heroes::{self, Arms, Eyes, Pose};
 use crate::item_art;
 use crate::monsters;
 use crate::style::*;
@@ -266,44 +267,44 @@ struct Theme {
 /// In `bb_sim::maps` theme order: meadow, frost, workshop, lava.
 const THEMES: [Theme; 4] = [
     Theme {
-        floor: ["#d3ebb5", "#c2e09d"],
-        seam: "#a9cf85",
-        side: "#b38a57",
-        halo: "#9fd36f",
-        wall: ["#9fd36f", "#6cae47", "#4c8c31"],
-        crate_: ["#f2c879", "#d99f4c", "#b77a35"],
-        trim: "#93602a",
-        decor: "#5f9f3c",
+        floor: ["#c0ea8c", "#b1e077"],
+        seam: "#98ce64",
+        side: "#ae7e42",
+        halo: "#8ed74b",
+        wall: ["#8ed74b", "#5fa637", "#418624"],
+        crate_: ["#febf49", "#e49524", "#b06f24"],
+        trim: "#8e571c",
+        decor: "#53982d",
     },
     Theme {
-        floor: ["#e1eefc", "#cbdff7"],
-        seam: "#adc8ec",
-        side: "#93b0da",
-        halo: "#93bdf0",
-        wall: ["#cfe5ff", "#8bb9ee", "#5e93d8"],
-        crate_: ["#d6c2fa", "#ae90ec", "#8a69d4"],
-        trim: "#e0453a",
+        floor: ["#afd5fe", "#9cc6f9"],
+        seam: "#83b0ed",
+        side: "#6f9ada",
+        halo: "#65a7f8",
+        wall: ["#a1ccff", "#5da4f6", "#3780e0"],
+        crate_: ["#b891ff", "#9264f2", "#7244d9"],
+        trim: "#ee1f10",
         decor: "#ffffff",
     },
     Theme {
-        floor: ["#f0ddb9", "#e3cba0"],
-        seam: "#cdb083",
-        side: "#b08b5b",
-        halo: "#f2c879",
-        wall: ["#dad5ce", "#a59d92", "#776f64"],
-        crate_: ["#ecc283", "#d29d55", "#ae7b3a"],
-        trim: "#f8e8c6",
-        decor: "#a88e66",
+        floor: ["#f1cf8e", "#e3bd79"],
+        seam: "#cca362",
+        side: "#ab7f46",
+        halo: "#febf49",
+        wall: ["#cac1b4", "#998e7f", "#6d6458"],
+        crate_: ["#f4b556", "#da922f", "#a7702a"],
+        trim: "#fcdb96",
+        decor: "#a28251",
     },
     Theme {
-        floor: ["#f3d3b0", "#e8c093"],
-        seam: "#d39f72",
-        side: "#8c4b33",
-        halo: "#f59a5b",
-        wall: ["#8f8aa8", "#5f5a7e", "#403c5c"],
-        crate_: ["#e9b15c", "#c98636", "#9f6221"],
-        trim: "#5b3a2a",
-        decor: "#e0572f",
+        floor: ["#f7bf82", "#ecae69"],
+        seam: "#d78d4e",
+        side: "#864026",
+        halo: "#ff842f",
+        wall: ["#7c759e", "#534e75", "#373356"],
+        crate_: ["#f6a72f", "#c27a23", "#9a5912"],
+        trim: "#563321",
+        decor: "#e63f0e",
     },
 ];
 
@@ -391,6 +392,10 @@ fn item_fill(item: Item) -> &'static str {
         Item::SpeedUp => "#5fbf45",
         Item::RangeMax => "#f2b01c",
         Item::Needle => "#9271e3",
+        Item::Kick => "#1fb5b0",
+        Item::Shield => "#f06aa8",
+        Item::Glove => "#f28a2e",
+        Item::Remote => "#55657f",
     }
 }
 
@@ -453,6 +458,38 @@ fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, s: f64
             rainbow_glyph(ctx, x - s * 0.08, y + s * 0.12, s);
             star(ctx, x + s * 0.62, y - s * 0.62, s * 0.4, 5, PAPER, 1.1);
         }
+        Item::Shield => {
+            circle(ctx, x, y, s * 0.85);
+            inked(ctx, "#bfeaff", 1.3);
+            circle(ctx, x, y, s * 0.55);
+            ctx.set_stroke_style_str("#2bb5e8");
+            ctx.set_line_width(2.0);
+            ctx.stroke();
+            blob(ctx, "rgba(255,255,255,0.9)", x - s * 0.3, y - s * 0.32, s * 0.2, s * 0.13);
+        }
+        Item::Glove => {
+            rrect(ctx, x - s * 0.75, y + s * 0.25, s * 1.0, s * 0.55, s * 0.15);
+            inked(ctx, ORANGE, 1.2);
+            circle(ctx, x - s * 0.15, y - s * 0.15, s * 0.6);
+            inked(ctx, PAPER, 1.2);
+            circle(ctx, x + s * 0.6, y - s * 0.65, s * 0.3);
+            inked(ctx, CHARCOAL, 1.0);
+        }
+        Item::Remote => {
+            line(ctx, (x + s * 0.35, y - s * 0.2), (x + s * 0.6, y - s * 0.95), 1.6, INK);
+            rrect(ctx, x - s * 0.7, y - s * 0.25, s * 1.3, s * 1.0, s * 0.2);
+            inked(ctx, "#e8413a", 1.2);
+            circle(ctx, x - s * 0.05, y + s * 0.25, s * 0.28);
+            inked(ctx, GOLD, 1.0);
+        }
+        Item::Kick => {
+            // a sneaker seen from the side, toe to the right
+            let pts = [(-0.75, -0.85), (-0.2, -0.85), (-0.1, -0.2), (0.6, 0.0), (0.9, 0.35), (0.9, 0.6), (-0.75, 0.6)];
+            poly(ctx, &pts.map(|(px, py)| (x + px * s, y + py * s)));
+            inked(ctx, "#e8413a", 1.3);
+            rrect(ctx, x - s * 0.8, y + s * 0.45, s * 1.75, s * 0.4, s * 0.15);
+            inked(ctx, PAPER, 1.1);
+        }
         Item::Needle => {
             let (a, b) = ((x - s * 0.75, y + s * 0.75), (x + s * 0.6, y - s * 0.6));
             ctx.set_line_cap("round");
@@ -468,6 +505,142 @@ fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, s: f64
     }
 }
 
+/// Height of a raiding plane above the floor, in px.
+const PLANE_Z: f64 = 74.0;
+const PLANE_SCALE: f64 = 1.25;
+
+/// The plane of an air raid and the bombs falling from it.
+fn draw_raid(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
+    let Some(r) = st.raid else { return };
+    let at = |k: f64| {
+        let i = if r.back { r.steps() as f64 - 1.0 - k } else { k };
+        if r.vertical { (r.line as f64 + 0.5, i + 0.5) } else { (i + 0.5, r.line as f64 + 0.5) }
+    };
+    for k in (0..r.steps()).step_by(2) {
+        let lands = Raid::lands(k);
+        if r.t + RAID_FALL >= lands && r.t < lands {
+            let f = 1.0 - (lands - r.t) as f64 / RAID_FALL as f64;
+            let (gx, gy) = at(k as f64);
+            let (x, y) = pos(gx, gy);
+            oval(ctx, x, y + BOMB_DROP, 6.0 + 5.0 * f, 3.0 + 2.5 * f, 0.0);
+            ctx.set_fill_style_str(SHADOW);
+            ctx.fill();
+            draw_bomb(ctx, x, y + BOMB_DROP - PLANE_Z * (1.0 - f * f), 9.0, time, true, k as f64, false);
+        }
+    }
+    let s = r.plane();
+    if s < -3.0 || s > r.steps() as f64 + 3.0 {
+        return;
+    }
+    let (gx, gy) = at(s);
+    let (x, y) = pos(gx, gy);
+    let angle = match (r.vertical, r.back) {
+        (false, false) => 0.0,
+        (false, true) => PI,
+        (true, false) => FRAC_PI_2,
+        (true, true) => -FRAC_PI_2,
+    };
+    ctx.save();
+    let _ = ctx.translate(x + 6.0, y + 4.0);
+    let _ = ctx.rotate(angle);
+    let _ = ctx.scale(PLANE_SCALE, PLANE_SCALE);
+    plane_shape(ctx, |ctx| {
+        ctx.set_fill_style_str("rgba(42,37,33,0.22)");
+        ctx.fill();
+    });
+    ctx.restore();
+    ctx.save();
+    let _ = ctx.translate(x, y - PLANE_Z + (time / 160.0).sin() * 2.5);
+    let _ = ctx.rotate(angle);
+    let _ = ctx.scale(PLANE_SCALE, PLANE_SCALE);
+    draw_plane(ctx, time);
+    ctx.restore();
+}
+
+/// Calls `paint` on each part of a plane seen from above, nose toward +x,
+/// back to front: wings, tail, body.
+fn plane_shape(ctx: &CanvasRenderingContext2d, paint: impl Fn(&CanvasRenderingContext2d)) {
+    poly(ctx, &[(-7.0, -36.0), (3.0, -36.0), (11.0, -8.0), (11.0, 8.0), (3.0, 36.0), (-7.0, 36.0)]);
+    paint(ctx);
+    poly(ctx, &[(-36.0, -15.0), (-29.0, -15.0), (-24.0, -4.0), (-24.0, 4.0), (-29.0, 15.0), (-36.0, 15.0)]);
+    paint(ctx);
+    rrect(ctx, -38.0, -9.0, 74.0, 18.0, 9.0);
+    paint(ctx);
+}
+
+/// A chubby cartoon plane seen from above, nose toward +x.
+fn draw_plane(ctx: &CanvasRenderingContext2d, time: f64) {
+    let parts = std::cell::Cell::new(0);
+    plane_shape(ctx, |ctx| {
+        let fill = match parts.get() {
+            0 => "#ffcf3d",
+            1 => "#ffcf3d",
+            _ => "#ef4b3c",
+        };
+        parts.set(parts.get() + 1);
+        inked(ctx, fill, LW);
+    });
+    // stripes on the wings, a white band and the cockpit
+    for b in [-24.0, 24.0] {
+        line(ctx, (b * 0.09 - 2.0, b), (b * 0.09 + 8.0, b), 3.0, PAPER);
+    }
+    ctx.set_fill_style_str(PAPER);
+    ctx.fill_rect(-20.0, -8.0, 5.0, 16.0);
+    oval(ctx, 14.0, 0.0, 8.0, 5.5, 0.0);
+    inked(ctx, "#7fd0ff", 1.6);
+    blob(ctx, "rgba(255,255,255,0.8)", 12.0, -2.0, 3.0, 1.6);
+    // a spinning propeller
+    oval(ctx, 39.0, 0.0, 3.0, 15.0, 0.0);
+    ctx.set_fill_style_str("rgba(255,255,255,0.45)");
+    ctx.fill();
+    let spin = time / 25.0;
+    let tip = spin.sin() * 14.0;
+    line(ctx, (39.0, -tip), (39.0, tip), 3.2, INK);
+    circle(ctx, 38.0, 0.0, 4.0);
+    inked(ctx, CHARCOAL, 1.4);
+}
+
+/// Peak height of a thrown bomb, in px.
+const THROW_Z: f64 = 70.0;
+
+/// Where a bomb is drawn: its floor point in grid space, rolling or in
+/// flight, and how high a thrown one is.
+fn bomb_spot(b: &bb_sim::Bomb) -> (f64, f64, f64) {
+    let (dx, dy) = b.slide.map_or((0, 0), |d| d.delta());
+    let k = b.off as f64 / TILE as f64;
+    let (gx, gy) = (b.tx as f64 + 0.5 + dx as f64 * k, b.ty as f64 + 0.5 + dy as f64 * k);
+    if b.fly == 0 {
+        return (gx, gy, 0.0);
+    }
+    let f = 1.0 - b.fly as f64 / THROW_TICKS as f64;
+    let (fx, fy) = (b.from.0 as f64 + 0.5, b.from.1 as f64 + 0.5);
+    (fx + (gx - fx) * f, fy + (gy - fy) * f, THROW_Z * 4.0 * f * (1.0 - f))
+}
+
+/// The antenna on a remote bomb whose centre is (x, cy), its light blinking.
+fn antenna(ctx: &CanvasRenderingContext2d, x: f64, cy: f64, r: f64, time: f64) {
+    let tip = (x - r * 0.95, cy - r * 1.65);
+    ctx.set_line_cap("round");
+    line(ctx, (x - r * 0.5, cy - r * 0.8), tip, 2.4, INK);
+    circle(ctx, tip.0, tip.1, 3.0);
+    inked(ctx, if (time / 250.0) as i64 % 2 == 0 { "#ff3b30" } else { "#7a1d16" }, 1.2);
+}
+
+/// Wind lines trailing a rolling bomb.
+fn draw_streaks(ctx: &CanvasRenderingContext2d, x: f64, y: f64, d: Dir, time: f64) {
+    let (dx, dy) = d.delta();
+    let (ux, uy) = (-(dx as f64), -(dy as f64));
+    let (nx, ny) = (-uy, ux);
+    ctx.set_line_cap("round");
+    for (k, side) in [-1.0, 0.0, 1.0].into_iter().enumerate() {
+        let wob = (time / 40.0 + k as f64 * 2.1).sin() * 2.0;
+        let start = 15.0 + wob + if side == 0.0 { 3.0 } else { 0.0 };
+        let len = if side == 0.0 { 13.0 } else { 9.0 };
+        let (ox, oy) = (x + nx * side * 7.0, y + ny * side * 7.0);
+        line(ctx, (ox + ux * start, oy + uy * start), (ox + ux * (start + len), oy + uy * (start + len)), 2.6, PAPER);
+    }
+}
+
 /// A power-up badge with a hard ink shadow.
 fn draw_badge(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, r: f64) {
     circle(ctx, x, y + 2.5, r);
@@ -476,6 +649,28 @@ fn draw_badge(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, r: f64
     circle(ctx, x, y, r);
     inked(ctx, item_fill(item), LW);
     item_glyph(ctx, item, x, y, r * 0.64);
+}
+
+/// The shield around a hero: a turning dashed ring of light with two
+/// sparkles, unlike the soap bubble of a trapped one.
+fn shield_ring(ctx: &CanvasRenderingContext2d, x: f64, y: f64, time: f64) {
+    let r = 27.0 + (time / 180.0).sin() * 1.5;
+    ctx.save();
+    ctx.set_shadow_color("#7fe3ff");
+    ctx.set_shadow_blur(8.0);
+    oval(ctx, x, y, r, r * 1.05, 0.0);
+    ctx.set_stroke_style_str("rgba(43,181,232,0.9)");
+    ctx.set_line_width(2.6);
+    let dash = js_sys::Array::of2(&10.0.into(), &6.0.into());
+    let _ = ctx.set_line_dash(&dash);
+    ctx.set_line_dash_offset(-time / 30.0);
+    ctx.stroke();
+    let _ = ctx.set_line_dash(&js_sys::Array::new());
+    ctx.restore();
+    for k in 0..2 {
+        let a = time / 400.0 + k as f64 * PI;
+        star(ctx, x + a.cos() * r, y + a.sin() * r * 1.05, 3.6, 4, PAPER, 1.0);
+    }
 }
 
 /// A soap bubble around a trapped hero.
@@ -900,13 +1095,13 @@ fn burning(st: &State, tx: i32, ty: i32, bits: u8) -> bool {
 /// The path of every blast arm, `width` tiles from its axis, laid on the
 /// floor. Built in grid space through a scaling transform; the caller
 /// fills and strokes it with the plain transform.
-fn flame_path(ctx: &CanvasRenderingContext2d, st: &State, width: f64, time: f64) {
+fn flame_path(ctx: &CanvasRenderingContext2d, st: &State, width: f64, time: f64, walls: bool) {
     ctx.save();
     let _ = ctx.transform(T, 0.0, 0.0, T, OX, OY);
     ctx.begin_path();
     for c in 0..CELLS {
         let left = st.flames[c];
-        if left == 0 {
+        if left == 0 || walls && st.tiles[c] != Tile::Wall {
             continue;
         }
         let w = width * flame_scale(left) * (1.0 + (time / 70.0 + c as f64 * 1.7).sin() * 0.05);
@@ -927,7 +1122,7 @@ fn flame_path(ctx: &CanvasRenderingContext2d, st: &State, width: f64, time: f64)
                 ctx.rect(cx - w, y0, 2.0 * w, y1 - y0);
             }
         }
-        let r = if shape & FLAME_CENTER != 0 { w * 1.35 } else { w };
+        let r = if shape & FLAME_CENTER != 0 { w * 1.6 } else { w };
         ctx.move_to(cx + r, cy);
         let _ = ctx.arc(cx, cy, r, 0.0, TAU);
     }
@@ -936,48 +1131,43 @@ fn flame_path(ctx: &CanvasRenderingContext2d, st: &State, width: f64, time: f64)
 
 /// The bands of a blast, outside in: each colour and its half-width in tiles.
 const RAINBOW: [(&str, f64); 7] = [
-    ("#ff4d5e", 0.36),
-    ("#ff9a2e", 0.31),
-    ("#ffd93b", 0.26),
-    ("#5cd16b", 0.21),
-    ("#3fa6ff", 0.16),
-    ("#8f6bff", 0.11),
-    ("#fffaf0", 0.055),
+    ("#ff2d55", 0.36),
+    ("#ff8a1f", 0.31),
+    ("#ffe02e", 0.26),
+    ("#2ee86b", 0.21),
+    ("#1fb2ff", 0.16),
+    ("#9b5cff", 0.11),
+    ("#ffffff", 0.06),
 ];
 
-/// Blasts lie on the floor as rainbow ribbons.
-fn draw_flame_floor(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
-    if !st.flames.iter().any(|&f| f > 0) {
+/// Blasts are rainbow beams of light lying on the floor: a glow that spills
+/// over the scene, the bands, then a white-hot core that pulses. With
+/// `walls`, only the part crossing walls (an air raid's), drawn over them.
+fn draw_flame_floor(ctx: &CanvasRenderingContext2d, st: &State, time: f64, walls: bool) {
+    if !(0..CELLS).any(|c| st.flames[c] > 0 && (!walls || st.tiles[c] == Tile::Wall)) {
         return;
     }
-    for (i, (color, width)) in RAINBOW.iter().enumerate() {
-        flame_path(ctx, st, *width, time);
-        if i == 0 {
-            ctx.set_stroke_style_str(INK);
-            ctx.set_line_width(LW * 2.0);
-            ctx.stroke();
-        }
+    let hue = (time / 6.0) % 360.0;
+    ctx.save();
+    ctx.set_shadow_color(&format!("hsla({hue:.0}, 100%, 70%, 0.95)"));
+    ctx.set_shadow_blur(26.0);
+    flame_path(ctx, st, 0.44, time, walls);
+    ctx.set_fill_style_str("rgba(255, 255, 255, 0.35)");
+    ctx.fill();
+    ctx.restore();
+    for (color, width) in &RAINBOW[..6] {
+        flame_path(ctx, st, *width, time, walls);
         ctx.set_fill_style_str(color);
         ctx.fill();
     }
-}
-
-/// The flame licking up from a burning cell, in rainbow colours.
-fn draw_fire(ctx: &CanvasRenderingContext2d, st: &State, c: usize, time: f64) {
-    let (gx, gy) = cell_center(c);
-    let (x, y) = pos(gx, gy + 0.12);
-    let size = if st.flame_shape[c] & FLAME_CENTER != 0 { 1.25 } else { 0.8 } * flame_scale(st.flames[c]);
-    let seed = c as f64 * 2.3;
-    let hgt = (21.0 + (time / 55.0 + seed).sin() * 3.0) * size;
-    let r = 7.0 * size;
-    let sway = (time / 90.0 + seed).sin() * 2.0 * size;
-    // the colour runs through the rainbow, each cell a step ahead of the last
-    let hue = (time / 5.0 + c as f64 * 47.0) % 360.0;
-    teardrop(ctx, (x, y - r), r, (x + sway, y - hgt));
-    inked(ctx, &format!("hsl({hue:.0}, 95%, 60%)"), LW);
-    teardrop(ctx, (x, y - r * 0.8), r * 0.55, (x + sway * 0.6, y - hgt * 0.6));
-    ctx.set_fill_style_str(&format!("hsl({:.0}, 100%, 86%)", (hue + 50.0) % 360.0));
+    let pulse = 1.0 + (time / 45.0).sin() * 0.25;
+    ctx.save();
+    ctx.set_shadow_color("#ffffff");
+    ctx.set_shadow_blur(10.0);
+    flame_path(ctx, st, RAINBOW[6].1 * pulse, time, walls);
+    ctx.set_fill_style_str(RAINBOW[6].0);
     ctx.fill();
+    ctx.restore();
 }
 
 // ---------------------------------------------------------------- frame
@@ -996,7 +1186,6 @@ enum Obj {
     Break(usize, f64),
     Item(usize),
     Bomb(usize),
-    Fire(usize),
     Death(usize),
     Player(usize),
     Monster(usize),
@@ -1028,8 +1217,10 @@ pub fn draw(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, v: &Vie
         add_block_shadow(ctx, tx as f64 + 1.0 - m, ty as f64 + m, ty as f64 + 1.0 - m, reach);
     }
     for b in &st.bombs {
-        let (x, y) = pos(b.tx as f64 + 0.5, b.ty as f64 + 0.5);
-        add_ellipse(ctx, x + 2.0, y + BOMB_DROP, 11.0, 5.5);
+        let (gx, gy, z) = bomb_spot(b);
+        let (x, y) = pos(gx, gy);
+        let k = 1.0 - z / THROW_Z * 0.4;
+        add_ellipse(ctx, x + 2.0, y + BOMB_DROP, 11.0 * k, 5.5 * k);
     }
     for (c, item) in st.items.iter().enumerate() {
         if item.is_some() {
@@ -1069,7 +1260,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, v: &Vie
             ctx.stroke();
         }
     }
-    draw_flame_floor(ctx, st, v.time);
+    draw_flame_floor(ctx, st, v.time, false);
     draw_warnings(ctx, st, v.time);
     draw_homecomings(ctx, v);
 
@@ -1085,15 +1276,12 @@ pub fn draw(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, v: &Vie
         if st.items[c].is_some() {
             objs.push((gy, 1, Obj::Item(c)));
         }
-        if st.flames[c] > 0 {
-            objs.push((gy, 3, Obj::Fire(c)));
-        }
     }
     for &(c, t) in &fx.breaks {
         objs.push((cell_center(c).1, 0, Obj::Break(c, t)));
     }
     for (k, b) in st.bombs.iter().enumerate() {
-        objs.push((b.ty as f64 + 0.5, 2, Obj::Bomb(k)));
+        objs.push((bomb_spot(b).1, 2, Obj::Bomb(k)));
     }
     for (k, d) in fx.deaths.iter().enumerate() {
         objs.push((d.gy, 4, Obj::Death(k)));
@@ -1122,7 +1310,11 @@ pub fn draw(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, v: &Vie
             }
             Obj::Bomb(k) => {
                 let b = &st.bombs[k];
-                let (x, y) = pos(b.tx as f64 + 0.5, b.ty as f64 + 0.5);
+                let (gx, gy, z) = bomb_spot(b);
+                let (x, y) = pos3(gx, gy, z);
+                if let Some(d) = b.slide {
+                    draw_streaks(ctx, x, y + BOMB_DROP - 12.0, d, v.time);
+                }
                 let hurry = b.fuse < 45;
                 let r = 12.0 * (1.0 + (v.time / if hurry { 60.0 } else { 150.0 }).sin() * if hurry { 0.08 } else { 0.04 });
                 let lava = b.owner == BOSS_OWNER;
@@ -1134,9 +1326,12 @@ pub fn draw(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, v: &Vie
                     ctx.set_line_width(2.5);
                     ctx.stroke();
                 }
-                draw_bomb(ctx, x, y + BOMB_DROP - fall * fall * DROP_HEIGHT, r, v.time, hurry, b.id as f64, lava);
+                let by = y + BOMB_DROP - fall * fall * DROP_HEIGHT;
+                draw_bomb(ctx, x, by, r, v.time, hurry, b.id as f64, lava);
+                if b.remote {
+                    antenna(ctx, x, by - r - 1.0, r, v.time);
+                }
             }
-            Obj::Fire(c) => draw_fire(ctx, st, c, v.time),
             Obj::Death(k) => draw_death(ctx, &fx.deaths[k], v.time),
             Obj::Player(i) => draw_player(ctx, v, fx, i),
             Obj::Monster(k) => {
@@ -1146,6 +1341,8 @@ pub fn draw(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, v: &Vie
             }
         }
     }
+    draw_flame_floor(ctx, st, v.time, true);
+    draw_raid(ctx, st, v.time);
     for s in &fx.sparkles {
         let t = (v.time - s.2) / SPARKLE_MS;
         let (x, y) = pos3(s.0, s.1, 6.0);
@@ -1160,6 +1357,11 @@ pub fn draw(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, v: &Vie
     // the HUD goes over bubbles and ghosts that rise past the top row
     draw_hud(ctx, v, teams);
     draw_boss_status(ctx, v);
+    if st.raid.is_some_and(|r| r.t < RAID_WARN) {
+        let y = HUD + MARGIN / 2.0 + if st.mode == Mode::Boss { 28.0 } else { 0.0 };
+        let blink = (v.time / 200.0) as i64 % 2 == 0;
+        pill(ctx, GAME_W as f64 / 2.0, y, "Máy bay dội bom!", 12.0, None, if blink { RED } else { AMBER });
+    }
     draw_labels(ctx, v, teams);
     draw_overlay(ctx, v, teams);
 }
@@ -1187,6 +1389,20 @@ fn draw_warnings(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
         ctx.set_line_width(2.0);
         ctx.stroke();
     };
+    if let Some(r) = st.raid {
+        ctx.begin_path();
+        let mut any = false;
+        for (x, y, k, _) in r.targets() {
+            if Raid::lands(k) > r.t {
+                add_cell(ctx, (y * W + x) as usize, 0.08);
+                any = true;
+            }
+        }
+        if any {
+            let k = (r.t as f64 / RAID_WARN as f64).min(1.0);
+            mark(ctx, 0.22 + 0.3 * k * (0.6 + 0.4 * pulse));
+        }
+    }
     for m in st.monsters.iter().filter(|m| m.big()) {
         match m.act {
             Act::Stomp(left) => {
@@ -1372,6 +1588,9 @@ fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: usize) {
     }
     heroes::draw_hero(ctx, p.hero as usize, x, y, 1.0, &pose);
     ctx.set_global_alpha(1.0);
+    if p.shield && p.trapped == 0 {
+        shield_ring(ctx, x, y - pose.lift - 22.0, v.time);
+    }
 
     if p.trapped > 0 {
         let (bx, by, r) = (x, y - pose.lift - 24.0, 28.0);
@@ -1505,8 +1724,16 @@ fn draw_hud(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
         let (sx, room) = (px + ps + 7.0, w - ps - 16.0);
         let stats = [(Item::BombUp, p.bombs), (Item::RangeUp, p.range), (Item::SpeedUp, p.speed + 1), (Item::Needle, p.needles)];
         if room >= 58.0 {
+            let has = [(Item::Kick, p.kick), (Item::Shield, p.shield), (Item::Glove, p.glove), (Item::Remote, p.remote)];
+            let has: Vec<Item> = has.iter().filter(|h| h.1).map(|h| h.0).collect();
+            for (k, item) in has.iter().rev().enumerate() {
+                let hx = x + w - 11.0 - k as f64 * 15.0;
+                circle(ctx, hx, y + 13.0, 7.0);
+                inked(ctx, item_fill(*item), 1.3);
+                item_glyph(ctx, *item, hx, y + 13.0, 4.6);
+            }
             let name = v.names.get(i).map(String::as_str).unwrap_or("?");
-            let max = (room / 7.2) as usize;
+            let max = ((room - has.len() as f64 * 15.0) / 7.2).max(3.0) as usize;
             let shown: String = if name.chars().count() > max { name.chars().take(max.saturating_sub(1)).chain(['…']).collect() } else { name.to_string() };
             dot(ctx, sx + 4.0, y + 13.0, 3.5, player_color(st, i, teams));
             ink_text(ctx, &shown, (sx + 11.0, y + 13.5), 11.0, 800, INK, "left");

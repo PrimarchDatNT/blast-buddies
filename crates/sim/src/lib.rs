@@ -10,8 +10,10 @@ use serde::{Deserialize, Serialize};
 pub mod ai;
 pub mod maps;
 pub mod monsters;
+pub mod raid;
 
 pub use monsters::{Act, Kind, Monster};
+pub use raid::Raid;
 
 pub const W: i32 = 23;
 pub const H: i32 = 15;
@@ -39,6 +41,14 @@ pub const MAX_RANGE: u8 = 8;
 pub const MAX_SPEED: u8 = 6;
 pub const MAX_NEEDLES: u8 = 3;
 pub const START_RANGE: u8 = 2;
+/// Units a kicked bomb rolls per tick (about 8 cells a second).
+pub const KICK_SPEED: i32 = 140;
+/// Fuse of a bomb placed with the remote: it goes off when its owner says,
+/// or after this long anyway.
+pub const REMOTE_FUSE: u16 = 600;
+/// Ticks a thrown bomb is in the air, and the cells it flies at least.
+pub const THROW_TICKS: u8 = 30;
+pub const THROW_CELLS: i32 = 3;
 /// `Bomb::owner` of the bombs the boss rains down.
 pub const BOSS_OWNER: u8 = u8::MAX;
 
@@ -149,6 +159,14 @@ pub enum Item {
     SpeedUp,
     Needle,
     RangeMax,
+    /// Walking into a bomb kicks it.
+    Kick,
+    /// Takes one hit instead of the bubble.
+    Shield,
+    /// Pressing bomb again on a bomb throws it.
+    Glove,
+    /// Bombs go off when their owner presses the needle key.
+    Remote,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +180,17 @@ pub struct Bomb {
     /// Players allowed to stand on this bomb: those on it when it was placed,
     /// until they step off.
     pub pass: u8,
+    /// Where a kicked bomb is rolling; None at rest.
+    pub slide: Option<Dir>,
+    /// How far a rolling bomb is past its cell centre along `slide`, in
+    /// units, -HALF..=HALF; 0 at rest.
+    pub off: i32,
+    /// Ticks a thrown bomb is still in the air, flying from `from` to
+    /// (tx, ty). An airborne bomb blocks nothing and its fuse waits.
+    pub fly: u8,
+    pub from: (u8, u8),
+    /// Placed with the remote.
+    pub remote: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,6 +210,14 @@ pub struct Player {
     pub range: u8,
     pub speed: u8,
     pub needles: u8,
+    /// Picked up the kick: walking into a bomb sends it rolling.
+    pub kick: bool,
+    /// Picked up a shield, not used yet.
+    pub shield: bool,
+    /// Picked up the glove: can throw bombs.
+    pub glove: bool,
+    /// Picked up the remote: sets off its bombs with the needle key.
+    pub remote: bool,
     /// Lives left, counting the current one; a player who loses one with
     /// more left comes back at `home` after RESPAWN_TICKS.
     pub lives: u8,
@@ -229,6 +266,10 @@ pub struct State {
     pub lair: (u8, u8),
     pub phase: Phase,
     pub time_left: u32,
+    /// The air raid under way, if any.
+    pub raid: Option<Raid>,
+    /// Ticks until the next air raid.
+    pub raid_in: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -302,6 +343,10 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
                 range: START_RANGE,
                 speed: 0,
                 needles: 0,
+                kick: false,
+                shield: false,
+                glove: false,
+                remote: false,
                 lives: if boss { BOSS_LIVES } else { 1 },
                 respawn: 0,
                 home: (tx as u8, ty as u8),
@@ -331,6 +376,8 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
         lair: (built.lair.0 as u8, built.lair.1 as u8),
         phase: Phase::Countdown(COUNTDOWN_TICKS),
         time_left: if boss { BOSS_ROUND_TICKS } else { ROUND_TICKS },
+        raid: None,
+        raid_in: raid::RAID_FIRST,
     };
     if boss {
         monsters::first_wave(&mut st, &built.monsters);
@@ -353,7 +400,7 @@ impl State {
             return true;
         }
         match self.bomb_at(tx, ty) {
-            Some(b) => self.bombs[b].pass & (1 << pid) == 0,
+            Some(b) => self.bombs[b].fly == 0 && self.bombs[b].pass & (1 << pid) == 0,
             None => false,
         }
     }
@@ -378,6 +425,19 @@ impl State {
     /// Whether a monster can be hit on cell `c` by the fire there.
     fn burns_monsters(&self, c: usize) -> bool {
         self.flames[c] > 0 && !self.flame_foe[c]
+    }
+}
+
+impl Player {
+    /// Fire or a monster got the player: it is trapped, unless its shield
+    /// takes the hit and gives it a moment to get away.
+    pub(crate) fn hit(&mut self) {
+        if self.shield {
+            self.shield = false;
+            self.invuln = INVULN_TICKS;
+        } else {
+            self.trapped = TRAP_TICKS;
+        }
     }
 }
 
@@ -420,8 +480,11 @@ pub fn step(st: &mut State, inputs: &[Input]) {
     for i in 0..st.players.len() {
         update_player(st, i);
     }
+    roll_bombs(st);
+    fly_bombs(st);
     release_bomb_passes(st);
     monsters::act(st);
+    raid::update(st);
     explode_bombs(st);
     monsters::take_hits(st);
     resolve_players(st);
@@ -451,11 +514,29 @@ fn update_player(st: &mut State, i: usize) {
         p.needles -= 1;
         p.trapped = 0;
         p.invuln = INVULN_TICKS;
+    } else if p.trapped == 0 && pressed & BTN_NEEDLE != 0 && p.remote {
+        for b in st.bombs.iter_mut().filter(|b| b.owner as usize == i && b.remote && b.fly == 0) {
+            b.fuse = b.fuse.min(1);
+        }
     }
 
     // The bomb goes on the cell the player is in before this tick's move.
+    // With the glove, pressing on a bomb throws it; out of bombs, the one
+    // right ahead.
     if st.players[i].trapped == 0 && pressed & BTN_BOMB != 0 {
-        place_bomb(st, i);
+        let (tx, ty) = st.player_tile(i);
+        let glove = st.players[i].glove;
+        let (dx, dy) = st.players[i].facing.delta();
+        if !(glove && throw_bomb(st, i, tx, ty)) && !place_bomb(st, i) && glove {
+            throw_bomb(st, i, tx + dx, ty + dy);
+        }
+    }
+
+    if let Some(d) = input.dir
+        && st.players[i].kick
+        && st.players[i].trapped == 0
+    {
+        kick(st, i, d);
     }
 
     let p = &st.players[i];
@@ -476,14 +557,15 @@ fn update_player(st: &mut State, i: usize) {
     p.y = ny;
 }
 
-fn place_bomb(st: &mut State, i: usize) {
+/// Places a bomb where player `i` stands, if it can.
+fn place_bomb(st: &mut State, i: usize) -> bool {
     let (tx, ty) = st.player_tile(i);
     let p = &st.players[i];
     if st.tile(tx, ty) != Tile::Floor
         || st.bomb_at(tx, ty).is_some()
         || st.active_bombs(i) >= p.bombs as usize
     {
-        return;
+        return false;
     }
     let mut pass = 0u8;
     for (j, q) in st.players.iter().enumerate() {
@@ -496,12 +578,126 @@ fn place_bomb(st: &mut State, i: usize) {
         owner: i as u8,
         tx: tx as u8,
         ty: ty as u8,
-        fuse: FUSE_TICKS,
+        fuse: if p.remote { REMOTE_FUSE } else { FUSE_TICKS },
         range: p.range,
         pass,
+        slide: None,
+        off: 0,
+        fly: 0,
+        from: (tx as u8, ty as u8),
+        remote: p.remote,
     };
     st.next_bomb = st.next_bomb.wrapping_add(1);
     st.bombs.push(bomb);
+    true
+}
+
+/// Player `i` throws the bomb on cell (tx, ty) the way it faces: over
+/// anything, to the first free cell THROW_CELLS or more away.
+fn throw_bomb(st: &mut State, i: usize, tx: i32, ty: i32) -> bool {
+    let Some(k) = st.bomb_at(tx, ty) else { return false };
+    let b = &st.bombs[k];
+    if b.fly > 0 || b.slide.is_some() {
+        return false;
+    }
+    let (dx, dy) = st.players[i].facing.delta();
+    let Some((x, y)) = (THROW_CELLS..)
+        .map(|d| (tx + dx * d, ty + dy * d))
+        .take_while(|&(x, y)| in_bounds(x, y))
+        .find(|&(x, y)| !roll_blocked(st, k, x, y))
+    else {
+        return false;
+    };
+    let b = &mut st.bombs[k];
+    b.from = (b.tx, b.ty);
+    b.tx = x as u8;
+    b.ty = y as u8;
+    b.fly = THROW_TICKS;
+    b.pass = 0;
+    true
+}
+
+/// Thrown bombs come down. Players they land on may walk off them; one
+/// that lands in fire goes off.
+fn fly_bombs(st: &mut State) {
+    for k in 0..st.bombs.len() {
+        if st.bombs[k].fly == 0 {
+            continue;
+        }
+        st.bombs[k].fly -= 1;
+        if st.bombs[k].fly > 0 {
+            continue;
+        }
+        let (tx, ty) = (st.bombs[k].tx as i32, st.bombs[k].ty as i32);
+        let mut pass = 0u8;
+        for (j, q) in st.players.iter().enumerate() {
+            if q.alive && overlaps(q, tx, ty) {
+                pass |= 1 << j;
+            }
+        }
+        let burning = st.flames[idx(tx, ty)] > 0;
+        let b = &mut st.bombs[k];
+        b.pass = pass;
+        if burning {
+            b.fuse = b.fuse.min(1);
+        }
+    }
+}
+
+/// A player with the kick, lined up with a bomb right ahead and up against
+/// it, sends it rolling away if the cell beyond is free.
+fn kick(st: &mut State, i: usize, d: Dir) {
+    let p = &st.players[i];
+    let (tx, ty) = st.player_tile(i);
+    let (dx, dy) = d.delta();
+    let (along, across) = if dx != 0 { (p.x - center(tx), p.y - center(ty)) } else { (p.y - center(ty), p.x - center(tx)) };
+    if across.abs() >= CORNER_MIN || along * (dx + dy) < 0 {
+        return;
+    }
+    let (bx, by) = (tx + dx, ty + dy);
+    let Some(k) = st.bomb_at(bx, by) else { return };
+    let b = &st.bombs[k];
+    if b.slide.is_some() || b.fly > 0 || b.pass & (1 << i) != 0 || roll_blocked(st, k, bx + dx, by + dy) {
+        return;
+    }
+    st.bombs[k].slide = Some(d);
+}
+
+/// Whether bomb `k` cannot roll into cell (tx, ty).
+fn roll_blocked(st: &State, k: usize, tx: i32, ty: i32) -> bool {
+    st.tile(tx, ty) != Tile::Floor
+        || st.bombs.iter().enumerate().any(|(j, b)| j != k && (b.tx as i32, b.ty as i32) == (tx, ty))
+        || st.players.iter().any(|q| q.alive && overlaps(q, tx, ty))
+        || st.monsters.iter().any(|m| m.solid() && m.cells().contains(&(tx, ty)))
+}
+
+/// Kicked bombs roll on, cell by cell, until something is in the way. One
+/// that rolls into fire goes off.
+fn roll_bombs(st: &mut State) {
+    for k in 0..st.bombs.len() {
+        let Some(d) = st.bombs[k].slide else { continue };
+        let (dx, dy) = d.delta();
+        let (tx, ty, was) = (st.bombs[k].tx as i32, st.bombs[k].ty as i32, st.bombs[k].off);
+        let off = was + KICK_SPEED;
+        // past the centre only toward a free cell; on into it only if still free
+        if (was <= 0 && off > 0 || off > HALF) && roll_blocked(st, k, tx + dx, ty + dy) {
+            let b = &mut st.bombs[k];
+            b.slide = None;
+            b.off = 0;
+            continue;
+        }
+        let b = &mut st.bombs[k];
+        if off > HALF {
+            b.tx = (tx + dx) as u8;
+            b.ty = (ty + dy) as u8;
+            b.off = off - TILE;
+            if st.flames[idx(tx + dx, ty + dy)] > 0 {
+                b.fuse = b.fuse.min(1);
+            }
+        } else {
+            b.off = off;
+        }
+    }
 }
 
 /// Moves player `pid` one tick in direction `d` along the grid lanes and
@@ -589,16 +785,20 @@ fn roll_item_with(st: &mut State, chance: u32) -> Option<Item> {
         return None;
     }
     Some(match st.rand() % 100 {
-        0..30 => Item::BombUp,
-        30..60 => Item::RangeUp,
-        60..80 => Item::SpeedUp,
-        80..92 => Item::Needle,
-        _ => Item::RangeMax,
+        0..24 => Item::BombUp,
+        24..47 => Item::RangeUp,
+        47..62 => Item::SpeedUp,
+        62..72 => Item::Needle,
+        72..80 => Item::Kick,
+        80..86 => Item::RangeMax,
+        86..92 => Item::Shield,
+        92..96 => Item::Glove,
+        _ => Item::Remote,
     })
 }
 
 fn explode_bombs(st: &mut State) {
-    for b in &mut st.bombs {
+    for b in st.bombs.iter_mut().filter(|b| b.fly == 0) {
         b.fuse = b.fuse.saturating_sub(1);
     }
     if !st.bombs.iter().any(|b| b.fuse == 0) {
@@ -635,7 +835,9 @@ fn explode_bombs(st: &mut State) {
                         break;
                     }
                     Tile::Floor => {
-                        if let Some(j) = (0..n).find(|&j| !done[j] && st.bombs[j].tx as i32 == cx && st.bombs[j].ty as i32 == cy) {
+                        if let Some(j) = (0..n).find(|&j| {
+                            !done[j] && st.bombs[j].fly == 0 && st.bombs[j].tx as i32 == cx && st.bombs[j].ty as i32 == cy
+                        }) {
                             st.bombs[j].fuse = 0;
                             queue.push_back(j);
                             ignite(st, c, shape, foe, &revealed);
@@ -676,7 +878,7 @@ fn resolve_players(st: &mut State) {
                 p.alive = false;
             }
         } else if p.invuln == 0 && st.flames[c] > 0 {
-            p.trapped = TRAP_TICKS;
+            p.hit();
         }
     }
     for i in 0..st.players.len() {
@@ -693,6 +895,10 @@ fn resolve_players(st: &mut State) {
                 Item::SpeedUp => p.speed = (p.speed + 1).min(MAX_SPEED),
                 Item::Needle => p.needles = (p.needles + 1).min(MAX_NEEDLES),
                 Item::RangeMax => p.range = MAX_RANGE,
+                Item::Kick => p.kick = true,
+                Item::Shield => p.shield = true,
+                Item::Glove => p.glove = true,
+                Item::Remote => p.remote = true,
             }
         }
     }

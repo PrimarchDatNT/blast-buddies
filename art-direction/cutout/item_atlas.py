@@ -15,7 +15,7 @@ from hero_atlas import ROOT, foreground_mask, shrink
 
 PICKED = ROOT / "art-direction" / "items"
 # in the order of bb_sim::Item
-NAMES = ["bomb", "range", "speed", "needle", "max"]
+NAMES = ["bomb", "range", "speed", "needle", "max", "kick", "shield", "glove", "remote"]
 CELL = 128
 GAP = 4
 

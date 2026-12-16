@@ -32,6 +32,14 @@ ITEMS = {
     "needle": "A shiny silver sewing needle lying diagonally, with a loop of bright red thread through its eye.",
     "max": "A chunky glossy rainbow arch with bold red, orange, yellow, green, blue and purple bands on two fluffy white "
            "clouds, with a big shining golden star sitting on top of the arch.",
+    "kick": "A chunky glossy bright red cartoon sneaker with a thick white rubber sole, white laces and a white toe cap, "
+            "seen from the side, kicking forward, with three short white motion lines behind its heel.",
+    "shield": "A chunky glossy cartoon round shield made of a shimmering soap bubble, sky blue with a rainbow sheen, a thick "
+              "bright cyan rim and a big white highlight, with a small golden star in its centre.",
+    "glove": "A chunky glossy cartoon white glove with an orange cuff, its open palm tossing a small round black bomb into the "
+             "air, three short motion lines.",
+    "remote": "A chunky glossy cartoon remote detonator: a small rounded red box with a big round yellow push button on top and "
+              "a short antenna with a glowing red ball on its tip.",
 }
 
 

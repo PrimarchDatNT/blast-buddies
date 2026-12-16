@@ -106,6 +106,15 @@ pub fn danger_map(st: &State, extra: Option<(i32, i32, u8)>) -> Vec<u16> {
             d[c] = 0;
         }
     }
+    if let Some(r) = st.raid {
+        for (x, y, k, _) in r.targets() {
+            let lands = Raid::lands(k);
+            if lands > r.t {
+                let c = idx(x, y);
+                d[c] = d[c].min(lands - r.t);
+            }
+        }
+    }
     for m in &st.monsters {
         if let Act::Stomp(t) = m.act {
             for (c, _) in monsters::stomp_cells(st, m) {
@@ -244,6 +253,29 @@ pub fn think(st: &State, me: usize, brain: &mut Brain) -> Input {
         return Input::default();
     }
     brain.needle_wait = 0;
+
+    // set off our remote bombs once none of them would catch us or a teammate
+    let remote = |b: &&Bomb| b.owner as usize == me && b.remote && b.fly == 0;
+    if p.remote && !p.input.needle && st.bombs.iter().any(|b| remote(&b)) {
+        let mut cells = vec![false; CELLS];
+        for b in &st.bombs {
+            cells[idx(b.tx as i32, b.ty as i32)] = true;
+        }
+        let friends: Vec<usize> = st
+            .players
+            .iter()
+            .filter(|q| q.alive && q.team == p.team)
+            .map(|q| idx(tile_of(q.x), tile_of(q.y)))
+            .collect();
+        let clear = st
+            .bombs
+            .iter()
+            .filter(remote)
+            .all(|b| blast_cells(st, b.tx as i32, b.ty as i32, b.range, &cells).iter().all(|c| !friends.contains(c)));
+        if clear {
+            return Input { dir: None, bomb: false, needle: true };
+        }
+    }
 
     let (tx, ty) = st.player_tile(me);
     let here = idx(tx, ty);

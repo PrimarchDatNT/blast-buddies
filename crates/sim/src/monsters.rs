@@ -635,7 +635,7 @@ fn rain(st: &mut State, k: usize, targets: &[(i32, i32)]) {
                     pass |= 1 << j;
                 }
             }
-            st.bombs.push(Bomb { id: st.next_bomb, owner: BOSS_OWNER, tx: x as u8, ty: y as u8, fuse: RAIN_FUSE, range: RAIN_RANGE, pass });
+            st.bombs.push(Bomb { id: st.next_bomb, owner: BOSS_OWNER, tx: x as u8, ty: y as u8, fuse: RAIN_FUSE, range: RAIN_RANGE, pass, slide: None, off: 0, fly: 0, from: (x as u8, y as u8), remote: false });
             st.next_bomb = st.next_bomb.wrapping_add(1);
             break;
         }
@@ -729,7 +729,7 @@ pub(crate) fn touch_players(st: &mut State) {
             }
             if p.trapped == 0 {
                 if p.invuln == 0 {
-                    p.trapped = TRAP_TICKS;
+                    p.hit();
                 }
             } else if p.trapped <= TRAP_TICKS - POP_AFTER {
                 p.alive = false;

@@ -248,11 +248,11 @@ fn player_fire_kills_monsters_but_boss_fire_does_not() {
     walls_around(&mut st, 8, 6);
     st.tiles[idx(9, 6)] = Tile::Floor;
     monsters::spawn(&mut st, Kind::Slime, 8, 6);
-    st.bombs.push(Bomb { id: 99, owner: BOSS_OWNER, tx: 10, ty: 6, fuse: 1, range: 3, pass: 0 });
+    st.bombs.push(Bomb { id: 99, owner: BOSS_OWNER, tx: 10, ty: 6, fuse: 1, range: 3, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false });
     hold(&mut st, 0, IDLE, 1);
     assert!(st.flames[idx(8, 6)] > 0 && st.monsters[0].alive(), "the boss's fire spares monsters");
     hold(&mut st, 0, IDLE, FLAME_TICKS as u32);
-    st.bombs.push(Bomb { id: 100, owner: 1, tx: 10, ty: 6, fuse: 1, range: 3, pass: 0 });
+    st.bombs.push(Bomb { id: 100, owner: 1, tx: 10, ty: 6, fuse: 1, range: 3, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false });
     hold(&mut st, 0, IDLE, 1);
     assert!(!st.monsters[0].alive());
     hold(&mut st, 0, IDLE, monsters::DYING_TICKS as u32);
@@ -269,14 +269,14 @@ fn beating_the_boss_wins_the_round() {
     let hp = st.monsters[0].hp;
     let (bx, by) = st.monsters[0].cells()[0];
     // two bombs going off together take one life point
-    st.bombs.push(Bomb { id: 1, owner: 0, tx: bx as u8, ty: by as u8, fuse: 1, range: 2, pass: 0 });
-    st.bombs.push(Bomb { id: 2, owner: 1, tx: bx as u8 + 1, ty: by as u8, fuse: 1, range: 2, pass: 0 });
+    st.bombs.push(Bomb { id: 1, owner: 0, tx: bx as u8, ty: by as u8, fuse: 1, range: 2, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false });
+    st.bombs.push(Bomb { id: 2, owner: 1, tx: bx as u8 + 1, ty: by as u8, fuse: 1, range: 2, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false });
     hold(&mut st, 0, IDLE, 1);
     assert_eq!(st.monsters[0].hp, hp - 1);
     st.monsters[0].hp = 1;
     st.monsters[0].hurt = 0;
     let (bx, by) = st.monsters[0].cells()[0];
-    st.bombs.push(Bomb { id: 3, owner: 0, tx: bx as u8, ty: by as u8, fuse: 1, range: 2, pass: 0 });
+    st.bombs.push(Bomb { id: 3, owner: 0, tx: bx as u8, ty: by as u8, fuse: 1, range: 2, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false });
     hold(&mut st, 0, IDLE, 1);
     assert!(!st.monsters[0].alive());
     hold(&mut st, 0, IDLE, monsters::BOSS_DYING_TICKS as u32);
@@ -339,3 +339,132 @@ fn bots_can_beat_the_boss() {
     assert!(won >= 3, "bots beat the boss in only {won}/6 rounds");
 }
 
+
+fn bomb_at_rest(id: u32, owner: u8, tx: u8, ty: u8) -> Bomb {
+    Bomb { id, owner, tx, ty, fuse: FUSE_TICKS, range: 1, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false }
+}
+
+#[test]
+fn kicked_bombs_roll_until_a_wall() {
+    let mut st = board(&[(2, 2, 0), (12, 10, 1)]);
+    st.tiles[idx(9, 2)] = Tile::Wall;
+    st.bombs.push(bomb_at_rest(1, 1, 4, 2));
+    hold(&mut st, 0, go(Dir::Right), 40);
+    assert_eq!((st.players[0].x, st.bombs[0].tx), (center(3), 4), "without the kick a bomb is in the way");
+    st.players[0].kick = true;
+    hold(&mut st, 0, go(Dir::Right), 1);
+    assert_eq!(st.bombs[0].slide, Some(Dir::Right));
+    hold(&mut st, 0, IDLE, 60);
+    let b = &st.bombs[0];
+    assert_eq!((b.tx, b.ty, b.slide, b.off), (8, 2, None, 0), "it rests in front of the wall");
+}
+
+#[test]
+fn kicked_bombs_stop_at_players_and_go_off_in_fire() {
+    let mut st = board(&[(2, 2, 0), (7, 2, 1)]);
+    st.players[0].kick = true;
+    st.bombs.push(bomb_at_rest(1, 1, 3, 2));
+    hold(&mut st, 0, go(Dir::Right), 1);
+    hold(&mut st, 0, IDLE, 50);
+    assert_eq!((st.bombs[0].tx, st.bombs[0].slide), (6, None), "it rests in front of the other player");
+
+    let mut st = board(&[(2, 4, 0), (12, 10, 1)]);
+    st.players[0].kick = true;
+    st.bombs.push(bomb_at_rest(1, 1, 3, 4));
+    st.flames[idx(5, 4)] = FLAME_TICKS;
+    hold(&mut st, 0, go(Dir::Right), 1);
+    hold(&mut st, 0, IDLE, 20);
+    assert!(st.bombs.is_empty(), "rolling into fire sets it off");
+    assert!(st.flames[idx(6, 4)] > 0 && st.players[0].alive && st.players[0].trapped == 0);
+}
+
+#[test]
+fn a_bomb_you_stand_on_cannot_be_kicked() {
+    let mut st = board(&[(2, 2, 0), (12, 10, 1)]);
+    st.players[0].kick = true;
+    hold(&mut st, 0, BOMB, 1);
+    hold(&mut st, 0, go(Dir::Right), 30);
+    assert_eq!((st.bombs[0].tx, st.bombs[0].slide), (2, None));
+    assert!(st.players[0].x > center(2));
+}
+
+#[test]
+fn air_raids_aim_at_a_player() {
+    let mut st = board(&[(4, 3, 0), (12, 10, 1)]);
+    st.raid_in = 1;
+    hold(&mut st, 0, IDLE, 1);
+    let r = st.raid.expect("a raid starts once its wait is over");
+    assert!(if r.vertical { [4, 12].contains(&r.line) } else { [3, 10].contains(&r.line) });
+    assert!(st.raid_in > 0);
+}
+
+#[test]
+fn air_raids_burn_their_line_through_walls() {
+    let mut st = board(&[(2, 2, 0), (12, 10, 1)]);
+    st.tiles[idx(5, 6)] = Tile::Wall;
+    st.tiles[idx(8, 6)] = Tile::Crate;
+    st.bombs.push(bomb_at_rest(1, 1, 16, 6));
+    st.raid = Some(Raid { vertical: false, line: 6, back: true, t: 0 });
+    let mut burnt = vec![false; CELLS];
+    for _ in 0..=Raid::lands(W - 1) {
+        hold(&mut st, 0, IDLE, 1);
+        for (c, b) in burnt.iter_mut().enumerate() {
+            *b |= st.flames[c] > 0;
+        }
+    }
+    assert!(st.raid.is_none(), "it is over once every bomb went off");
+    assert!((0..W).all(|x| burnt[idx(x, 6)]), "the whole row burns, through the wall");
+    // flying right to left, its first bomb is on the last column
+    let first = W - 1;
+    assert!(burnt[idx(first, 5)] && burnt[idx(first, 7)] && !burnt[idx(first - 1, 5)], "every other step burns either side too");
+    assert_eq!((st.tiles[idx(5, 6)], st.tiles[idx(8, 6)]), (Tile::Wall, Tile::Floor), "walls stay, crates break");
+    assert!(st.bombs.is_empty(), "a bomb on the row goes off");
+    assert!(st.players.iter().all(|p| p.alive && p.trapped == 0), "players off the row are safe");
+}
+
+#[test]
+fn a_shield_takes_one_hit() {
+    let mut st = board(&[(2, 2, 0), (12, 10, 1)]);
+    st.players[0].shield = true;
+    st.flames[idx(2, 2)] = FLAME_TICKS;
+    hold(&mut st, 0, IDLE, 1);
+    let p = &st.players[0];
+    assert!(p.trapped == 0 && !p.shield && p.invuln > 0, "the shield breaks instead");
+    hold(&mut st, 0, IDLE, INVULN_TICKS as u32);
+    st.flames[idx(2, 2)] = FLAME_TICKS;
+    hold(&mut st, 0, IDLE, 1);
+    assert!(st.players[0].trapped > 0, "without it the next hit traps");
+}
+
+#[test]
+fn the_glove_throws_bombs_over_walls() {
+    let mut st = board(&[(2, 2, 0), (12, 10, 1)]);
+    st.players[0].glove = true;
+    st.players[0].facing = Dir::Right;
+    st.tiles[idx(3, 2)] = Tile::Wall;
+    st.tiles[idx(5, 2)] = Tile::Crate;
+    hold(&mut st, 0, BOMB, 1);
+    hold(&mut st, 0, IDLE, 1);
+    hold(&mut st, 0, BOMB, 1);
+    let b = &st.bombs[0];
+    assert_eq!((b.tx, b.ty, b.from), (6, 2, (2, 2)), "it skips the crate and lands on the first free cell");
+    assert!(b.fly > 0 && !st.solid_for(6, 2, 1), "it blocks nothing in the air");
+    let fuse = b.fuse;
+    hold(&mut st, 0, IDLE, THROW_TICKS as u32 - 2);
+    assert_eq!((st.bombs[0].fly, st.bombs[0].fuse), (1, fuse), "its fuse waits while it flies");
+    hold(&mut st, 0, IDLE, 1);
+    assert!(st.bombs[0].fly == 0 && st.solid_for(6, 2, 1), "then it lands");
+}
+
+#[test]
+fn remote_bombs_go_off_on_the_needle_key() {
+    let mut st = board(&[(2, 2, 0), (12, 10, 1)]);
+    st.players[0].remote = true;
+    hold(&mut st, 0, BOMB, 1);
+    hold(&mut st, 0, go(Dir::Down), 60);
+    assert_eq!(st.bombs.len(), 1, "it waits past the usual fuse");
+    assert!(st.bombs[0].remote && st.bombs[0].fuse > FUSE_TICKS);
+    hold(&mut st, 0, Input { needle: true, ..IDLE }, 1);
+    assert!(st.bombs.is_empty() && st.flames[idx(2, 2)] > 0);
+    assert!(st.players[0].alive && st.players[0].trapped == 0);
+}
