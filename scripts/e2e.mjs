@@ -95,6 +95,22 @@ const newPage = async (init = cuttable) => {
       if (e instanceof HTMLCanvasElement) window.canvases.push(e);
       return e;
     };
+    window.glows = 0;
+    window.slow = new Set();
+    const proto = CanvasRenderingContext2D.prototype;
+    const { drawImage } = proto;
+    proto.drawImage = function (img, ...a) {
+      if (this.canvas.id === 'game' && img instanceof HTMLCanvasElement) {
+        window.glows += a[2] > img.width;
+        if (this.imageSmoothingQuality !== 'low') window.slow.add('a canvas laid down with the slow filter');
+      }
+      return drawImage.call(this, img, ...a);
+    };
+    const { get, set } = Object.getOwnPropertyDescriptor(proto, 'shadowBlur');
+    Object.defineProperty(proto, 'shadowBlur', { get, set(v) {
+      if (this.canvas.id === 'game' && v > 8) window.slow.add('a wide blur at full size');
+      set.call(this, v);
+    } });
   });
   await page.selectOption('#off-map', { index: 1 });
   await page.selectOption('#bots', '7');
@@ -104,6 +120,8 @@ const newPage = async (init = cuttable) => {
   for (let i = 0; i < 100 && (await state(page)).crates > crates - 3; i++) await sleep(100);
   const left = (await state(page)).crates;
   check(left < crates, `scenery: bots broke crates (${crates} → ${left})`);
+  const { glows, slow } = await page.evaluate(() => ({ glows: window.glows, slow: [...window.slow] }));
+  check(glows > 0 && !slow.length, `scenery: blasts glow without slow drawing (${glows} glows${slow.map((x) => ', ' + x).join('')})`);
   // The same moment drawn from the saved rows, then again after a change of
   // size has made the game draw every row anew.
   const r = await page.evaluate(() => {

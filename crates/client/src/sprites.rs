@@ -59,7 +59,7 @@ pub fn cell(sheet: Sheet, n: usize, tinted: bool) -> Option<(HtmlImageElement, f
 /// Draws cell `n` of a sheet into the box (x, y, w, h), if it has loaded.
 pub fn draw(ctx: &CanvasRenderingContext2d, sheet: Sheet, n: usize, tinted: bool, (x, y, w, h): (f64, f64, f64, f64)) {
     let Some((img, sx, sy, side)) = cell(sheet, n, tinted) else { return };
-    heroes::smooth(ctx);
+    heroes::smooth(ctx, "high");
     let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
         &img, sx, sy, side, side, x, y, w, h,
     );

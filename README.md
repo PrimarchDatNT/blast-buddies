@@ -114,7 +114,7 @@ Mọi thứ được vẽ bằng path trên Canvas 2D từ Rust, theo kiểu min
 
   Ngoài ra còn bom, vụ nổ là tia laser cầu vồng nằm trên sàn (quầng sáng đổi màu, 6 dải màu, lõi trắng nhấp nháy; không có ngọn lửa), nền huy hiệu item màu đậm, bong bóng và HUD. Chế độ đánh boss có thêm thanh máu boss, số quái còn lại, tim mạng sống, đồng hồ hồi sinh, ô cảnh báo chiêu boss và bom dung nham rơi từ trên xuống.
 
-Mỗi khung hình vẽ các vật đứng theo từng hàng, từ hàng trên cùng xuống. Phần không đổi trong ván (nền, bệ, hoa văn sàn) chỉ vẽ một lần ra canvas phụ. Tường và thùng cũng được vẽ sẵn, mỗi hàng một canvas phụ, và chỉ vẽ lại hàng nào vừa có thùng vỡ.
+Mỗi khung hình vẽ các vật đứng theo từng hàng, từ hàng trên cùng xuống. Phần không đổi trong ván (nền, bệ, hoa văn sàn) chỉ vẽ một lần ra canvas phụ. Tường và thùng cũng được vẽ sẵn, mỗi hàng một canvas phụ, và chỉ vẽ lại hàng nào vừa có thùng vỡ. Bóng của chúng nằm sẵn trong nền. Quầng sáng của vụ nổ được làm nhoè ở canvas nhỏ bằng 1/4 rồi phóng lên. Trình duyệt tô một hình trải cả sân rất chậm, nên vụ nổ và bóng dưới chân được tô thành nhiều hình nhỏ.
 
 Giao diện (menu, HUD, nhãn tên) theo kiểu giấy và mực, font JetBrains Mono (giấy phép SIL OFL, kèm trong `web/assets/fonts/`).
 

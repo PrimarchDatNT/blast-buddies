@@ -49,8 +49,8 @@ fn picture(hero: usize, state: usize) -> Option<(HtmlImageElement, Art)> {
 }
 
 /// Scaling a big picture down looks soft with the default filter.
-pub(crate) fn smooth(ctx: &Ctx) {
-    let _ = js_sys::Reflect::set(ctx, &"imageSmoothingQuality".into(), &"high".into());
+pub(crate) fn smooth(ctx: &Ctx, quality: &str) {
+    let _ = js_sys::Reflect::set(ctx, &"imageSmoothingQuality".into(), &quality.into());
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -570,7 +570,7 @@ fn draw_art(ctx: &Ctx, img: &HtmlImageElement, a: &Art, (x, y): (f64, f64), k: f
     let sx = (1.0 + m.squash * 0.8) * wide * k;
     let sy = (1.0 - m.squash) * pose.squash * k;
     let _ = ctx.scale(if pose.flip { -sx } else { sx }, sy);
-    smooth(ctx);
+    smooth(ctx, "high");
     let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
         img,
         a.x,
@@ -1578,7 +1578,7 @@ pub fn portrait(ctx: &CanvasRenderingContext2d, hero: usize, cx: f64, cy: f64, s
         let side = ((a.ay - a.top) * 0.62).min(a.w).min(a.h);
         let sx = (a.ax - side / 2.0).clamp(0.0, a.w - side);
         let sy = (a.top - side * 0.04).max(0.0);
-        smooth(ctx);
+        smooth(ctx, "high");
         let half = size / 2.0;
         let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
             &img,

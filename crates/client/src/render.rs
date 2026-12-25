@@ -100,11 +100,15 @@ impl Layer {
         self.ctx.clear_rect(0.0, 0.0, w as f64, h as f64);
     }
 
-    /// Lays it onto `ctx` pixel for pixel, its top at pixel row `y`.
-    fn paint(&self, ctx: &CanvasRenderingContext2d, y: f64) {
+    /// Lays it onto `ctx`, each of its pixels `scale` wide there, its top at
+    /// pixel row `y`.
+    fn paint(&self, ctx: &CanvasRenderingContext2d, y: f64, scale: f64) {
+        let (w, h) = (self.canvas.width() as f64 * scale, self.canvas.height() as f64 * scale);
         ctx.save();
         let _ = ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
-        let _ = ctx.draw_image_with_html_canvas_element(&self.canvas, 0.0, y);
+        // the best quality, left on by the art, is slow over a whole canvas
+        heroes::smooth(ctx, "low");
+        let _ = ctx.draw_image_with_html_canvas_element_and_dw_and_dh(&self.canvas, 0.0, y, w, h);
         ctx.restore();
     }
 }
@@ -125,34 +129,69 @@ type RowKey = (usize, bool, u32, RowTiles);
 const ROW_ABOVE: f64 = WALL_H + 13.0;
 const ROW_BELOW: f64 = 13.0;
 
-/// Offscreen copies of the scenery, redrawn only when it changes. Drawing the
-/// walls and crates anew took most of a frame.
+/// How many pixels of the game one pixel of a glow covers. Blurring at full
+/// size cost more than the rest of a frame, and a blur hides the difference.
+const GLOW_SCALE: f64 = 4.0;
+
+/// Offscreen canvases. Most keep the scenery and are redrawn only when it
+/// changes: drawing the walls and crates anew took most of a frame.
 pub struct Layers {
     ground: Layer,
     /// Theme and pixel size, as last drawn.
     ground_key: Option<(usize, u32, u32)>,
+    /// The ground with the shadows of the walls and crates on it.
+    floor: Layer,
+    /// Theme, pixel size and tiles, as last drawn.
+    floor_key: Option<(usize, u32, u32, Vec<Tile>)>,
     /// The walls and crates of each row: whoever walks between two rows is
     /// drawn between their pictures.
     rows: Vec<(Layer, Option<RowKey>)>,
+    /// Scratch space for the glow of a blast, drawn anew every frame.
+    glow: Layer,
 }
 
 impl Layers {
     pub fn new(doc: &web_sys::Document) -> Option<Layers> {
         let rows = (0..H).map(|_| Some((Layer::new(doc)?, None))).collect::<Option<_>>()?;
-        Some(Layers { ground: Layer::new(doc)?, ground_key: None, rows })
+        Some(Layers {
+            ground: Layer::new(doc)?,
+            ground_key: None,
+            floor: Layer::new(doc)?,
+            floor_key: None,
+            rows,
+            glow: Layer::new(doc)?,
+        })
     }
 
-    /// Lays the backdrop and board onto `ctx`, redrawing them only when the
-    /// theme or the canvas size changed.
-    fn paint_ground(&mut self, ctx: &CanvasRenderingContext2d, kind: usize, zoom: f64) {
+    /// Lays the backdrop, the board and the shadows of its blocks onto `ctx`,
+    /// redrawing only what changed.
+    fn paint_floor(&mut self, ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile], zoom: f64) {
         let (w, h) = canvas_size(ctx);
-        let key = (kind, w, h);
-        if self.ground.wiped.take() || self.ground_key != Some(key) {
+        let bare = self.ground.wiped.take() || self.ground_key != Some((kind, w, h));
+        if bare {
             self.ground.reset(w, h);
             draw_ground(&self.ground.ctx, kind, zoom);
-            self.ground_key = Some(key);
+            self.ground_key = Some((kind, w, h));
         }
-        self.ground.paint(ctx, 0.0);
+        let drawn = self.floor_key.as_ref().is_some_and(|(k, fw, fh, t)| (*k, *fw, *fh) == (kind, w, h) && t == tiles);
+        if self.floor.wiped.take() || bare || !drawn {
+            self.floor.reset(w, h);
+            self.ground.paint(&self.floor.ctx, 0.0, 1.0);
+            begin(&self.floor.ctx, zoom);
+            draw_block_shadows(&self.floor.ctx, tiles);
+            self.floor_key = Some((kind, w, h, tiles.to_vec()));
+        }
+        self.floor.paint(ctx, 0.0, 1.0);
+    }
+
+    /// Lays a glow onto `ctx`: what `draw` draws, at a fraction of the size.
+    fn paint_glow(&self, ctx: &CanvasRenderingContext2d, zoom: f64, draw: impl FnOnce(&CanvasRenderingContext2d)) {
+        let glow = &self.glow;
+        let (w, h) = canvas_size(ctx);
+        glow.reset((w as f64 / GLOW_SCALE).ceil() as u32, (h as f64 / GLOW_SCALE).ceil() as u32);
+        begin(&glow.ctx, zoom / GLOW_SCALE);
+        draw(&glow.ctx);
+        glow.paint(ctx, 0.0, GLOW_SCALE);
     }
 
     /// Lays the walls and crates of row `ty` onto `ctx`, redrawing them only
@@ -170,7 +209,7 @@ impl Layers {
             draw_row(&layer.ctx, kind, ty, tiles);
             *drawn = Some(key);
         }
-        layer.paint(ctx, top);
+        layer.paint(ctx, top, 1.0);
     }
 }
 
@@ -180,15 +219,36 @@ fn draw_ground(ctx: &CanvasRenderingContext2d, kind: usize, zoom: f64) {
     draw_board(ctx, &THEMES[kind], kind);
 }
 
-fn ground(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usize, zoom: f64) {
+/// The backdrop, the board and the shadows of its blocks.
+fn floor(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usize, tiles: &[Tile], zoom: f64) {
     match layers {
-        Some(l) => l.paint_ground(ctx, kind, zoom),
-        None => draw_ground(ctx, kind, zoom),
+        Some(l) => l.paint_floor(ctx, kind, tiles, zoom),
+        None => {
+            draw_ground(ctx, kind, zoom);
+            draw_block_shadows(ctx, tiles);
+        }
     }
 }
 
+fn draw_block_shadows(ctx: &CanvasRenderingContext2d, tiles: &[Tile]) {
+    ctx.begin_path();
+    for (c, tile) in tiles.iter().enumerate() {
+        let (tx, ty) = cell_grid(c);
+        let (m, reach) = match tile {
+            Tile::Wall => (0.02, 0.3),
+            Tile::Crate => (0.1, 0.24),
+            Tile::Floor => continue,
+        };
+        add_block_shadow(ctx, tx as f64 + 1.0 - m, ty as f64 + m, ty as f64 + 1.0 - m, reach);
+    }
+    ctx.set_fill_style_str(SHADOW);
+    ctx.fill();
+}
+
 /// The walls and crates of row `ty`.
-fn lay_row(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usize, ty: i32, tiles: &RowTiles, zoom: f64) {
+fn lay_row(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usize, ty: i32, tiles: &[Tile], zoom: f64) {
+    let from = (ty * W) as usize;
+    let tiles: &RowTiles = &std::array::from_fn(|tx| tiles[from + tx]);
     if tiles.iter().all(|&t| t == Tile::Floor) {
         return;
     }
@@ -443,10 +503,12 @@ fn patch(ctx: &CanvasRenderingContext2d, pts: [(f64, f64, f64); 4], fill: &str) 
     ctx.fill();
 }
 
-/// Adds a floor-level ellipse to the current path.
-fn add_ellipse(ctx: &CanvasRenderingContext2d, x: f64, y: f64, rx: f64, ry: f64) {
-    ctx.move_to(x + rx, y);
-    let _ = ctx.ellipse(x, y, rx, ry, 0.0, 0.0, TAU);
+/// The shadow of something that moves, each filled on its own: as one path
+/// they span the board, which browsers fill slowly.
+fn shadow(ctx: &CanvasRenderingContext2d, x: f64, y: f64, rx: f64, ry: f64) {
+    oval(ctx, x, y, rx, ry, 0.0);
+    ctx.set_fill_style_str(SHADOW);
+    ctx.fill();
 }
 
 /// Adds a floor rectangle (in grid space) to the current path.
@@ -539,7 +601,7 @@ fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, s: f64
     if let Some(img) = ITEM_ART.with(|a| a.borrow().clone()) {
         let (sx, sy) = item_art::cell(item as usize);
         let side = s * 2.4;
-        heroes::smooth(ctx);
+        heroes::smooth(ctx, "high");
         let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
             &img, sx, sy, item_art::CELL, item_art::CELL, x - side / 2.0, y - side / 2.0, side, side,
         );
@@ -1122,81 +1184,134 @@ fn burning(st: &State, tx: i32, ty: i32, bits: u8) -> bool {
     }
 }
 
-/// The path of every blast arm, `width` tiles from its axis, laid on the
-/// floor. Built in grid space through a scaling transform; the caller
-/// fills and strokes it with the plain transform.
-fn flame_path(ctx: &CanvasRenderingContext2d, st: &State, width: f64, time: f64, walls: bool) {
-    ctx.save();
-    let _ = ctx.transform(T, 0.0, 0.0, T, OX, OY);
-    ctx.begin_path();
+/// One burning cell, in tiles.
+struct Beam {
+    x: f64,
+    y: f64,
+    /// Scales the width of every band.
+    w: f64,
+    /// Whether a bomb went off here.
+    hub: bool,
+    /// How far it reaches left and right, and up and down.
+    h: [f64; 2],
+    v: [f64; 2],
+}
+
+/// The burning cells; with `walls` only those on walls.
+fn beams(st: &State, time: f64, walls: bool) -> Vec<Beam> {
+    let mut beams = Vec::new();
     for c in 0..CELLS {
         let left = st.flames[c];
         if left == 0 || walls && st.tiles[c] != Tile::Wall {
             continue;
         }
-        let w = width * flame_scale(left) * (1.0 + (time / 70.0 + c as f64 * 1.7).sin() * 0.05);
         let (tx, ty) = cell_grid(c);
-        let (cx, cy) = (tx as f64 + 0.5, ty as f64 + 0.5);
         let shape = st.flame_shape[c];
-        if shape & (FLAME_H | FLAME_CENTER) != 0 {
-            let x0 = if burning(st, tx - 1, ty, FLAME_H) { tx as f64 } else { cx };
-            let x1 = if burning(st, tx + 1, ty, FLAME_H) { tx as f64 + 1.0 } else { cx };
-            if x1 > x0 {
-                ctx.rect(x0, cy - w, x1 - x0, 2.0 * w);
-            }
-        }
-        if shape & (FLAME_V | FLAME_CENTER) != 0 {
-            let y0 = if burning(st, tx, ty - 1, FLAME_V) { ty as f64 } else { cy };
-            let y1 = if burning(st, tx, ty + 1, FLAME_V) { ty as f64 + 1.0 } else { cy };
-            if y1 > y0 {
-                ctx.rect(cx - w, y0, 2.0 * w, y1 - y0);
-            }
-        }
-        let r = if shape & FLAME_CENTER != 0 { w * 1.6 } else { w };
-        ctx.move_to(cx + r, cy);
-        let _ = ctx.arc(cx, cy, r, 0.0, TAU);
+        let lane = |bits: u8, dx: i32, dy: i32| {
+            let open = shape & (bits | FLAME_CENTER) != 0;
+            [-1, 1].map(|s| if open && burning(st, tx + s * dx, ty + s * dy, bits) { 0.5 } else { 0.0 })
+        };
+        beams.push(Beam {
+            x: tx as f64 + 0.5,
+            y: ty as f64 + 0.5,
+            w: flame_scale(left) * (1.0 + (time / 70.0 + c as f64 * 1.7).sin() * 0.05),
+            hub: shape & FLAME_CENTER != 0,
+            h: lane(FLAME_H, 1, 0),
+            v: lane(FLAME_V, 0, 1),
+        });
     }
-    ctx.restore();
+    beams
+}
+
+impl Beam {
+    /// The boxes of a band `width` wide, reaching `over` past the cell so the
+    /// next cell's joins without a seam.
+    fn boxes(&self, width: f64, over: f64) -> impl Iterator<Item = (f64, f64, f64, f64)> {
+        let (x, y, w) = (self.x, self.y, width * self.w);
+        let [l, r] = self.h.map(|d| if d > 0.0 { d + over } else { 0.0 });
+        let [u, d] = self.v.map(|d| if d > 0.0 { d + over } else { 0.0 });
+        [(l + r > 0.0, (x - l, y - w, l + r, 2.0 * w)), (u + d > 0.0, (x - w, y - u, 2.0 * w, u + d))].into_iter().filter_map(|(on, b)| on.then_some(b))
+    }
+
+    /// The radius of the disc that rounds off a band `width` wide. Where a
+    /// beam passes straight through, its box hides the disc: no disc.
+    fn disc(&self, width: f64) -> Option<f64> {
+        let through = |[a, b]: [f64; 2]| a > 0.0 && b > 0.0;
+        match (self.hub, through(self.h) || through(self.v)) {
+            (true, _) => Some(width * self.w * 1.6),
+            (false, false) => Some(width * self.w),
+            (false, true) => None,
+        }
+    }
+}
+
+/// A band `width` wide as one path, for a see-through or glowing fill.
+fn beam_path(ctx: &CanvasRenderingContext2d, beams: &[Beam], width: f64) {
+    ctx.begin_path();
+    for b in beams {
+        for (x, y, w, h) in b.boxes(width, 0.0) {
+            ctx.rect(x, y, w, h);
+        }
+        if let Some(r) = b.disc(width) {
+            ctx.move_to(b.x + r, b.y);
+            let _ = ctx.arc(b.x, b.y, r, 0.0, TAU);
+        }
+    }
+}
+
+/// Fills a band `width` wide with an opaque colour, box by box: browsers draw
+/// many plain shapes much faster than one path that spans the board.
+fn fill_beams(ctx: &CanvasRenderingContext2d, beams: &[Beam], width: f64, color: &str) {
+    ctx.set_fill_style_str(color);
+    for (x, y, w, h) in beams.iter().flat_map(|b| b.boxes(width, 0.02)) {
+        ctx.fill_rect(x, y, w, h);
+    }
+    for (b, r) in beams.iter().filter_map(|b| Some((b, b.disc(width)?))) {
+        ctx.begin_path();
+        let _ = ctx.arc(b.x, b.y, r, 0.0, TAU);
+        ctx.fill();
+    }
 }
 
 /// The bands of a blast, outside in: each colour and its half-width in tiles.
-const RAINBOW: [(&str, f64); 7] = [
+const RAINBOW: [(&str, f64); 6] = [
     ("#ff2d55", 0.36),
     ("#ff8a1f", 0.31),
     ("#ffe02e", 0.26),
     ("#2ee86b", 0.21),
     ("#1fb2ff", 0.16),
     ("#9b5cff", 0.11),
-    ("#ffffff", 0.06),
 ];
+/// The white-hot core and the light around it, outside in; it pulses.
+const CORE: [(&str, f64); 3] = [("#b284ff", 0.095), ("#c9a8ff", 0.077), ("#ffffff", 0.06)];
 
 /// Blasts are rainbow beams of light lying on the floor: a glow that spills
 /// over the scene, the bands, then a white-hot core that pulses. With
 /// `walls`, only the part crossing walls (an air raid's), drawn over them.
-fn draw_flame_floor(ctx: &CanvasRenderingContext2d, st: &State, time: f64, walls: bool) {
-    if !(0..CELLS).any(|c| st.flames[c] > 0 && (!walls || st.tiles[c] == Tile::Wall)) {
+fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st: &State, time: f64, zoom: f64, walls: bool) {
+    let beams = beams(st, time, walls);
+    if beams.is_empty() {
         return;
     }
-    let hue = (time / 6.0) % 360.0;
+    if let Some(l) = layers {
+        l.paint_glow(ctx, zoom, |g| {
+            let _ = g.transform(T, 0.0, 0.0, T, OX, OY);
+            g.set_shadow_color(&format!("hsla({:.0}, 100%, 70%, 0.95)", (time / 6.0) % 360.0));
+            g.set_shadow_blur(26.0 / GLOW_SCALE);
+            beam_path(g, &beams, 0.44);
+            g.set_fill_style_str("rgba(255, 255, 255, 0.35)");
+            g.fill();
+        });
+    }
     ctx.save();
-    ctx.set_shadow_color(&format!("hsla({hue:.0}, 100%, 70%, 0.95)"));
-    ctx.set_shadow_blur(26.0);
-    flame_path(ctx, st, 0.44, time, walls);
-    ctx.set_fill_style_str("rgba(255, 255, 255, 0.35)");
-    ctx.fill();
-    ctx.restore();
-    for (color, width) in &RAINBOW[..6] {
-        flame_path(ctx, st, *width, time, walls);
-        ctx.set_fill_style_str(color);
-        ctx.fill();
+    let _ = ctx.transform(T, 0.0, 0.0, T, OX, OY);
+    for (color, width) in RAINBOW {
+        fill_beams(ctx, &beams, width, color);
     }
     let pulse = 1.0 + (time / 45.0).sin() * 0.25;
-    ctx.save();
-    ctx.set_shadow_color("#ffffff");
-    ctx.set_shadow_blur(10.0);
-    flame_path(ctx, st, RAINBOW[6].1 * pulse, time, walls);
-    ctx.set_fill_style_str(RAINBOW[6].0);
-    ctx.fill();
+    for (color, width) in CORE {
+        fill_beams(ctx, &beams, width * pulse, color);
+    }
     ctx.restore();
 }
 
@@ -1232,38 +1347,27 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     let kind = st.theme as usize % THEMES.len();
     let th = &THEMES[kind];
     let teams = is_team_game(st);
-    ground(ctx, layers.as_deref_mut(), kind, zoom);
+    floor(ctx, layers.as_deref_mut(), kind, &st.tiles, zoom);
     begin(ctx, zoom);
 
-    // shadows on the floor, as one path so overlaps don't darken
-    ctx.begin_path();
-    for (c, tile) in st.tiles.iter().enumerate() {
-        let (tx, ty) = cell_grid(c);
-        let (m, reach) = match tile {
-            Tile::Wall => (0.02, 0.3),
-            Tile::Crate => (0.1, 0.24),
-            Tile::Floor => continue,
-        };
-        add_block_shadow(ctx, tx as f64 + 1.0 - m, ty as f64 + m, ty as f64 + 1.0 - m, reach);
-    }
     for b in &st.bombs {
         let (gx, gy, z) = bomb_spot(b);
         let (x, y) = pos(gx, gy);
         let k = 1.0 - z / THROW_Z * 0.4;
-        add_ellipse(ctx, x + 2.0, y + BOMB_DROP, 11.0 * k, 5.5 * k);
+        shadow(ctx, x + 2.0, y + BOMB_DROP, 11.0 * k, 5.5 * k);
     }
     for (c, item) in st.items.iter().enumerate() {
         if item.is_some() {
             let (gx, gy) = cell_center(c);
             let (x, y) = pos(gx, gy);
-            add_ellipse(ctx, x, y + 4.0, 9.0, 4.0);
+            shadow(ctx, x, y + 4.0, 9.0, 4.0);
         }
     }
     for (i, p) in st.players.iter().enumerate() {
         if p.alive {
             let (gx, gy) = player_grid(v, i);
             let (x, y) = feet(gx, gy);
-            add_ellipse(ctx, x, y, 12.0, 5.5);
+            shadow(ctx, x, y, 12.0, 5.5);
         }
     }
     for m in &st.monsters {
@@ -1271,15 +1375,13 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
         if m.big() {
             let k = 1.0 - monsters::hover(m, v.time) / monsters::LAND_HEIGHT * 0.7;
             let (x, y) = pos(gx, gy + 0.55);
-            add_ellipse(ctx, x, y, 54.0 * k, 18.0 * k);
+            shadow(ctx, x, y, 54.0 * k, 18.0 * k);
         } else if matches!(m.act, Act::Roam) {
             let (x, y) = feet(gx, gy);
             let k = if m.kind == Kind::Bee { 0.6 } else { 1.0 };
-            add_ellipse(ctx, x, y, 14.0 * k, 6.0 * k);
+            shadow(ctx, x, y, 14.0 * k, 6.0 * k);
         }
     }
-    ctx.set_fill_style_str(SHADOW);
-    ctx.fill();
     for (i, p) in st.players.iter().enumerate() {
         if p.alive {
             let (gx, gy) = player_grid(v, i);
@@ -1290,7 +1392,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
             ctx.stroke();
         }
     }
-    draw_flame_floor(ctx, st, v.time, false);
+    draw_flame_floor(ctx, layers.as_deref(), st, v.time, zoom, false);
     draw_warnings(ctx, st, v.time);
     draw_homecomings(ctx, v);
 
@@ -1324,11 +1426,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     objs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     for &(_, _, obj) in &objs {
         match obj {
-            Obj::Row(ty) => {
-                let from = (ty * W) as usize;
-                let tiles = std::array::from_fn(|tx| st.tiles[from + tx]);
-                lay_row(ctx, layers.as_deref_mut(), kind, ty, &tiles, zoom);
-            }
+            Obj::Row(ty) => lay_row(ctx, layers.as_deref_mut(), kind, ty, &st.tiles, zoom),
             Obj::Break(c, t) => draw_break(ctx, th, kind, c, ((v.time - t) / BREAK_MS).clamp(0.0, 1.0)),
             Obj::Item(c) => {
                 if let Some(item) = st.items[c] {
@@ -1371,7 +1469,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
             }
         }
     }
-    draw_flame_floor(ctx, st, v.time, true);
+    draw_flame_floor(ctx, layers.as_deref(), st, v.time, zoom, true);
     draw_raid(ctx, st, v.time);
     for s in &fx.sparkles {
         let t = (v.time - s.2) / SPARKLE_MS;
@@ -1889,33 +1987,24 @@ fn draw_overlay(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
 /// The screen behind the menus: a quiet board with the heroes walking by.
 pub fn draw_idle(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, time: f64, zoom: f64) {
     let kind = ((time / 9000.0) as usize) % THEMES.len();
-    ground(ctx, layers.as_deref_mut(), kind, zoom);
+    // walls on every other cell of every other row
+    let tiles: Vec<Tile> = (0..CELLS).map(cell_grid).map(|(tx, ty)| if tx % 2 == 1 && ty % 2 == 1 { Tile::Wall } else { Tile::Floor }).collect();
+    floor(ctx, layers.as_deref_mut(), kind, &tiles, zoom);
     begin(ctx, zoom);
     rect(ctx, PANEL, 0.0, 0.0, GAME_W as f64, HUD);
     rect(ctx, LINE, 0.0, HUD - 2.0, GAME_W as f64, 2.0);
 
     let row = H as f64 / 2.0;
-    // walls on every other cell of every other row
-    let tiles: RowTiles = std::array::from_fn(|tx| if tx % 2 == 1 { Tile::Wall } else { Tile::Floor });
-    let mut objs: Vec<(f64, Option<usize>, i32)> = Vec::new();
-    ctx.begin_path();
-    for ty in (1..H).step_by(2) {
-        objs.push((ty as f64 + 0.5, None, ty));
-        for tx in (1..W).step_by(2) {
-            add_block_shadow(ctx, tx as f64 + 0.98, ty as f64 + 0.02, ty as f64 + 0.98, 0.3);
-        }
-    }
+    let mut objs: Vec<(f64, Option<usize>, i32)> = (0..H).map(|ty| (ty as f64 + 0.5, None, ty)).collect();
     let span = W as f64 - 0.6;
     let walkers: Vec<(usize, f64)> = (0..heroes::HERO_COLORS.len()).map(|h| (h, 0.3 + (time / 700.0 + h as f64 * span / heroes::HERO_COLORS.len() as f64) % span)).collect();
     for &(_, gx) in &walkers {
         let (x, y) = feet(gx, row);
-        add_ellipse(ctx, x, y, 12.0, 5.5);
+        shadow(ctx, x, y, 12.0, 5.5);
     }
     for h in 0..walkers.len() {
         objs.push((row, Some(h), 0));
     }
-    ctx.set_fill_style_str(SHADOW);
-    ctx.fill();
     objs.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, hero, ty) in objs {
         match hero {
@@ -2100,5 +2189,32 @@ pub fn draw_plane_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64) {
         planes::draw_plane(ctx, n, time);
         ctx.restore();
         ink_text(ctx, &format!("{}. {}", n + 1, plane.name), (x, y + ch * 0.44), 11.0, 700, INK, "center");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A disc is left out only where the boxes cover it.
+    #[test]
+    fn beams_without_a_disc_are_still_round() {
+        for shape in 0..16 {
+            let arm = |bit: usize| if shape >> bit & 1 == 1 { 0.5 } else { 0.0 };
+            // as wide as a beam gets: the widest band of a wobbling flame
+            let b = Beam { x: 3.5, y: 2.5, w: 1.05, hub: false, h: [arm(0), arm(1)], v: [arm(2), arm(3)] };
+            for (_, width) in RAINBOW {
+                if b.disc(width).is_some() {
+                    continue;
+                }
+                let r = width * b.w;
+                for k in 0..64 {
+                    let a = k as f64 / 64.0 * TAU;
+                    let (x, y) = (b.x + r * a.cos(), b.y + r * a.sin());
+                    let inside = b.boxes(width, 0.0).any(|(bx, by, w, h)| x > bx - 1e-9 && x < bx + w + 1e-9 && y > by - 1e-9 && y < by + h + 1e-9);
+                    assert!(inside, "arms {shape:04b}, band {width}, angle {a:.2}");
+                }
+            }
+        }
     }
 }
