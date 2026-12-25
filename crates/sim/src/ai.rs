@@ -152,6 +152,14 @@ fn monster_zones(st: &State) -> (Vec<bool>, Vec<bool>) {
             threat[idx(x, y)] = true;
         }
     };
+    for m in &st.monsters {
+        // it touches a little beyond the cells it lands on
+        if let Act::Pounce { to: (x, y), .. } = m.act {
+            for (dx, dy) in [(0, -1), (1, -1), (-1, 0), (2, 0), (-1, 1), (2, 1), (0, 2), (1, 2)] {
+                mark(x as i32 + dx, y as i32 + dy, &mut threat);
+            }
+        }
+    }
     for m in st.monsters.iter().filter(|m| m.alive() && !m.airborne()) {
         let cells = m.cells();
         for &(x, y) in &cells {

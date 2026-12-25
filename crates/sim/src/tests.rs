@@ -758,3 +758,65 @@ fn bots_step_out_of_the_way_of_ice_and_pounces() {
         bots_dodge(maps::JUNGLE, (to.0 as i32, to.1 as i32), Act::Pounce { t: jump, to, left: 0 }, jump);
     }
 }
+
+/// The tile of a player just past the edge is not under the leopard, but the
+/// landing catches them all the same.
+#[test]
+fn the_next_pounce_is_not_at_someone_just_caught() {
+    for free in [true, false] {
+        let mut st = arena(&[(4, 6), (15, 10)]);
+        st.theme = maps::JUNGLE;
+        boss_at(&mut st, 9, 2);
+        st.players[0].x = 5 * TILE - 50;
+        st.players[1].alive = free;
+        st.monsters[0].act = Act::Pounce { t: 1, to: (5, 6), left: 1 };
+        hold(&mut st, 0, IDLE, 1);
+        assert!(st.players[0].trapped > 0);
+        match st.monsters[0].act {
+            Act::Pounce { to: (x, y), left: 0, .. } => assert!(free && (14..=15).contains(&x) && (9..=10).contains(&y), "{x} {y}"),
+            act => assert!(!free && matches!(act, Act::Dazed(_)), "{act:?}"),
+        }
+    }
+}
+
+/// Ticks a bubble lasts under a boss that is dazed on top of it.
+fn bubble_under(theme: u8) -> u16 {
+    let mut st = arena(&[(6, 6)]);
+    st.theme = theme;
+    boss_at(&mut st, 5, 6);
+    st.monsters[0].act = Act::Dazed(monsters::DAZED_TICKS);
+    walls_around(&mut st, 6, 6);
+    let gone = (0..TRAP_TICKS).find(|_| {
+        hold(&mut st, 0, IDLE, 1);
+        !st.players[0].alive
+    });
+    gone.unwrap()
+}
+
+#[test]
+fn a_bubble_outlasts_the_dazed_leopard() {
+    assert!(bubble_under(maps::FROST) < monsters::DAZED_TICKS);
+    assert!(bubble_under(maps::JUNGLE) > monsters::DAZED_TICKS + 60);
+}
+
+/// On the real map, where bots used to stop right at the edge of the landing,
+/// within its reach.
+#[test]
+fn bots_keep_clear_of_the_edge_of_a_landing() {
+    let map = maps::MAPS.iter().position(|m| m.theme == maps::JUNGLE && m.mode == Mode::Boss).unwrap() as u8;
+    for (seed, x, y) in [(46, 14, 13), (53, 5, 1), (124, 18, 12), (139, 5, 13), (150, 18, 6), (154, 5, 12)] {
+        let mut st = new_game(map, seed, &[PlayerSpec { team: 0, hero: 0, skin: 0 }]);
+        st.phase = Phase::Playing;
+        st.monsters.clear();
+        (st.players[0].x, st.players[0].y) = (center(x), center(y));
+        boss_at(&mut st, 11, 7);
+        let jump = monsters::CROUCH_TICKS + monsters::LEAP_TICKS;
+        st.monsters[0].act = Act::Pounce { t: jump, to: (x as u8 - 1, y as u8 - 1), left: 0 };
+        let mut brain = ai::Brain::new(seed);
+        for _ in 0..jump {
+            let input = ai::think(&st, 0, &mut brain);
+            step(&mut st, &[input]);
+        }
+        assert_eq!(st.players[0].trapped, 0, "caught from {x} {y}");
+    }
+}

@@ -182,6 +182,11 @@ impl Monster {
         matches!(self.act, Act::Pounce { t, .. } if t <= LEAP_TICKS)
     }
 
+    fn touches(&self, p: &Player) -> bool {
+        let reach = if self.big() { TOUCH_BOSS } else { TOUCH_SMALL };
+        (p.x - self.x).abs() < reach && (p.y - self.y).abs() < reach
+    }
+
     /// Down to a third of its health.
     pub fn angry(&self) -> bool {
         self.hp as u32 * 3 <= self.max_hp as u32
@@ -398,8 +403,10 @@ fn update(st: &mut State, k: usize, danger: &[u16], targets: &[(i32, i32)]) {
             }
             let cells = m.cells();
             crush(st, &cells);
-            // whoever is under it is caught already: go for someone else
-            let others: Vec<(i32, i32)> = targets.iter().copied().filter(|t| !cells.contains(t)).collect();
+            // whoever it touches is caught this very tick: go for someone else
+            let m = &st.monsters[k];
+            let free = st.players.iter().filter(|p| p.alive && p.trapped == 0 && !m.touches(p));
+            let others: Vec<(i32, i32)> = free.map(|p| (tile_of(p.x), tile_of(p.y))).collect();
             if left == 0 || !pounce(st, k, &others, left - 1) {
                 st.monsters[k].act = Act::Dazed(DAZED_TICKS);
             }
@@ -903,19 +910,18 @@ pub(crate) fn take_hits(st: &mut State) {
 }
 
 /// A monster touching a free player traps it; one still touching the
-/// bubble after POP_AFTER ticks pops it.
+/// bubble after POP_AFTER ticks pops it. The leopard sits dazed on whoever it
+/// lands on, so it leaves them that much longer to get out.
 pub(crate) fn touch_players(st: &mut State) {
+    let leopard = Boss::of(st.theme) == Boss::Leopard;
     for m in st.monsters.iter().filter(|m| m.solid()) {
-        let reach = if m.big() { TOUCH_BOSS } else { TOUCH_SMALL };
-        for p in st.players.iter_mut().filter(|p| p.alive) {
-            if (p.x - m.x).abs() >= reach || (p.y - m.y).abs() >= reach {
-                continue;
-            }
+        let pop = if leopard && m.big() { DAZED_TICKS + POP_AFTER } else { POP_AFTER };
+        for p in st.players.iter_mut().filter(|p| p.alive && m.touches(p)) {
             if p.trapped == 0 {
                 if p.invuln == 0 {
                     p.hit();
                 }
-            } else if p.trapped <= TRAP_TICKS - POP_AFTER {
+            } else if p.trapped <= TRAP_TICKS - pop {
                 p.alive = false;
                 p.trapped = 0;
             }
