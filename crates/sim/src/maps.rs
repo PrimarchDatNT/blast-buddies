@@ -10,6 +10,8 @@
 
 use crate::{CELLS, H, Mode, Tile, idx, rand_next};
 
+/// The frosty maps' `theme`.
+pub const FROST: u8 = 1;
 /// The jungle's `theme`.
 pub const JUNGLE: u8 = 4;
 

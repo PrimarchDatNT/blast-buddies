@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::rc::Rc;
 
-use bb_sim::monsters::{STOMP_TICKS, stomp_cells};
+use bb_sim::monsters::{FROST_CHARGE, SPIKE_TICKS, STOMP_TICKS, frost_cells, spike_at, stomp_cells};
 use bb_sim::raid::{RAID_FALL, RAID_WARN};
 use bb_sim::{
     Act, BOSS_LIVES, BOSS_OWNER, BOSS_ROUND_TICKS, CELLS, COUNTDOWN_TICKS, Dir, FLAME_CENTER, FLAME_H, FLAME_TICKS, FLAME_V, H, Item, Kind, Mode, Monster, Phase,
@@ -1330,6 +1330,8 @@ enum Obj {
     Row(i32),
     Break(usize, f64),
     Item(usize),
+    /// An ice spike on a cell, ticks since it came out.
+    Spike(usize, u16),
     Bomb(usize),
     Death(usize),
     Player(usize),
@@ -1422,6 +1424,13 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     }
     for (k, m) in st.monsters.iter().enumerate() {
         objs.push((monster_feet(m).1, 5, Obj::Monster(k)));
+        if let Act::Frost(t) = m.act {
+            for (c, r) in frost_cells(st, m) {
+                if let Some(age) = t.checked_sub(spike_at(r)).filter(|&age| age < SPIKE_TICKS) {
+                    objs.push((cell_center(c).1, 3, Obj::Spike(c, age)));
+                }
+            }
+        }
     }
     objs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     for &(_, _, obj) in &objs {
@@ -1435,6 +1444,11 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
                     let (x, y) = pos3(gx, gy, 8.0 + bob);
                     draw_badge(ctx, item, x, y, 15.0);
                 }
+            }
+            Obj::Spike(c, age) => {
+                let (gx, gy) = cell_center(c);
+                let (x, y) = pos(gx, gy);
+                ice_spikes(ctx, x, y + T * 0.34, spike_height(age));
             }
             Obj::Bomb(k) => {
                 let b = &st.bombs[k];
@@ -1563,12 +1577,68 @@ fn draw_warnings(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
                 }
             }
             Act::Land(_) => land_mark(ctx, m.anchor(), pulse),
+            Act::Pounce { to: (x, y), .. } => land_mark(ctx, (x as i32, y as i32), pulse),
+            Act::Frost(t) => {
+                // the cells the wave has yet to reach
+                let k = (t as f64 / FROST_CHARGE as f64).min(1.0);
+                ctx.begin_path();
+                for (c, r) in frost_cells(st, m) {
+                    if t < spike_at(r) {
+                        add_cell(ctx, c, 0.1);
+                    }
+                }
+                ctx.set_fill_style_str(&format!("rgba(64,170,232,{:.3})", 0.16 + 0.3 * k * (0.6 + 0.4 * pulse)));
+                ctx.fill();
+                ctx.set_stroke_style_str("#1f6f9f");
+                ctx.set_line_width(2.0);
+                ctx.stroke();
+            }
             _ => {}
         }
     }
     if st.wave_in > 0 {
         land_mark(ctx, (st.lair.0 as i32, st.lair.1 as i32), pulse);
     }
+}
+
+/// How far out a spike is, 0..1, `age` ticks after it came up: it shoots
+/// out and sinks back.
+fn spike_height(age: u16) -> f64 {
+    let out = (age + 1) as f64 / 3.0;
+    let left = (SPIKE_TICKS - age) as f64 / 4.0;
+    out.min(left).min(1.0)
+}
+
+/// Three ice spikes standing on (x, y), `k` (0..1) of their full height.
+fn ice_spikes(ctx: &CanvasRenderingContext2d, x: f64, y: f64, k: f64) {
+    for (dx, w, h) in [(-13.0, 7.0, 22.0), (13.0, 7.0, 26.0), (0.0, 10.0, 40.0)] {
+        let (bx, top) = (x + dx, y - h * k);
+        let tip = (bx + dx * 0.25, top);
+        poly(ctx, &[(bx - w, y), tip, (bx + w, y)]);
+        inked(ctx, "#d8f4ff", 2.2);
+        poly(ctx, &[(bx + 1.0, y - 1.5), tip, (bx + w - 1.5, y - 1.5)]);
+        ctx.set_fill_style_str("#79c6ee");
+        ctx.fill();
+    }
+}
+
+/// The block of ice around a frozen hero, whose feet are at (x, y).
+fn ice_block(ctx: &CanvasRenderingContext2d, x: f64, y: f64) {
+    rrect(ctx, x - 22.0, y - 52.0, 44.0, 57.0, 9.0);
+    ctx.set_fill_style_str("rgba(150,215,255,0.42)");
+    ctx.fill();
+    ctx.set_stroke_style_str(INK);
+    ctx.set_line_width(LW);
+    ctx.stroke();
+    ctx.begin_path();
+    ctx.move_to(x - 15.0, y - 30.0);
+    ctx.line_to(x - 15.0, y - 44.0);
+    ctx.line_to(x - 6.0, y - 45.0);
+    ctx.move_to(x + 15.0, y - 4.0);
+    ctx.line_to(x + 8.0, y - 3.0);
+    ctx.set_stroke_style_str("rgba(255,255,255,0.95)");
+    ctx.set_line_width(3.0);
+    ctx.stroke();
 }
 
 /// A target over the 2×2 cells from (ax, ay), where the boss will land.
@@ -1692,6 +1762,10 @@ fn player_pose(v: &View, fx: &Fx, i: usize) -> Pose {
         pose.eyes = Eyes::Wide;
         pose.lift = 12.0 + (v.time / 280.0).sin() * 3.0;
         pose.tilt = (v.time / 330.0).sin() * 0.12;
+    } else if p.frozen > 0 {
+        // stiff: not even the idle motion
+        pose.time = 0.0;
+        pose.eyes = Eyes::Wide;
     } else if won {
         pose.back = false;
         pose.side = false;
@@ -1717,6 +1791,11 @@ fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: usize) {
     }
     heroes::draw_hero(ctx, p.hero as usize, x, y, 1.0, &pose);
     ctx.set_global_alpha(1.0);
+    if p.frozen > 0 {
+        // it rattles when about to break
+        let shake = if p.frozen < 24 { (v.time / 25.0).sin() * 1.8 } else { 0.0 };
+        ice_block(ctx, x + shake, y);
+    }
     if p.shield && p.trapped == 0 {
         shield_ring(ctx, x, y - pose.lift - 22.0, v.time);
     }
@@ -2089,8 +2168,11 @@ pub fn draw_bomb_portrait(ctx: &CanvasRenderingContext2d, skin: usize, size: f64
 const BEAST_CELL: (f64, f64) = (135.0, 80.0);
 const BOSS_ROW: f64 = 165.0;
 const BEAST_COLUMNS: [&str; 8] = ["trước", "bước", "nghiêng", "bước", "sau", "trúng đòn", "tan 30%", "tan 70%"];
-const BOSS_COLUMNS: [[&str; 8]; 2] =
-    [["trước", "bước", "nghiêng", "sau", "dậm (gồng)", "phun bom", "xoay mai", "gầm"], ["đang rơi", "choáng", "trúng đòn", "giận", "chết 25%", "chết 55%", "chết 80%", ""]];
+const BOSS_COLUMNS: [[&str; 8]; 3] = [
+    ["trước", "bước", "nghiêng", "sau", "dậm (gồng)", "phun bom", "xoay mai", "gầm"],
+    ["đang rơi", "choáng", "trúng đòn", "giận", "chết 25%", "chết 55%", "chết 80%", ""],
+    ["gồng băng", "phóng băng", "rình", "rình phải", "lấy đà", "bay", "bay phải", "sắp đáp"],
+];
 /// Size of the monster sheet in CSS pixels.
 pub const MONSTER_SHEET: (f64, f64) = (BEAST_CELL.0 * 8.0 + 20.0, 30.0 + BEAST_CELL.1 * 4.0 + (monsters::BOSSES.len() * BOSS_COLUMNS.len()) as f64 * (BOSS_ROW + 20.0));
 
@@ -2164,7 +2246,8 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
                 (0, 3) => m.facing = Dir::Up,
                 (0, 4) => m.act = Act::Stomp(6),
                 (0, 5) => m.act = Act::Erupt(4),
-                (0, 6) => m.act = Act::Slide,
+                // the leopard has no shell to slide in
+                (0, 6) if !std::ptr::eq(look, monsters::boss_of(bb_sim::maps::JUNGLE)) => m.act = Act::Slide,
                 (0, 7) => m.act = Act::Roar(10),
                 (1, 0) => m.act = Act::Land(bb_sim::monsters::LAND_TICKS / 5),
                 (1, 1) => m.act = Act::Dazed(30),
@@ -2173,6 +2256,13 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
                 (1, 4) => m.act = Act::Dying((dying * 0.75) as u16),
                 (1, 5) => m.act = Act::Dying((dying * 0.45) as u16),
                 (1, 6) => m.act = Act::Dying((dying * 0.2) as u16),
+                (2, 0) => m.act = Act::Frost(FROST_CHARGE / 2),
+                (2, 1) => m.act = Act::Frost(FROST_CHARGE),
+                (2, 2..) => {
+                    let t = [60, 60, 29, 20, 20, 3][col - 2];
+                    m.facing = if col == 3 || col == 6 { Dir::Right } else { Dir::Left };
+                    m.act = Act::Pounce { t, to: (0, 0), left: 0 };
+                }
                 _ => {}
             }
             blob(ctx, SHADOW, x, y - 18.0, 54.0, 18.0);

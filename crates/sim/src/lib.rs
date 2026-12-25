@@ -14,7 +14,7 @@ pub mod monsters;
 pub mod raid;
 
 pub use heroes::HEROES;
-pub use monsters::{Act, Kind, Monster};
+pub use monsters::{Act, Boss, Kind, Monster};
 pub use raid::Raid;
 
 pub const W: i32 = 23;
@@ -28,6 +28,9 @@ pub const FUSE_TICKS: u16 = 150;
 pub const FLAME_TICKS: u8 = 30;
 pub const TRAP_TICKS: u16 = 330;
 pub const INVULN_TICKS: u16 = 90;
+/// Ticks an ice spike holds a player, and then cannot freeze them again.
+pub const FROZEN_TICKS: u16 = 90;
+pub const THAW_TICKS: u16 = 60;
 pub const COUNTDOWN_TICKS: u16 = 180;
 pub const ROUND_TICKS: u32 = 240 * TICK_HZ;
 pub const BOSS_ROUND_TICKS: u32 = 300 * TICK_HZ;
@@ -209,6 +212,11 @@ pub struct Player {
     /// Ticks left inside the bubble; 0 when free.
     pub trapped: u16,
     pub invuln: u16,
+    /// Ticks left frozen: it cannot move or act. Fire and monsters still
+    /// trap it.
+    pub frozen: u16,
+    /// Ticks left in which it cannot freeze again.
+    pub thaw: u16,
     pub bombs: u8,
     pub range: u8,
     pub speed: u8,
@@ -359,6 +367,8 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
                 alive: true,
                 trapped: 0,
                 invuln: 0,
+                frozen: 0,
+                thaw: 0,
                 bombs: 1,
                 range: START_RANGE,
                 speed: 0,
@@ -452,11 +462,29 @@ impl Player {
     /// Fire or a monster got the player: it is trapped, unless its shield
     /// takes the hit and gives it a moment to get away.
     pub(crate) fn hit(&mut self) {
+        // the hit breaks the ice
+        if self.frozen > 0 {
+            self.frozen = 0;
+            self.thaw = THAW_TICKS;
+        }
         if self.shield {
             self.shield = false;
             self.invuln = INVULN_TICKS;
         } else {
             self.trapped = TRAP_TICKS;
+        }
+    }
+
+    /// An ice spike got the free player: it freezes, unless its shield takes
+    /// the hit.
+    pub(crate) fn chill(&mut self) {
+        if self.frozen > 0 || self.thaw > 0 {
+            return;
+        }
+        if self.shield {
+            self.hit();
+        } else {
+            self.frozen = FROZEN_TICKS;
         }
     }
 }
@@ -522,7 +550,7 @@ fn remember_buttons(st: &mut State) {
 
 fn update_player(st: &mut State, i: usize) {
     let p = &st.players[i];
-    if !p.alive {
+    if !p.alive || p.frozen > 0 {
         st.players[i].moving = false;
         return;
     }
@@ -891,6 +919,14 @@ fn ignite(st: &mut State, c: usize, shape: u8, foe: bool, revealed: &[bool]) {
 fn resolve_players(st: &mut State) {
     for p in st.players.iter_mut().filter(|p| p.alive) {
         p.invuln = p.invuln.saturating_sub(1);
+        if p.frozen > 0 {
+            p.frozen -= 1;
+            if p.frozen == 0 {
+                p.thaw = THAW_TICKS;
+            }
+        } else {
+            p.thaw = p.thaw.saturating_sub(1);
+        }
         let c = idx(tile_of(p.x), tile_of(p.y));
         if p.trapped > 0 {
             p.trapped -= 1;

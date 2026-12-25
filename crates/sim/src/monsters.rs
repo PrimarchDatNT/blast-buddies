@@ -15,6 +15,28 @@ use serde::{Deserialize, Serialize};
 use crate::ai::{SAFE, danger_map};
 use crate::*;
 
+/// Which boss a map has, and with it the move that is only its own. All of
+/// them stomp and roar for help; those with a shell also slide in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Boss {
+    /// Rains lava bombs.
+    Turtle,
+    /// Sends a wave of ice spikes.
+    Crab,
+    /// Pounces; it has no shell.
+    Leopard,
+}
+
+impl Boss {
+    pub fn of(theme: u8) -> Boss {
+        match theme {
+            maps::FROST => Boss::Crab,
+            maps::JUNGLE => Boss::Leopard,
+            _ => Boss::Turtle,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     /// Wanders, mostly straight on.
@@ -25,8 +47,8 @@ pub enum Kind {
     Bee,
     /// Takes two hits; walks toward players.
     Beetle,
-    /// The volcano turtle: 2×2 cells, crushes crates, stomps, rains bombs,
-    /// slides in its shell.
+    /// The map's `Boss`: 2×2 cells, crushes crates, stomps, calls for help
+    /// and has a move of its own.
     Boss,
 }
 
@@ -39,10 +61,16 @@ pub enum Act {
     Stomp(u16),
     /// The volcano rumbling before bombs rain down near the players.
     Erupt(u16),
+    /// The crab's ice wave, ticks since it started: it gathers itself, then
+    /// spikes come out of `frost_cells` ring by ring.
+    Frost(u16),
+    /// The leopard crouching, then in the air (the last LEAP_TICKS) toward
+    /// `to`, the top-left cell it will land on; `left` more pounces follow.
+    Pounce { t: u16, to: (u8, u8), left: u8 },
     /// Spinning up in its shell before sliding along `facing`.
     Spin(u16),
     Slide,
-    /// Dazed after sliding into a wall.
+    /// Dazed after sliding into a wall or its last pounce.
     Dazed(u16),
     /// Roaring for help; monsters appear around it at the end.
     Roar(u16),
@@ -54,6 +82,17 @@ pub const LAND_TICKS: u16 = 60;
 pub const STOMP_TICKS: u16 = 54;
 pub const ERUPT_TICKS: u16 = 48;
 pub const SPIN_TICKS: u16 = 40;
+pub const FROST_CHARGE: u16 = 48;
+/// Ticks the ice wave takes to run one cell further.
+pub const FROST_STEP: u16 = 6;
+/// Ticks each spike stays up.
+pub const SPIKE_TICKS: u16 = 12;
+const FROST_RANGE: i32 = 6;
+pub const CROUCH_TICKS: u16 = 40;
+pub const LEAP_TICKS: u16 = 28;
+/// Pounces in a row, and once the leopard is down to a third.
+const POUNCES: u8 = 2;
+const ANGRY_POUNCES: u8 = 3;
 pub const ROAR_TICKS: u16 = 60;
 pub const DYING_TICKS: u16 = 36;
 pub const BOSS_DYING_TICKS: u16 = 150;
@@ -134,7 +173,12 @@ impl Monster {
 
     /// Whether it touches players and can be hurt.
     pub fn solid(&self) -> bool {
-        !matches!(self.act, Act::Dying(_) | Act::Land(_))
+        !matches!(self.act, Act::Dying(_) | Act::Land(_)) && !self.airborne()
+    }
+
+    /// In the middle of a pounce.
+    pub fn airborne(&self) -> bool {
+        matches!(self.act, Act::Pounce { t, .. } if t <= LEAP_TICKS)
     }
 
     /// Down to a third of its health.
@@ -333,6 +377,30 @@ fn update(st: &mut State, k: usize, danger: &[u16], targets: &[(i32, i32)]) {
             } else {
                 calm(m);
                 rain(st, k, targets);
+            }
+            return;
+        }
+        Act::Frost(t) => {
+            m.act = Act::Frost(t + 1);
+            frost(st, k, t + 1);
+            return;
+        }
+        Act::Pounce { t, to, left } => {
+            if t <= LEAP_TICKS {
+                // integer steps that end exactly on the target
+                m.x += ((to.0 as i32 + 1) * TILE - m.x) / t as i32;
+                m.y += ((to.1 as i32 + 1) * TILE - m.y) / t as i32;
+            }
+            if t > 1 {
+                m.act = Act::Pounce { t: t - 1, to, left };
+                return;
+            }
+            let cells = m.cells();
+            crush(st, &cells);
+            // whoever is under it is caught already: go for someone else
+            let others: Vec<(i32, i32)> = targets.iter().copied().filter(|t| !cells.contains(t)).collect();
+            if left == 0 || !pounce(st, k, &others, left - 1) {
+                st.monsters[k].act = Act::Dazed(DAZED_TICKS);
             }
             return;
         }
@@ -539,17 +607,125 @@ fn start_attack(st: &mut State, k: usize, targets: &[(i32, i32)]) {
     let (hp, max) = (m.hp as u32, m.max_hp as u32);
     let call = (m.calls == 0 && hp * 3 <= max * 2) || (m.calls == 1 && hp * 3 <= max);
     let near = stomp_cells(st, &m).iter().any(|&(c, _)| targets.iter().any(|&(x, y)| idx(x, y) == c));
+    let boss = Boss::of(st.theme);
     let act = if call && st.monsters.len() + 2 < MAX_MONSTERS {
         Act::Roar(ROAR_TICKS)
-    } else if let Some(d) = lined_up(st, &m, targets).filter(|_| st.rand() % 100 < 55) {
+    } else if let Some(d) = lined_up(st, &m, targets).filter(|_| boss != Boss::Leopard && st.rand() % 100 < 55) {
         st.monsters[k].facing = d;
         Act::Spin(SPIN_TICKS)
     } else if st.rand() % 100 < if near { 75 } else { 25 } {
         Act::Stomp(STOMP_TICKS)
     } else {
-        Act::Erupt(ERUPT_TICKS)
+        match boss {
+            Boss::Turtle => Act::Erupt(ERUPT_TICKS),
+            Boss::Crab => Act::Frost(0),
+            Boss::Leopard => {
+                let jumps = if m.angry() { ANGRY_POUNCES } else { POUNCES };
+                if pounce(st, k, targets, jumps - 1) {
+                    return;
+                }
+                Act::Stomp(STOMP_TICKS)
+            }
+        }
     };
     st.monsters[k].act = act;
+}
+
+/// Starts a pounce on a player, mostly the nearest: the boss will land on
+/// a 2×2 spot over them that has no wall. False when nobody has one.
+fn pounce(st: &mut State, k: usize, targets: &[(i32, i32)], left: u8) -> bool {
+    let (ax, ay) = st.monsters[k].anchor();
+    let mut order = targets.to_vec();
+    order.sort_by_key(|&(x, y)| (x - ax).abs() + (y - ay).abs());
+    if order.len() > 1 && st.rand() % 100 < 30 {
+        let j = 1 + st.rand() as usize % (order.len() - 1);
+        order.swap(0, j);
+    }
+    for (px, py) in order {
+        let fits: Vec<(i32, i32)> = [(px - 1, py - 1), (px, py - 1), (px - 1, py), (px, py)]
+            .into_iter()
+            .filter(|&(x, y)| boss_fits(st, x, y))
+            .collect();
+        if fits.is_empty() {
+            continue;
+        }
+        let (x, y) = fits[st.rand() as usize % fits.len()];
+        let m = &mut st.monsters[k];
+        // it leaps facing left or right
+        if x != ax {
+            m.facing = if x < ax { Dir::Left } else { Dir::Right };
+        } else if !matches!(m.facing, Dir::Left | Dir::Right) {
+            m.facing = Dir::Left;
+        }
+        m.act = Act::Pounce { t: CROUCH_TICKS + LEAP_TICKS, to: (x as u8, y as u8), left };
+        return true;
+    }
+    false
+}
+
+/// When (in `Act::Frost` ticks) the spikes of ring `r`, from 1, come out.
+pub fn spike_at(r: u16) -> u16 {
+    FROST_CHARGE + (r - 1) * FROST_STEP
+}
+
+/// Cells the crab's wave runs through, each with its ring: two lanes leaving
+/// each side and one off each corner, up to the first wall. Crates do not
+/// stop it, so the cells stay the same through the whole wave.
+pub fn frost_cells(st: &State, m: &Monster) -> Vec<(usize, u16)> {
+    let (ax, ay) = m.anchor();
+    let range = FROST_RANGE + m.angry() as i32;
+    // (first cell, direction)
+    let rays = [
+        ((ax, ay - 1), (0, -1)),
+        ((ax + 1, ay - 1), (0, -1)),
+        ((ax, ay + 2), (0, 1)),
+        ((ax + 1, ay + 2), (0, 1)),
+        ((ax - 1, ay), (-1, 0)),
+        ((ax - 1, ay + 1), (-1, 0)),
+        ((ax + 2, ay), (1, 0)),
+        ((ax + 2, ay + 1), (1, 0)),
+        ((ax - 1, ay - 1), (-1, -1)),
+        ((ax + 2, ay - 1), (1, -1)),
+        ((ax - 1, ay + 2), (-1, 1)),
+        ((ax + 2, ay + 2), (1, 1)),
+    ];
+    let mut out = Vec::new();
+    for ((sx, sy), (dx, dy)) in rays {
+        for r in 0..range {
+            let (x, y) = (sx + dx * r, sy + dy * r);
+            if st.tile(x, y) == Tile::Wall {
+                break;
+            }
+            out.push((idx(x, y), r as u16 + 1));
+        }
+    }
+    out
+}
+
+/// Tick `t` of the ice wave: spikes break the crates they come out under
+/// and catch the players standing on them.
+fn frost(st: &mut State, k: usize, t: u16) {
+    let m = st.monsters[k].clone();
+    let range = FROST_RANGE as u16 + m.angry() as u16;
+    if t >= spike_at(range) + SPIKE_TICKS {
+        calm(&mut st.monsters[k]);
+        return;
+    }
+    for (c, r) in frost_cells(st, &m) {
+        let at = spike_at(r);
+        if t < at || t >= at + SPIKE_TICKS {
+            continue;
+        }
+        let (x, y) = (c as i32 % W, c as i32 / W);
+        if t == at {
+            crush(st, &[(x, y)]);
+        }
+        for p in st.players.iter_mut().filter(|p| p.alive && p.trapped == 0 && p.invuln == 0) {
+            if (tile_of(p.x), tile_of(p.y)) == (x, y) {
+                p.chill();
+            }
+        }
+    }
 }
 
 /// Cells a stomp of the boss at rest sets on fire, with their flame shape:

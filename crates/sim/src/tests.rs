@@ -494,3 +494,238 @@ fn remote_bombs_go_off_on_the_needle_key() {
     assert!(st.bombs.is_empty() && st.flames[idx(2, 2)] > 0);
     assert!(st.players[0].alive && st.players[0].trapped == 0);
 }
+
+// ---------------------------------------------------------------- boss moves
+
+/// A boss at rest with its top-left cell at (ax, ay), in no hurry to attack.
+fn boss_at(st: &mut State, ax: i32, ay: i32) {
+    st.wave = 2;
+    monsters::spawn(st, Kind::Boss, ax, ay);
+    let m = st.monsters.last_mut().unwrap();
+    m.act = Act::Roam;
+    m.timer = u16::MAX;
+}
+
+#[test]
+fn each_boss_has_its_own_move() {
+    for (theme, boss) in [(0, Boss::Turtle), (maps::FROST, Boss::Crab), (maps::JUNGLE, Boss::Leopard)] {
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..80 {
+            // in line, close and out of line in turn
+            let mut st = arena(&[[(14, 6), (11, 6), (16, 12)][seed % 3]]);
+            st.theme = theme;
+            st.rng = splitmix(seed as u64);
+            boss_at(&mut st, 8, 6);
+            st.monsters[0].timer = 0;
+            hold(&mut st, 0, IDLE, 1);
+            seen.insert(match st.monsters[0].act {
+                Act::Stomp(_) => "stomp",
+                Act::Spin(_) => "spin",
+                Act::Erupt(_) => "erupt",
+                Act::Frost(_) => "frost",
+                Act::Pounce { .. } => "pounce",
+                act => panic!("{act:?}"),
+            });
+        }
+        let want: &[&str] = match boss {
+            Boss::Turtle => &["erupt", "spin", "stomp"],
+            Boss::Crab => &["frost", "spin", "stomp"],
+            Boss::Leopard => &["pounce", "stomp"],
+        };
+        assert_eq!(Boss::of(theme), boss);
+        assert_eq!(seen.into_iter().collect::<Vec<_>>(), want, "{boss:?}");
+    }
+}
+
+fn frozen(st: &State) -> Vec<bool> {
+    st.players.iter().map(|p| p.frozen > 0).collect()
+}
+
+#[test]
+fn ice_spikes_run_out_to_walls_through_crates_and_freeze() {
+    // left lane, right lane behind a wall, right lane behind a crate,
+    // diagonal, out of range, off every lane
+    let mut st = arena(&[(5, 6), (12, 6), (12, 7), (6, 4), (1, 7), (5, 5)]);
+    st.theme = maps::FROST;
+    st.tiles[idx(11, 6)] = Tile::Wall;
+    st.tiles[idx(10, 7)] = Tile::Crate;
+    boss_at(&mut st, 8, 6);
+    st.monsters[0].act = Act::Frost(0);
+    hold(&mut st, 0, IDLE, monsters::spike_at(3) as u32 - 1);
+    assert_eq!(frozen(&st), [false, false, false, true, false, false], "only as far as the wave got");
+    assert_eq!(st.tiles[idx(10, 7)], Tile::Floor, "a spike breaks the crate");
+    hold(&mut st, 0, IDLE, 1);
+    assert_eq!(frozen(&st), [true, false, true, true, false, false]);
+    hold(&mut st, 0, IDLE, (monsters::spike_at(6) + monsters::SPIKE_TICKS) as u32 - monsters::spike_at(3) as u32);
+    assert_eq!(frozen(&st), [true, false, true, true, false, false]);
+    assert_eq!(st.monsters[0].act, Act::Roam, "the wave is over");
+    assert!(st.players.iter().all(|p| p.trapped == 0));
+}
+
+#[test]
+fn a_crab_down_to_a_third_reaches_one_cell_further() {
+    let mut st = arena(&[(1, 6)]);
+    boss_at(&mut st, 8, 6);
+    let far = |st: &State| monsters::frost_cells(st, &st.monsters[0]).iter().any(|&(c, _)| c == idx(1, 6));
+    assert!(!far(&st));
+    st.monsters[0].hp = 1;
+    assert!(far(&st));
+}
+
+#[test]
+fn spikes_spare_bubbles_and_the_safe_and_break_a_shield() {
+    let mut st = arena(&[(7, 6), (7, 7), (10, 6)]);
+    st.players[0].shield = true;
+    st.players[1].invuln = 200;
+    st.players[2].trapped = 200;
+    boss_at(&mut st, 8, 6);
+    st.monsters[0].act = Act::Frost(0);
+    hold(&mut st, 0, IDLE, monsters::spike_at(1) as u32);
+    assert_eq!(frozen(&st), [false, false, false]);
+    let p = &st.players[0];
+    assert!(!p.shield && p.invuln > 0 && p.trapped == 0, "the shield takes the spike");
+}
+
+#[test]
+fn frozen_players_stand_still_until_they_thaw() {
+    let mut st = arena(&[(2, 2), (12, 10)]);
+    st.players[0].remote = true;
+    st.players[0].bombs = 2;
+    st.bombs.push(Bomb { remote: true, ..bomb_at_rest(1, 0, 6, 6) });
+    st.players[0].frozen = FROZEN_TICKS;
+    hold(&mut st, 0, Input { dir: Some(Dir::Right), bomb: true, needle: true }, 1);
+    hold(&mut st, 0, go(Dir::Right), FROZEN_TICKS as u32 - 2);
+    assert_eq!((st.players[0].x, st.bombs.len()), (center(2), 1), "no move, no bomb, no remote");
+    assert!(st.players[0].frozen > 0);
+    hold(&mut st, 0, IDLE, 1);
+    assert_eq!((st.players[0].frozen, st.players[0].thaw), (0, THAW_TICKS));
+    st.players[0].chill();
+    assert_eq!(st.players[0].frozen, 0, "not again right away");
+    hold(&mut st, 0, go(Dir::Right), 5);
+    assert!(st.players[0].x > center(2));
+    hold(&mut st, 0, IDLE, THAW_TICKS as u32);
+    st.players[0].chill();
+    assert_eq!(st.players[0].frozen, FROZEN_TICKS);
+}
+
+#[test]
+fn fire_and_monsters_still_trap_the_frozen() {
+    let mut st = arena(&[(2, 2), (8, 8)]);
+    st.players[0].frozen = 50;
+    st.players[1].frozen = 50;
+    st.flames[idx(2, 2)] = FLAME_TICKS;
+    walls_around(&mut st, 8, 8);
+    monsters::spawn(&mut st, Kind::Slime, 8, 8);
+    hold(&mut st, 0, IDLE, 1);
+    assert!(st.players.iter().all(|p| p.trapped > 0 && p.frozen == 0));
+}
+
+#[test]
+fn a_pounce_lands_on_a_free_spot_over_the_player() {
+    let mut st = arena(&[(15, 10)]);
+    st.theme = maps::JUNGLE;
+    st.tiles[idx(16, 10)] = Tile::Wall;
+    st.tiles[idx(15, 11)] = Tile::Wall;
+    st.tiles[idx(14, 9)] = Tile::Crate;
+    st.tiles[idx(8, 6)] = Tile::Wall;
+    boss_at(&mut st, 2, 2);
+    for seed in 0..40 {
+        let mut st = st.clone();
+        st.rng = splitmix(seed);
+        st.monsters[0].timer = 0;
+        hold(&mut st, 0, IDLE, 1);
+        let Act::Pounce { to, .. } = st.monsters[0].act else { continue };
+        assert_eq!(to, (14, 9), "the only spot over the player without a wall");
+        hold(&mut st, 0, IDLE, (monsters::CROUCH_TICKS + monsters::LEAP_TICKS) as u32 - 1);
+        assert!(st.monsters[0].airborne() && st.players[0].trapped == 0);
+        hold(&mut st, 0, IDLE, 1);
+        assert_eq!(st.monsters[0].anchor(), (14, 9));
+        assert_eq!((st.monsters[0].x, st.monsters[0].y), (15 * TILE, 10 * TILE));
+        assert_eq!(st.tiles[idx(14, 9)], Tile::Floor, "it breaks the crates it lands on");
+        assert!(st.players[0].trapped > 0);
+        return;
+    }
+    panic!("never pounced");
+}
+
+#[test]
+fn nothing_touches_the_leopard_in_the_air() {
+    let mut st = arena(&[(5, 6)]);
+    st.theme = maps::JUNGLE;
+    boss_at(&mut st, 4, 5);
+    let hp = st.monsters[0].hp;
+    st.monsters[0].act = Act::Pounce { t: monsters::LEAP_TICKS, to: (14, 5), left: 0 };
+    st.flames[idx(5, 6)] = FLAME_TICKS;
+    st.players[0].invuln = 2;
+    hold(&mut st, 0, IDLE, 1);
+    st.flames[idx(5, 6)] = 0;
+    st.players[0].invuln = 0;
+    hold(&mut st, 0, IDLE, 1);
+    assert_eq!((st.monsters[0].hp, st.players[0].trapped), (hp, 0));
+}
+
+/// How many pounces the boss makes in a row, with a fresh player for each.
+fn pounces(hp: u8) -> u8 {
+    let mut st = arena(&[(3, 3), (10, 3), (17, 3)]);
+    st.theme = maps::JUNGLE;
+    boss_at(&mut st, 8, 9);
+    st.monsters[0].hp = hp;
+    st.monsters[0].calls = 2;
+    st.monsters[0].act = Act::Pounce { t: 1, to: (8, 9), left: 0 };
+    // one stomp or pounce, by chance: draw until it is a pounce
+    for seed in 0..100 {
+        let mut next = st.clone();
+        next.monsters[0].act = Act::Roam;
+        next.monsters[0].timer = 0;
+        next.rng = splitmix(seed);
+        hold(&mut next, 0, IDLE, 1);
+        if matches!(next.monsters[0].act, Act::Pounce { .. }) {
+            st = next;
+            break;
+        }
+    }
+    let mut count = 1;
+    let mut was = u16::MAX;
+    while let Act::Pounce { t, .. } = st.monsters[0].act {
+        count += (t > was) as u8;
+        was = t;
+        hold(&mut st, 0, IDLE, 1);
+    }
+    assert!(matches!(st.monsters[0].act, Act::Dazed(_)), "it is dazed after the last one");
+    count
+}
+
+#[test]
+fn the_leopard_pounces_twice_or_thrice_and_is_dazed() {
+    let hp = monsters::boss_hp(3);
+    assert_eq!((pounces(hp), pounces(1)), (2, 3));
+}
+
+/// Bots alone against a boss move already under way: who got caught.
+fn bots_dodge(theme: u8, at: (i32, i32), act: Act, ticks: u16) {
+    let mut st = arena(&[at]);
+    st.theme = theme;
+    boss_at(&mut st, 8, 6);
+    st.monsters[0].act = act;
+    let mut brain = ai::Brain::new(3);
+    for _ in 0..ticks {
+        let input = ai::think(&st, 0, &mut brain);
+        step(&mut st, &[input]);
+    }
+    let p = &st.players[0];
+    assert!(p.frozen == 0 && p.thaw == 0 && p.trapped == 0, "caught at {at:?}");
+}
+
+#[test]
+fn bots_step_out_of_the_way_of_ice_and_pounces() {
+    let wave = monsters::spike_at(6) + monsters::SPIKE_TICKS;
+    // on a lane, on the other side, on a diagonal
+    for at in [(6, 6), (12, 7), (6, 4)] {
+        bots_dodge(maps::FROST, at, Act::Frost(0), wave);
+    }
+    // in the middle of where it will land
+    for to in [(2u8, 2u8), (13, 9)] {
+        let jump = monsters::CROUCH_TICKS + monsters::LEAP_TICKS;
+        bots_dodge(maps::JUNGLE, (to.0 as i32, to.1 as i32), Act::Pounce { t: jump, to, left: 0 }, jump);
+    }
+}

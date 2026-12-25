@@ -116,10 +116,27 @@ pub fn danger_map(st: &State, extra: Option<(i32, i32, u8)>) -> Vec<u16> {
         }
     }
     for m in &st.monsters {
-        if let Act::Stomp(t) = m.act {
-            for (c, _) in monsters::stomp_cells(st, m) {
-                d[c] = d[c].min(t);
+        match m.act {
+            Act::Stomp(t) => {
+                for (c, _) in monsters::stomp_cells(st, m) {
+                    d[c] = d[c].min(t);
+                }
             }
+            Act::Frost(t) => {
+                for (c, r) in monsters::frost_cells(st, m) {
+                    let at = monsters::spike_at(r);
+                    if t + 1 < at + monsters::SPIKE_TICKS {
+                        d[c] = d[c].min(at.saturating_sub(t));
+                    }
+                }
+            }
+            Act::Pounce { t, to: (x, y), .. } => {
+                for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let c = idx(x as i32 + i, y as i32 + j);
+                    d[c] = d[c].min(t);
+                }
+            }
+            _ => {}
         }
     }
     d
@@ -135,7 +152,7 @@ fn monster_zones(st: &State) -> (Vec<bool>, Vec<bool>) {
             threat[idx(x, y)] = true;
         }
     };
-    for m in st.monsters.iter().filter(|m| m.alive()) {
+    for m in st.monsters.iter().filter(|m| m.alive() && !m.airborne()) {
         let cells = m.cells();
         for &(x, y) in &cells {
             block[idx(x, y)] = true;

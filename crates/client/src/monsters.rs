@@ -2,12 +2,14 @@
 //! vector shapes with thick ink outlines and a shade on the lower right,
 //! around their feet at (x, y). All of them are original designs: a jelly,
 //! a grumpy mushroom, a bee, an armoured beetle and the bosses: the volcano
-//! turtle and, only as generated art, the iceberg crab and the temple armadillo.
+//! turtle and, only as generated art, the iceberg crab and the jungle leopard.
 
 use std::f64::consts::{PI, TAU};
 
-use bb_sim::monsters::{BOSS_DYING_TICKS, DYING_TICKS, ERUPT_TICKS, LAND_TICKS, ROAR_TICKS, SPIN_TICKS, STOMP_TICKS};
-use bb_sim::{Act, Dir, Kind, Monster, maps};
+use bb_sim::monsters::{
+    BOSS_DYING_TICKS, CROUCH_TICKS, DYING_TICKS, ERUPT_TICKS, FROST_CHARGE, LAND_TICKS, LEAP_TICKS, ROAR_TICKS, SPIN_TICKS, STOMP_TICKS,
+};
+use bb_sim::{Act, Dir, Kind, Monster};
 use web_sys::CanvasRenderingContext2d;
 
 use crate::sprites::{self, Sheet};
@@ -16,12 +18,12 @@ use crate::style::{GOLD, INK, ORANGE, circle, inked, oval, poly, rrect, star};
 type Ctx = CanvasRenderingContext2d;
 
 const LW: f64 = 2.4;
-/// The frosty maps' `theme`.
-const FROST: u8 = 1;
 /// Size of the small monsters next to the heroes.
 const SMALL: f64 = 1.15;
 /// How high the boss starts its drop, px.
 pub const LAND_HEIGHT: f64 = 320.0;
+/// How high a pounce goes, px.
+const LEAP_HEIGHT: f64 = 90.0;
 
 /// One frame of a monster, worked out from its state and the clock.
 struct Frame {
@@ -208,6 +210,10 @@ pub fn hover(m: &Monster, time: f64) -> f64 {
         Kind::Bee => 14.0 + (time / 200.0 + m.id as f64).sin() * 2.5,
         Kind::Boss => match m.act {
             Act::Land(left) => (left as f64 / LAND_TICKS as f64).powi(2) * LAND_HEIGHT,
+            Act::Pounce { t, .. } if m.airborne() => {
+                let k = t as f64 / LEAP_TICKS as f64;
+                4.0 * k * (1.0 - k) * LEAP_HEIGHT
+            }
             _ => 0.0,
         },
         _ => 0.0,
@@ -431,7 +437,7 @@ fn beetle(c: &Ctx, f: &Frame, x: f64, y: f64, cracked: bool) {
 
 // ---------------------------------------------------------------- the boss
 
-/// What the boss of a map looks like. They all move and fight alike.
+/// What the boss of a map looks like; what it does is `bb_sim::Boss`.
 pub struct Boss {
     pub name: &'static str,
     sheet: Sheet,
@@ -470,10 +476,10 @@ pub const BOSSES: [&Boss; 3] = [&TURTLE, &CRAB, &LEOPARD];
 
 /// The boss of the maps with this theme.
 pub fn boss_of(theme: u8) -> &'static Boss {
-    match theme {
-        FROST => &CRAB,
-        maps::JUNGLE => &LEOPARD,
-        _ => &TURTLE,
+    match bb_sim::Boss::of(theme) {
+        bb_sim::Boss::Turtle => &TURTLE,
+        bb_sim::Boss::Crab => &CRAB,
+        bb_sim::Boss::Leopard => &LEOPARD,
     }
 }
 
@@ -522,6 +528,23 @@ fn boss_pose(m: &Monster, time: f64) -> BossPose {
             p.glow = 0.5 + k * 0.5;
             p.shake = (time / 30.0).sin() * 1.5 * k;
         }
+        Act::Frost(t) => {
+            let k = (t as f64 / FROST_CHARGE as f64).min(1.0);
+            p.glow = 0.5 + k * 0.5;
+            if t < FROST_CHARGE {
+                p.lift = k * 8.0;
+                p.shake = (time / 28.0).sin() * 2.0 * k;
+            }
+            p.roar = if t >= FROST_ROAR { 1.0 } else { 0.0 };
+        }
+        Act::Pounce { t, .. } => {
+            if m.airborne() {
+                p.lift = hover(m, time);
+            } else {
+                let k = 1.0 - (t - LEAP_TICKS) as f64 / CROUCH_TICKS as f64;
+                p.shake = (time / 30.0).sin() * 2.0 * k;
+            }
+        }
         Act::Spin(left) => {
             let k = 1.0 - left as f64 / SPIN_TICKS as f64;
             p.hidden = true;
@@ -557,6 +580,12 @@ const DAZED: usize = 5;
 const SHUT: usize = 6;
 const SHUT_TURNED: usize = 7;
 const BEATEN: usize = 8;
+/// The leopard has no shell: its crouch and its leap, seen from the side
+/// facing left, sit in the shell's cells.
+const CROUCH: usize = SHUT;
+const LEAP: usize = SHUT_TURNED;
+/// When (in `Act::Frost` ticks) the gathering turns into the roar.
+const FROST_ROAR: u16 = FROST_CHARGE * 2 / 3;
 /// Side of the square a sheet cell is drawn in; the feet are on its lower edge.
 const BOSS_SIZE: f64 = 150.0;
 
@@ -574,9 +603,11 @@ fn boss_art(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, p: &BossPose, pale: bo
         let quarter = (p.spin / (TAU / 4.0)) as i64 % 4;
         mirror = quarter >= 2;
         if quarter % 2 == 0 { SHUT } else { SHUT_TURNED }
-    } else if matches!(m.act, Act::Stomp(_)) {
+    } else if matches!(m.act, Act::Pounce { .. }) {
+        if m.airborne() { LEAP } else { CROUCH }
+    } else if matches!(m.act, Act::Stomp(_)) || matches!(m.act, Act::Frost(t) if t < FROST_ROAR) {
         REAR
-    } else if matches!(m.act, Act::Roar(_)) {
+    } else if matches!(m.act, Act::Roar(_) | Act::Frost(_)) {
         ROAR
     } else if f.back {
         BACK
@@ -605,7 +636,7 @@ fn boss_art(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, p: &BossPose, pale: bo
     match cell {
         ROAR if p.roar > 0.9 => sound_waves(c, x, base - 58.0, 0.0, 64.0, t),
         DAZED => dizzy_stars(c, x, base - 90.0, t),
-        SHUT | SHUT_TURNED => speed_lines(c, x, base, t),
+        _ if p.hidden => speed_lines(c, x, base, t),
         _ => {}
     }
 }
@@ -863,7 +894,7 @@ pub fn icon(c: &Ctx, kind: Kind, look: &Boss, x: f64, y: f64, size: f64, time: f
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bb_sim::Mode;
+    use bb_sim::{Mode, maps};
     use std::collections::BTreeSet;
 
     /// Boss maps of different themes have different bosses, by name and by art,
