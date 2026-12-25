@@ -160,6 +160,7 @@ impl App {
     /// Hero, map and team names for the menus, as JSON.
     pub fn catalog() -> String {
         let maps: Vec<&str> = maps::MAPS.iter().map(|m| m.name).collect();
+        let slugs: Vec<&str> = maps::MAPS.iter().map(|m| m.slug).collect();
         let boss: Vec<bool> = maps::MAPS.iter().map(|m| m.mode == GameMode::Boss).collect();
         serde_json::json!({
             "heroes": HEROES,
@@ -169,6 +170,7 @@ impl App {
             "size": [render::GAME_W, render::GAME_H],
             "maps": maps,
             "bossMaps": boss,
+            "mapSlugs": slugs,
             "teams": style::TEAM_NAMES,
             "teamColors": style::TEAM_COLORS,
         })

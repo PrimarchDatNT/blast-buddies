@@ -22,7 +22,8 @@ fn main() {
     files.sort();
     let mut defs = String::new();
     for f in &files {
-        match map_def(&fs::read_to_string(f).unwrap()) {
+        let slug = f.file_stem().unwrap().to_str().expect("a map's file name is UTF-8");
+        match map_def(slug, &fs::read_to_string(f).unwrap()) {
             Ok(def) => defs += &def,
             Err(e) => println!("cargo::error=maps/{}: {e}", f.file_name().unwrap().display()),
         }
@@ -35,7 +36,7 @@ fn main() {
 }
 
 /// One map as a `MapDef` literal, or what is wrong with it.
-fn map_def(text: &str) -> Result<String, String> {
+fn map_def(slug: &str, text: &str) -> Result<String, String> {
     let (mut name, mut mode, mut theme, mut bot, mut crates) = (None, None, None, None, None);
     let mut rows = Vec::new();
     for (n, line) in text.lines().enumerate() {
@@ -94,5 +95,5 @@ fn map_def(text: &str) -> Result<String, String> {
     {
         return Err("no room for the boss: B needs open cells to its right and below".into());
     }
-    Ok(format!("    MapDef {{ name: {name:?}, mode: Mode::{mode}, theme: {theme}, bot: {bot}, crates: {crates}, rows: {rows:?} }},\n"))
+    Ok(format!("    MapDef {{ slug: {slug:?}, name: {name:?}, mode: Mode::{mode}, theme: {theme}, bot: {bot}, crates: {crates}, rows: {rows:?} }},\n"))
 }

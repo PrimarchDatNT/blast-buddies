@@ -23,6 +23,8 @@ pub const DESERT: u8 = 6;
 pub const SPAWN_ORDER: [usize; 8] = [0, 3, 1, 2, 4, 5, 6, 7];
 
 pub struct MapDef {
+    /// The file name without `.txt`: the page's picture of the map goes by it.
+    pub slug: &'static str,
     pub name: &'static str,
     pub mode: Mode,
     /// Index into the themes of build.rs and of the client's render.rs.

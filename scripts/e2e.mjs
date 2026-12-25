@@ -49,11 +49,40 @@ const newPage = async (init = cuttable) => {
   const page = await ctx.newPage();
   await page.addInitScript(init);
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  // a map may have no picture yet: the backdrop check above looks into that
+  page.on('console', (m) => m.type() === 'error' && !m.location().url.includes('/assets/bg/') && errors.push(m.text()));
   await page.goto(url);
   await page.waitForFunction(() => window.blastBuddies);
   return page;
 };
+
+// ---- the picture behind the frame ----
+{
+  // stand-ins, so that the check does not hang on the pictures themselves
+  const dot = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 820 } });
+  const page = await ctx.newPage();
+  const asked = [];
+  let missing = false;
+  await page.route('**/assets/bg/*', (route) => {
+    asked.push(route.request().url().split('/').pop());
+    return missing ? route.fulfill({ status: 404 }) : route.fulfill({ contentType: 'image/png', body: dot });
+  });
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(url);
+  await page.waitForFunction(() => window.blastBuddies);
+  const behind = () => page.$$eval('.backdrop.on', (all) => all.map((d) => d.style.backgroundImage.split('/').pop().replace('")', '')));
+  await page.waitForSelector('.backdrop.on');
+  check(asked.length === 1 && String(await behind()) === asked[0], `backdrop: only the picked map's picture is fetched (${asked})`);
+  await page.selectOption('#off-map', { index: 1 });
+  await page.waitForFunction(() => document.querySelector('.backdrop.on')?.style.backgroundImage.includes('/02-'));
+  check(asked.length === 2 && String(await behind()) === asked[1], `backdrop: it follows the map (${asked[1]})`);
+  missing = true;
+  await page.selectOption('#off-map', { index: 2 });
+  await page.waitForFunction(() => !document.querySelector('.backdrop.on'));
+  check(asked.length === 3, 'backdrop: a missing picture leaves the plain page');
+  await ctx.close();
+}
 
 // ---- offline ----
 {

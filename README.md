@@ -108,6 +108,8 @@ crates: 72
 - `#` tường, `X` thùng, `.` thùng hoặc sàn (ngẫu nhiên mỗi ván), dấu cách là sàn, `1`–`8` chỗ xuất phát (đủ cả tám).
 - Bản đồ boss có thêm `m` là chỗ quái đợt đầu đứng (ít nhất 6) và một `B` là ô trên trái của chỗ 2×2 boss rơi xuống.
 
+Nền của trang quanh khung game là ảnh `web/assets/bg/<tên file map>.webp` (1920×1080), đổi theo map đang chọn hay map của phòng và chỉ tải ảnh đó; chưa có ảnh thì trang giữ nền giấy kem.
+
 Viết sai thì build dừng và chỉ ra file, dòng. `cargo test -p bb-sim` kiểm thêm chỗ xuất phát nào cũng né được quả bom đầu, thùng vỡ hết thì không ô nào bị tường bịt kín, và cho bot chơi thử từng bản đồ. File được nhúng vào cả server lẫn client lúc build, nên sửa xong phải build lại cả hai.
 
 ## Đồ hoạ

@@ -75,8 +75,35 @@ const saved = JSON.parse(localStorage.getItem('blast-buddies') || '{}');
 const prefs = { name: '', password: '', hero: 0, skin: 0, bots: 3, map: '', mode: 'ffa', bossMap: '', bossBots: 1, ...saved };
 const save = () => localStorage.setItem('blast-buddies', JSON.stringify(prefs));
 
+// the room we are in, once the server has welcomed us
+let room = null;
+let welcomed = false;
+
 function show(id) {
   for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
+  backdrop();
+}
+
+// The picture behind the frame: of the room's map online, else of the map
+// picked in the menu. Only that one is fetched; until it has arrived the old
+// one stays, and without it the page keeps its paper.
+let backdropUrl = '';
+function backdrop() {
+  const map = welcomed && room ? room.map : +$('#off-map').value;
+  const url = `assets/bg/${cat.mapSlugs[map]}.webp`;
+  if (url === backdropUrl) return;
+  backdropUrl = url;
+  const img = new Image();
+  img.src = url;
+  img.decode().then(() => true, () => false).then((ok) => {
+    if (backdropUrl !== url) return;
+    // two layers, so that one picture fades into the next
+    const [a, b] = document.querySelectorAll('.backdrop');
+    const [next, last] = a.classList.contains('on') ? [b, a] : [a, b];
+    if (ok) next.style.backgroundImage = `url("${url}")`;
+    next.classList.toggle('on', ok);
+    last.classList.remove('on');
+  });
 }
 
 let toastTimer = 0;
@@ -108,7 +135,9 @@ function refreshOffline() {
   $('#bots').replaceChildren(...counts.map((n) => el('option', { value: n, textContent: n === 0 ? '0 (một mình)' : n })));
   $('#bots').value = Math.min(Math.max(bots, counts[0]), 7);
   $('#bots-label').textContent = boss ? 'Bot đồng đội' : 'Số bot';
+  backdrop();
 }
+$('#off-map').onchange = () => backdrop();
 $('#off-mode').value = prefs.mode;
 $('#off-mode').onchange = refreshOffline;
 refreshOffline();
@@ -156,8 +185,6 @@ $('#play-offline').onclick = () => {
 // ---------- online ----------
 let ws = null;
 let myId = 0;
-let room = null;
-let welcomed = false;
 let pingTimer = 0;
 let looksSynced = false;
 
@@ -221,6 +248,7 @@ function connect() {
   sock.binaryType = 'arraybuffer';
   ws = sock;
   welcomed = false;
+  room = null;
   looksSynced = false;
   sock.onopen = () => sock.send(App.hello(prefs.name, prefs.password));
   sock.onmessage = (e) => receive(new Uint8Array(e.data));
@@ -308,6 +336,7 @@ function renderLobby() {
   $('#host-tools').hidden = !host;
   $('#wait-note').hidden = host;
   $('#room-map').value = room.map;
+  backdrop();
   const boss = !!cat.bossMaps[room.map];
   $('#team-pick').hidden = boss;
   $('#boss-note').hidden = !boss;
