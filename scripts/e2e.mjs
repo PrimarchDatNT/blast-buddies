@@ -9,6 +9,7 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright-core');
 const [url = 'http://127.0.0.1:8090', password = '', shots = ''] = process.argv.slice(2);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const net = (page) => page.evaluate(() => window.blastBuddies.net());
 const state = (page) => page.evaluate(() => JSON.parse(window.blastBuddies.app.debug_json()));
 const shot = async (page, name) => shots && page.screenshot({ path: `${shots}/${name}.png` });
 let failures = 0;
@@ -34,9 +35,19 @@ async function waitPlaying(page) {
 
 const browser = await chromium.launch();
 const errors = [];
-const newPage = async () => {
+/// Lets a test cut the data channel without closing it, as a dead network
+/// path would: with `window.deaf` set nothing goes in or out.
+function cuttable() {
+  const proto = window.RTCDataChannel.prototype;
+  const { set } = Object.getOwnPropertyDescriptor(proto, 'onmessage');
+  Object.defineProperty(proto, 'onmessage', { set(fn) { set.call(this, (e) => window.deaf || fn(e)); } });
+  const { send } = proto;
+  proto.send = function (bytes) { if (!window.deaf) send.call(this, bytes); };
+}
+const newPage = async (init = cuttable) => {
   const ctx = await browser.newContext({ viewport: { width: 1000, height: 820 } });
   const page = await ctx.newPage();
+  await page.addInitScript(init);
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.goto(url);
@@ -100,6 +111,8 @@ const newPage = async () => {
 {
   const a = await newPage();
   const b = await newPage();
+  let wsSent = 0;
+  a.on('websocket', (s) => s.on('framesent', () => wsSent++));
   for (const [page, name] of [[a, 'An'], [b, 'Bình']]) {
     await page.fill('#name', name);
     await page.fill('#password', password);
@@ -131,6 +144,8 @@ const newPage = async () => {
   await waitPlaying(a);
   await waitPlaying(b);
 
+  check((await net(a)) === 'rtc' && (await net(b)) === 'rtc', 'online: both play over the data channel');
+  const quiet = wsSent;
   const meA = (await state(a)).me;
   const meB = (await state(b)).me;
   check((await state(a)).players[meB].skin === 3, 'online: An sees the bombs Bình picked, after a reconnect too');
@@ -149,9 +164,55 @@ const newPage = async () => {
   await sleep(2200);
   const sa = await state(a);
   check(sa.ping !== null && sa.ping < 50, `online: ping on localhost ${sa.ping?.toFixed(1)} ms`);
+  check(wsSent > quiet, 'online: the WebSocket is kept awake while the game uses the channel');
   check(sa.pending < 20, `online: unacknowledged inputs stay low (${sa.pending})`);
   await shot(a, '4-online-a');
   await shot(b, '5-online-b');
+}
+
+// ---- the data channel dies, or was never there ----
+{
+  const d = await newPage();
+  const e = await newPage(() => delete window.RTCPeerConnection);
+  for (const [page, name] of [[d, 'Dũng'], [e, 'Én']]) {
+    await page.fill('#name', name);
+    await page.fill('#password', password);
+    await page.click('#connect');
+    await page.waitForSelector('#rooms:not([hidden])', { timeout: 5000 });
+  }
+  await d.fill('#room-name', 'Mất kênh');
+  await d.click('#create-room');
+  await d.waitForSelector('#lobby:not([hidden])');
+  await e.locator('#room-list li.clickable', { hasText: 'Mất kênh' }).click();
+  await e.waitForSelector('#lobby:not([hidden])');
+  await d.click('#start');
+  await waitPlaying(d);
+  await waitPlaying(e);
+  check((await net(d)) === 'rtc' && (await net(e)) === 'ws', 'fallback: a page without RTCPeerConnection plays over the WebSocket');
+
+  const cut = Date.now();
+  await d.evaluate(() => (window.deaf = true));
+  await d.waitForFunction(() => window.blastBuddies.net() === 'ws', null, { timeout: 5000 });
+  const took = Date.now() - cut;
+  check(took < 2000, `fallback: a dead channel is dropped mid-round after ${took} ms`);
+  const me = (await state(d)).me;
+  const from = (await state(e)).players[me];
+  await hold(d, 'ArrowDown', 400);
+  await sleep(400);
+  const mine = (await state(d)).players[me];
+  const seen = (await state(e)).players[me];
+  check(seen.y > from.y && seen.x === mine.x && Math.abs(seen.y - mine.y) < 64,
+    `fallback: Én still sees Dũng move (${from.y} → ${seen.y}, Dũng has ${mine.y})`);
+
+  // Dũng stands on a bomb of his own, which ends the round
+  await d.evaluate(() => (window.deaf = false));
+  await d.keyboard.press('Space');
+  await d.waitForSelector('#lobby:not([hidden])', { timeout: 30000 });
+  await d.click('#start');
+  await waitPlaying(d);
+  check((await net(d)) === 'rtc', 'fallback: the channel is opened again at the next round');
+  await d.context().close();
+  await e.context().close();
 }
 
 // ---- online boss round, alone ----

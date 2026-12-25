@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/sim", "crates/proto", "crates/server", "crates/client"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +13,11 @@ bb-proto = { path = "crates/proto" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 postcard = { version = "1", default-features = false, features = ["alloc"] }
+
+# str0m offers no way to set the SCTP retransmission timeouts. This is
+# sctp-proto 0.10.9 with only the three RTO constants of src/config.rs changed.
+[patch.crates-io]
+sctp-proto = { path = "vendor/sctp-proto" }
 
 # The bot-match tests run whole rounds; unoptimised they take ~15 s.
 [profile.dev.package.bb-sim]

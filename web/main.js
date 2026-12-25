@@ -1,4 +1,5 @@
-// Menus, lobby and the WebSocket. The game itself runs in Rust (pkg/).
+// Menus, lobby and the connection: a WebSocket, and a WebRTC data channel
+// for the game. The game itself runs in Rust (pkg/).
 import init, { App, portrait as drawPortrait, hero_sheet as heroSheet, monster_sheet as monsterSheet, plane_sheet as planeSheet, bomb_portrait as drawBomb, set_hero_art as setHeroArt, set_item_art as setItemArt, set_sheet as setSheet } from './pkg/bb_client.js';
 
 await init();
@@ -26,7 +27,7 @@ const sheet = (draw) => (scale = 2, time = performance.now()) => {
   draw(c, scale, time);
   return c;
 };
-window.blastBuddies = { app, heroSheet: sheet(heroSheet), monsterSheet: sheet(monsterSheet), planeSheet: sheet(planeSheet) };
+window.blastBuddies = { app, heroSheet: sheet(heroSheet), monsterSheet: sheet(monsterSheet), planeSheet: sheet(planeSheet), net: () => (rtcOpen() ? 'rtc' : 'ws') };
 
 const $ = (s) => document.querySelector(s);
 
@@ -160,6 +161,47 @@ let welcomed = false;
 let pingTimer = 0;
 let looksSynced = false;
 
+// ---------- data channel ----------
+// Unordered and never retransmitted: a lost packet does not hold back the
+// next. Inputs, pings and snapshots use it while it works.
+let rtc = null;
+// when the channel last brought something
+let heard = 0;
+const rtcOpen = () => rtc?.dc.readyState === 'open';
+
+function closeRtc() {
+  rtc?.pc.close();
+  rtc = null;
+}
+
+async function openRtc() {
+  closeRtc();
+  if (!window.RTCPeerConnection) return;
+  const pc = new RTCPeerConnection();
+  const dc = pc.createDataChannel('game', { ordered: false, maxRetransmits: 0 });
+  dc.binaryType = 'arraybuffer';
+  dc.onopen = () => (heard = performance.now());
+  dc.onmessage = (e) => {
+    heard = performance.now();
+    receive(new Uint8Array(e.data));
+  };
+  rtc = { pc, dc };
+  // no candidates to wait for: the server learns our address from the checks
+  await pc.setLocalDescription();
+  if (rtc?.pc === pc) send({ Offer: { sdp: pc.localDescription.sdp } });
+}
+
+/** Sends a game frame by the channel if it is open. */
+function sendGame(bytes) {
+  if (rtcOpen()) rtc.dc.send(bytes);
+  else if (ws && ws.readyState === WebSocket.OPEN) ws.send(bytes);
+}
+
+function receive(bytes) {
+  const out = app.handle_server(bytes);
+  if (out) onServer(JSON.parse(out));
+}
+
 function send(msg) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(App.encode(JSON.stringify(msg)));
 }
@@ -172,6 +214,7 @@ $('#connect').onclick = () => {
 };
 
 function connect() {
+  closeRtc();
   if (ws) ws.close();
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const sock = new WebSocket(`${proto}://${location.host}/ws`);
@@ -180,14 +223,12 @@ function connect() {
   welcomed = false;
   looksSynced = false;
   sock.onopen = () => sock.send(App.hello(prefs.name, prefs.password));
-  sock.onmessage = (e) => {
-    const out = app.handle_server(new Uint8Array(e.data));
-    if (out) onServer(JSON.parse(out));
-  };
+  sock.onmessage = (e) => receive(new Uint8Array(e.data));
   sock.onerror = () => {};
   sock.onclose = () => {
     if (ws !== sock) return;
     ws = null;
+    closeRtc();
     clearInterval(pingTimer);
     if (welcomed) toast('Mất kết nối server.');
     else if (!document.querySelector('#toast:not([hidden])')) toast('Không kết nối được server.');
@@ -196,7 +237,11 @@ function connect() {
     show('menu');
   };
   clearInterval(pingTimer);
-  pingTimer = setInterval(() => ws && ws.readyState === WebSocket.OPEN && ws.send(app.ping_packet()), 2000);
+  pingTimer = setInterval(() => {
+    sendGame(app.ping_packet());
+    // or a router forgets the idle WebSocket while the game uses the channel
+    if (rtcOpen()) send({ Ping: { t: 0 } });
+  }, 2000);
 }
 
 function onServer(m) {
@@ -208,6 +253,7 @@ function onServer(m) {
     welcomed = true;
     myId = m.Welcome.id;
     show('rooms');
+    openRtc();
   } else if (m.Error) {
     toast(m.Error.msg);
     if (!welcomed) ws?.close();
@@ -219,8 +265,14 @@ function onServer(m) {
       renderLobby();
       show('lobby');
     }
+  } else if (m.Answer) {
+    // an answer that cannot be used leaves the game on the WebSocket
+    rtc?.pc.setRemoteDescription({ type: 'answer', sdp: m.Answer.sdp }).catch((e) => console.warn(e));
   } else if (m.GameStart) {
     show(null);
+    heard = performance.now();
+    // an answer still on its way must meet its own offer, not a newer one
+    if (!rtcOpen() && rtc?.pc.signalingState !== 'have-local-offer') openRtc();
   }
 }
 
@@ -302,10 +354,16 @@ addEventListener('keyup', (e) => {
 });
 addEventListener('blur', () => app.clear_keys());
 
+let lastFrame = 0;
 function loop(t) {
+  // A round's snapshots come 30 times a second: a second of nothing means the
+  // channel is dead. A tab that was not drawing has not been listening.
+  if (t - lastFrame > 500) heard = t;
+  lastFrame = t;
+  if (rtcOpen() && app.in_game() && t - heard > 1000) closeRtc();
   app.frame(t);
   const packet = app.take_input_packet();
-  if (packet && ws && ws.readyState === WebSocket.OPEN) ws.send(packet);
+  if (packet) sendGame(packet);
   for (let e = app.take_event(); e; e = app.take_event()) onEvent(JSON.parse(e));
   requestAnimationFrame(loop);
 }

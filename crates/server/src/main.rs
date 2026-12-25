@@ -1,25 +1,29 @@
 //! Blast Buddies server: serves the web client and runs online rooms over
-//! one WebSocket per player.
+//! one WebSocket per player, plus a WebRTC data channel for the game.
 //!
 //! Environment:
-//!   BB_ADDR      listen address (default 127.0.0.1:8080; 0.0.0.0:8080 for LAN)
+//!   BB_ADDR      listen address (default 127.0.0.1:8080; 0.0.0.0:8080 for LAN),
+//!                TCP for the page and UDP on the same port for the game
 //!   BB_PASSWORD  team password; unset means anyone who can reach the port plays
 //!   BB_WEB_DIR   directory with index.html and pkg/ (default ./web)
 
 mod hub;
+mod rtc;
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Router;
-use axum::extract::State;
+use axum::extract::connect_info::{ConnectInfo, Connected};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::State;
 use axum::response::IntoResponse;
 use axum::routing::get;
+use axum::serve::IncomingStream;
 use bb_proto::C2S;
 use futures_util::{SinkExt, StreamExt};
-use hub::HubMsg;
+use hub::{HubMsg, Via};
 use tokio::sync::mpsc;
 use tower_http::services::ServeDir;
 
@@ -28,6 +32,17 @@ static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone)]
 struct AppState {
     hub: mpsc::UnboundedSender<HubMsg>,
+}
+
+/// The server address a connection came to.
+#[derive(Clone, Copy)]
+struct LocalIp(IpAddr);
+
+impl Connected<IncomingStream<'_, tokio::net::TcpListener>> for LocalIp {
+    fn connect_info(stream: IncomingStream<'_, tokio::net::TcpListener>) -> Self {
+        let ip = stream.io().local_addr().map(|a| a.ip().to_canonical());
+        LocalIp(ip.unwrap_or(Ipv4Addr::UNSPECIFIED.into()))
+    }
 }
 
 fn env_or(key: &str, default: &str) -> String {
@@ -48,7 +63,11 @@ async fn main() {
     let seed = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
 
     let (tx, rx) = mpsc::unbounded_channel();
-    tokio::spawn(hub::run(rx, password, seed));
+    let rtc = rtc::start(addr, tx.clone())
+        .await
+        .inspect_err(|e| eprintln!("warning: cannot bind UDP {addr} ({e}): the game goes over the WebSocket only"))
+        .ok();
+    tokio::spawn(hub::run(rx, password, seed, rtc));
 
     let app = Router::new()
         .route("/ws", get(upgrade))
@@ -56,7 +75,7 @@ async fn main() {
         .with_state(AppState { hub: tx });
     let listener = tokio::net::TcpListener::bind(addr).await.expect("cannot bind BB_ADDR");
     println!("Blast Buddies: http://{addr}  (web files from {web})");
-    axum::serve(listener, app)
+    axum::serve(listener, app.into_make_service_with_connect_info::<LocalIp>())
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
@@ -64,14 +83,14 @@ async fn main() {
         .expect("server error");
 }
 
-async fn upgrade(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
-    ws.max_message_size(16 * 1024).on_upgrade(move |socket| connection(socket, state.hub))
+async fn upgrade(ws: WebSocketUpgrade, ConnectInfo(LocalIp(ip)): ConnectInfo<LocalIp>, State(state): State<AppState>) -> impl IntoResponse {
+    ws.max_message_size(16 * 1024).on_upgrade(move |socket| connection(socket, ip, state.hub))
 }
 
-async fn connection(socket: WebSocket, hub: mpsc::UnboundedSender<HubMsg>) {
+async fn connection(socket: WebSocket, ip: IpAddr, hub: mpsc::UnboundedSender<HubMsg>) {
     let id = NEXT_CLIENT.fetch_add(1, Ordering::Relaxed);
     let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(128);
-    if hub.send(HubMsg::Connect { id, tx: out_tx }).is_err() {
+    if hub.send(HubMsg::Connect { id, ip, tx: out_tx }).is_err() {
         return;
     }
     let (mut sink, mut stream) = socket.split();
@@ -85,9 +104,10 @@ async fn connection(socket: WebSocket, hub: mpsc::UnboundedSender<HubMsg>) {
     while let Some(Ok(msg)) = stream.next().await {
         match msg {
             Message::Binary(bytes) => {
-                if let Some(msg) = bb_proto::decode::<C2S>(&bytes) {
-                    let _ = hub.send(HubMsg::Msg { id, msg });
-                }
+                let _ = hub.send(match bb_proto::decode::<C2S>(&bytes) {
+                    Some(msg) => HubMsg::Msg { id, msg, via: Via::Ws },
+                    None => HubMsg::Unreadable { id },
+                });
             }
             Message::Close(_) => break,
             _ => {}

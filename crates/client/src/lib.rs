@@ -28,6 +28,8 @@ use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement};
 const STEP_MS: f64 = 1000.0 / TICK_HZ as f64;
 /// Inputs kept for replay; beyond this the server is not answering anyway.
 const MAX_PENDING: usize = 180;
+/// Unacknowledged inputs sent per packet, as many as the server reads.
+const MAX_SENT: usize = 32;
 
 #[wasm_bindgen(start)]
 pub fn start() {
@@ -83,9 +85,11 @@ struct Online {
     names: Vec<String>,
     pending: VecDeque<(u32, Input)>,
     seq: u32,
-    /// Inputs not sent yet, starting at sequence number `out_seq`.
-    out: Vec<u8>,
-    out_seq: u32,
+    round: u32,
+    /// The tick of the newest snapshot applied; packets can arrive late.
+    seen: u32,
+    /// There is a new input to send.
+    unsent: bool,
     /// The room went back to its lobby; keep showing the last state.
     done: bool,
 }
@@ -303,10 +307,7 @@ impl App {
                 if n.pending.len() > MAX_PENDING {
                     n.pending.pop_front();
                 }
-                if n.out.is_empty() {
-                    n.out_seq = n.seq;
-                }
-                n.out.push(input.to_byte());
+                n.unsent = true;
                 let inputs = predicted_inputs(&n.st, n.me, input);
                 bb_sim::step(&mut n.st, &inputs);
             }
@@ -329,14 +330,17 @@ impl App {
         render::draw(&self.ctx, self.layers.as_mut(), &view, &self.fx, zoom);
     }
 
-    /// The input frame to send now, if any.
+    /// The input frame to send now, if any. It repeats every input the
+    /// server has not acknowledged, so a lost packet needs no retransmit.
     pub fn take_input_packet(&mut self) -> Option<Vec<u8>> {
         let Mode::Online(n) = &mut self.mode else { return None };
-        if n.out.is_empty() {
+        if !std::mem::take(&mut n.unsent) {
             return None;
         }
-        let inputs = std::mem::take(&mut n.out);
-        Some(bb_proto::encode(&C2S::Input { seq: n.out_seq, inputs }))
+        let from = n.pending.len().saturating_sub(MAX_SENT);
+        let &(seq, _) = n.pending.get(from)?;
+        let inputs = n.pending.range(from..).map(|&(_, i)| i.to_byte()).collect();
+        Some(bb_proto::encode(&C2S::Input { round: n.round, seq, inputs }))
     }
 
     pub fn hello(name: &str, password: &str) -> Vec<u8> {
@@ -358,11 +362,11 @@ impl App {
     pub fn handle_server(&mut self, bytes: &[u8]) -> Option<String> {
         let msg: S2C = bb_proto::decode(bytes)?;
         match msg {
-            S2C::Snapshot { ack, state } => {
-                self.reconcile(ack, state);
+            S2C::Snapshot { ack, round, state } => {
+                self.reconcile(ack, round, state);
                 None
             }
-            S2C::GameStart { you, names, state } => {
+            S2C::GameStart { you, names, state, round } => {
                 self.offsets = vec![(0.0, 0.0); state.players.len()];
                 self.mode = Mode::Online(Online {
                     st: state,
@@ -370,14 +374,18 @@ impl App {
                     names,
                     pending: VecDeque::new(),
                     seq: 0,
-                    out: Vec::new(),
-                    out_seq: 1,
+                    round,
+                    seen: 0,
+                    unsent: false,
                     done: false,
                 });
                 Some(serde_json::json!({ "GameStart": { "you": you } }).to_string())
             }
             S2C::Pong { t } => {
-                self.ping = Some(js_sys::Date::now() - t);
+                // 0 only kept the WebSocket awake
+                if t > 0.0 {
+                    self.ping = Some(js_sys::Date::now() - t);
+                }
                 None
             }
             S2C::Room { room } => {
@@ -508,8 +516,12 @@ pub fn plane_sheet(canvas: &HtmlCanvasElement, scale: f64, time: f64) -> Result<
 }
 
 impl App {
-    fn reconcile(&mut self, ack: u32, state: State) {
+    fn reconcile(&mut self, ack: u32, round: u32, state: State) {
         let Mode::Online(n) = &mut self.mode else { return };
+        if round != n.round || state.tick <= n.seen {
+            return;
+        }
+        n.seen = state.tick;
         if n.done {
             n.st = state;
             return;

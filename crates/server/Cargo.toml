@@ -7,6 +7,7 @@ edition.workspace = true
 bb-sim.workspace = true
 bb-proto.workspace = true
 axum = { version = "0.8", features = ["ws"] }
+str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
 tower-http = { version = "0.6", features = ["fs"] }

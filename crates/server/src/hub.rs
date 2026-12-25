@@ -3,6 +3,7 @@
 //! game state is shared between tasks.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::net::IpAddr;
 use std::time::Duration;
 
 use bb_proto::{C2S, MAX_NAME, MAX_ROOM_NAME, PROTOCOL, RoomSummary, RoomView, S2C, SlotView, encode};
@@ -10,12 +11,23 @@ use bb_sim::{BOMB_SKINS, HEROES, Input, MAX_PLAYERS, Mode, PlayerSpec, State, TE
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 
+use crate::rtc;
+
 pub type ClientId = u64;
 
 pub enum HubMsg {
-    Connect { id: ClientId, tx: mpsc::Sender<Vec<u8>> },
+    Connect { id: ClientId, ip: IpAddr, tx: mpsc::Sender<Vec<u8>> },
     Disconnect { id: ClientId },
-    Msg { id: ClientId, msg: C2S },
+    Msg { id: ClientId, msg: C2S, via: Via },
+    /// A WebSocket frame that is no message of this protocol version.
+    Unreadable { id: ClientId },
+}
+
+/// The path a frame takes: the WebSocket or the data channel.
+#[derive(Clone, Copy)]
+pub enum Via {
+    Ws,
+    Rtc,
 }
 
 /// Snapshots go out every second tick (30 Hz).
@@ -26,8 +38,14 @@ const INPUT_BACKLOG: usize = 8;
 const INPUT_KEEP: usize = 3;
 const MAX_INPUTS_PER_MSG: usize = 32;
 
+const OUTDATED: &str = "Client khác phiên bản server: tải lại trang.";
+
 struct Client {
     tx: mpsc::Sender<Vec<u8>>,
+    /// The server address this client connected to.
+    ip: IpAddr,
+    /// Where its last input came from; snapshots go back the same way.
+    input_via: Via,
     name: String,
     authed: bool,
     room: Option<u32>,
@@ -75,6 +93,8 @@ struct Room {
     map: u8,
     slots: Vec<Slot>,
     game: Option<State>,
+    /// Numbers the current game, so that late packets of another are known.
+    round: u32,
 }
 
 impl Room {
@@ -121,7 +141,11 @@ pub struct Hub {
     clients: HashMap<ClientId, Client>,
     rooms: BTreeMap<u32, Room>,
     next_room: u32,
+    /// One count for all rooms: a client may change rooms.
+    rounds: u32,
     seed: u64,
+    /// None when the UDP socket could not be bound.
+    rtc: Option<mpsc::UnboundedSender<rtc::Cmd>>,
 }
 
 fn send(clients: &HashMap<ClientId, Client>, id: ClientId, msg: &S2C) {
@@ -132,13 +156,23 @@ fn send(clients: &HashMap<ClientId, Client>, id: ClientId, msg: &S2C) {
     }
 }
 
+/// Snapshots and pongs may go by the data channel; the rest must arrive.
+fn send_via(clients: &HashMap<ClientId, Client>, rtc: &Option<mpsc::UnboundedSender<rtc::Cmd>>, id: ClientId, via: Via, msg: &S2C) {
+    match (via, rtc) {
+        (Via::Rtc, Some(rtc)) => {
+            let _ = rtc.send(rtc::Cmd::Send { id, bytes: encode(msg) });
+        }
+        _ => send(clients, id, msg),
+    }
+}
+
 fn clean(text: &str, max: usize) -> String {
     text.chars().filter(|c| !c.is_control()).take(max).collect::<String>().trim().to_string()
 }
 
 impl Hub {
-    pub fn new(password: Option<String>, seed: u64) -> Self {
-        Hub { password, clients: HashMap::new(), rooms: BTreeMap::new(), next_room: 1, seed }
+    pub fn new(password: Option<String>, seed: u64, rtc: Option<mpsc::UnboundedSender<rtc::Cmd>>) -> Self {
+        Hub { password, clients: HashMap::new(), rooms: BTreeMap::new(), next_room: 1, rounds: 0, seed, rtc }
     }
 
     fn next_seed(&mut self) -> u64 {
@@ -175,22 +209,31 @@ impl Hub {
 
     pub fn handle(&mut self, msg: HubMsg) {
         match msg {
-            HubMsg::Connect { id, tx } => {
-                self.clients.insert(id, Client { tx, name: String::new(), authed: false, room: None });
+            HubMsg::Connect { id, ip, tx } => {
+                self.clients.insert(id, Client { tx, ip, input_via: Via::Ws, name: String::new(), authed: false, room: None });
             }
             HubMsg::Disconnect { id } => {
                 self.leave_room(id);
                 self.clients.remove(&id);
+                if let Some(rtc) = &self.rtc {
+                    let _ = rtc.send(rtc::Cmd::Close { id });
+                }
             }
-            HubMsg::Msg { id, msg } => self.on_message(id, msg),
+            HubMsg::Msg { id, msg, via } => self.on_message(id, msg, via),
+            // the login of a page from before an update
+            HubMsg::Unreadable { id } => {
+                if self.clients.get(&id).is_some_and(|c| !c.authed) {
+                    self.error(id, OUTDATED);
+                }
+            }
         }
     }
 
-    fn on_message(&mut self, id: ClientId, msg: C2S) {
+    fn on_message(&mut self, id: ClientId, msg: C2S, via: Via) {
         let Some(client) = self.clients.get_mut(&id) else { return };
         if let C2S::Hello { name, password, protocol } = msg {
             if protocol != PROTOCOL {
-                return self.error(id, "Client khác phiên bản server: tải lại trang.");
+                return self.error(id, OUTDATED);
             }
             if self.password.as_ref().is_some_and(|p| *p != password) {
                 return self.error(id, "Sai mật khẩu.");
@@ -208,7 +251,12 @@ impl Hub {
         let room_id = client.room;
         match msg {
             C2S::Hello { .. } => {}
-            C2S::Ping { t } => send(&self.clients, id, &S2C::Pong { t }),
+            C2S::Ping { t } => send_via(&self.clients, &self.rtc, id, via, &S2C::Pong { t }),
+            C2S::Offer { sdp } => {
+                if let Some(rtc) = &self.rtc {
+                    let _ = rtc.send(rtc::Cmd::Offer { id, ip: client.ip, sdp, ws: client.tx.clone() });
+                }
+            }
             C2S::CreateRoom { name } => {
                 self.leave_room(id);
                 let rid = self.next_room;
@@ -216,7 +264,8 @@ impl Hub {
                 let player = self.clients[&id].name.clone();
                 let name = clean(&name, MAX_ROOM_NAME);
                 let name = if name.is_empty() { format!("Phòng của {player}") } else { name };
-                let room = Room { id: rid, name, host: id, map: maps::first(Mode::Battle), slots: vec![Slot::new(Some(id), player, 0, 0)], game: None };
+                let slots = vec![Slot::new(Some(id), player, 0, 0)];
+                let room = Room { id: rid, name, host: id, map: maps::first(Mode::Battle), slots, game: None, round: 0 };
                 self.rooms.insert(rid, room);
                 self.clients.get_mut(&id).unwrap().room = Some(rid);
                 self.broadcast_room(rid);
@@ -247,11 +296,12 @@ impl Hub {
                 send(&self.clients, id, &S2C::LeftRoom);
                 send(&self.clients, id, &self.rooms_msg());
             }
-            C2S::Input { seq, inputs } => {
+            C2S::Input { round, seq, inputs } => {
                 let Some(room) = room_id.and_then(|r| self.rooms.get_mut(&r)) else { return };
-                if room.game.is_none() {
+                if room.game.is_none() || round != room.round {
                     return;
                 }
+                client.input_via = via;
                 let Some(slot) = room.slot_of(id) else { return };
                 for (k, &b) in inputs.iter().take(MAX_INPUTS_PER_MSG).enumerate() {
                     let s = seq.wrapping_add(k as u32);
@@ -346,9 +396,11 @@ impl Hub {
                     s.last = Input::default();
                     s.brain = s.client.is_none().then(|| ai::Brain::new(seed ^ ((k as u64 + 1) * 0x9E37)));
                 }
+                self.rounds += 1;
+                room.round = self.rounds;
                 for (k, s) in room.slots.iter().enumerate() {
                     if let Some(c) = s.client {
-                        send(&self.clients, c, &S2C::GameStart { you: k as u8, names: names.clone(), state: state.clone() });
+                        send(&self.clients, c, &S2C::GameStart { you: k as u8, names: names.clone(), state: state.clone(), round: room.round });
                     }
                 }
                 room.game = Some(state);
@@ -391,7 +443,7 @@ impl Hub {
     /// Advances every running game by one tick.
     pub fn tick(&mut self) {
         let mut finished = Vec::new();
-        let Hub { rooms, clients, .. } = self;
+        let Hub { clients, rooms, rtc, .. } = self;
         for room in rooms.values_mut() {
             let Some(st) = room.game.as_mut() else { continue };
             let inputs: Vec<Input> = room
@@ -414,7 +466,9 @@ impl Hub {
             if st.tick % SNAPSHOT_EVERY == 0 || over {
                 for slot in &room.slots {
                     if let Some(c) = slot.client {
-                        send(clients, c, &S2C::Snapshot { ack: slot.ack, state: st.clone() });
+                        // nothing follows the last one, so it must arrive
+                        let via = if over { Via::Ws } else { clients[&c].input_via };
+                        send_via(clients, rtc, c, via, &S2C::Snapshot { ack: slot.ack, round: room.round, state: st.clone() });
                     }
                 }
             }
@@ -440,8 +494,8 @@ impl Hub {
     }
 }
 
-pub async fn run(mut rx: mpsc::UnboundedReceiver<HubMsg>, password: Option<String>, seed: u64) {
-    let mut hub = Hub::new(password, seed);
+pub async fn run(mut rx: mpsc::UnboundedReceiver<HubMsg>, password: Option<String>, seed: u64, rtc: Option<mpsc::UnboundedSender<rtc::Cmd>>) {
+    let mut hub = Hub::new(password, seed, rtc);
     let mut clock = tokio::time::interval(Duration::from_nanos(1_000_000_000 / TICK_HZ as u64));
     clock.set_missed_tick_behavior(MissedTickBehavior::Burst);
     loop {
@@ -459,6 +513,7 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<HubMsg>, password: Option<Strin
 mod tests {
     use super::*;
     use bb_proto::decode;
+    use std::net::Ipv4Addr;
 
     struct Fake {
         id: ClientId,
@@ -477,30 +532,40 @@ mod tests {
 
     fn connect(hub: &mut Hub, id: ClientId, name: &str, password: &str) -> Fake {
         let (tx, rx) = mpsc::channel(4096);
-        hub.handle(HubMsg::Connect { id, tx });
-        hub.handle(HubMsg::Msg {
-            id,
-            msg: C2S::Hello { name: name.into(), password: password.into(), protocol: PROTOCOL },
-        });
-        Fake { id, rx }
+        hub.handle(HubMsg::Connect { id, ip: Ipv4Addr::LOCALHOST.into(), tx });
+        let f = Fake { id, rx };
+        say(hub, &f, C2S::Hello { name: name.into(), password: password.into(), protocol: PROTOCOL });
+        f
     }
 
     fn say(hub: &mut Hub, f: &Fake, msg: C2S) {
-        hub.handle(HubMsg::Msg { id: f.id, msg });
+        hub.handle(HubMsg::Msg { id: f.id, msg, via: Via::Ws });
     }
 
     #[test]
     fn wrong_password_is_refused() {
-        let mut hub = Hub::new(Some("team".into()), 1);
+        let mut hub = Hub::new(Some("team".into()), 1, None);
         let mut a = connect(&mut hub, 1, "An", "nope");
         assert!(matches!(a.drain().as_slice(), [S2C::Error { .. }]));
         say(&mut hub, &a, C2S::CreateRoom { name: "x".into() });
         assert!(hub.rooms.is_empty());
     }
 
+    /// Protocol 8 did not pack zeros, so its Hello may not decode at all.
+    #[test]
+    fn a_page_from_before_an_update_is_told_to_reload() {
+        let mut hub = Hub::new(None, 1, None);
+        let (tx, rx) = mpsc::channel(8);
+        hub.handle(HubMsg::Connect { id: 1, ip: Ipv4Addr::LOCALHOST.into(), tx });
+        let mut a = Fake { id: 1, rx };
+        assert!(decode::<C2S>(&[0, 2, b'A', b'n', 0, 8]).is_none());
+        hub.handle(HubMsg::Unreadable { id: 1 });
+        assert!(matches!(a.drain().as_slice(), [S2C::Error { msg }] if msg == OUTDATED));
+    }
+
     #[test]
     fn a_full_round_with_a_human_and_bots() {
-        let mut hub = Hub::new(Some("team".into()), 1);
+        let mut hub = Hub::new(Some("team".into()), 1, None);
         let mut a = connect(&mut hub, 1, "An", "team");
         let mut b = connect(&mut hub, 2, "Bình", "team");
         say(&mut hub, &a, C2S::CreateRoom { name: "Tối thứ sáu".into() });
@@ -516,7 +581,7 @@ mod tests {
         say(&mut hub, &a, C2S::Start);
         assert!(hub.room_of(1).unwrap().game.is_some());
         let start = a.drain().into_iter().find_map(|m| match m {
-            S2C::GameStart { you, names, state } => Some((you, names, state)),
+            S2C::GameStart { you, names, state, .. } => Some((you, names, state)),
             _ => None,
         });
         let (you, names, state) = start.expect("the host gets GameStart");
@@ -529,7 +594,7 @@ mod tests {
 
         // An walks right with its inputs acknowledged in order.
         let right = Input { dir: Some(bb_sim::Dir::Right), ..Input::default() }.to_byte();
-        say(&mut hub, &a, C2S::Input { seq: 1, inputs: vec![right; 4] });
+        say(&mut hub, &a, C2S::Input { round: 1, seq: 1, inputs: vec![right; 4] });
         for _ in 0..4 {
             hub.tick();
         }
@@ -557,7 +622,7 @@ mod tests {
 
     #[test]
     fn a_boss_round_starts_with_one_player() {
-        let mut hub = Hub::new(None, 1);
+        let mut hub = Hub::new(None, 1, None);
         let mut a = connect(&mut hub, 1, "An", "");
         say(&mut hub, &a, C2S::CreateRoom { name: String::new() });
         say(&mut hub, &a, C2S::Start);
@@ -573,7 +638,7 @@ mod tests {
     /// Bots change with the map; players keep the hero they picked.
     #[test]
     fn jungle_maps_bring_the_tiger_and_the_leopard() {
-        let mut hub = Hub::new(None, 1);
+        let mut hub = Hub::new(None, 1, None);
         let a = connect(&mut hub, 1, "An", "");
         say(&mut hub, &a, C2S::CreateRoom { name: String::new() });
         say(&mut hub, &a, C2S::SetHero { hero: 6 });
@@ -594,7 +659,7 @@ mod tests {
 
     #[test]
     fn last_human_leaving_closes_the_room() {
-        let mut hub = Hub::new(None, 1);
+        let mut hub = Hub::new(None, 1, None);
         let a = connect(&mut hub, 1, "An", "");
         say(&mut hub, &a, C2S::CreateRoom { name: String::new() });
         say(&mut hub, &a, C2S::AddBot);
@@ -602,14 +667,112 @@ mod tests {
         assert!(hub.rooms.is_empty());
     }
 
+    /// A hub with a data channel task to look into, and An playing a round
+    /// against a bot.
+    fn playing() -> (Hub, Fake, mpsc::UnboundedReceiver<rtc::Cmd>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let mut hub = Hub::new(None, 1, Some(tx));
+        let mut a = connect(&mut hub, 1, "An", "");
+        say(&mut hub, &a, C2S::CreateRoom { name: String::new() });
+        say(&mut hub, &a, C2S::AddBot);
+        say(&mut hub, &a, C2S::Start);
+        a.drain();
+        (hub, a, rx)
+    }
+
+    fn by_rtc(hub: &mut Hub, f: &Fake, msg: C2S) {
+        hub.handle(HubMsg::Msg { id: f.id, msg, via: Via::Rtc });
+    }
+
+    /// What the hub asked to have sent on the data channel.
+    fn drain_rtc(rx: &mut mpsc::UnboundedReceiver<rtc::Cmd>) -> Vec<S2C> {
+        let mut out = Vec::new();
+        while let Ok(cmd) = rx.try_recv() {
+            if let rtc::Cmd::Send { bytes, .. } = cmd {
+                out.push(decode::<S2C>(&bytes).expect("server sends valid frames"));
+            }
+        }
+        out
+    }
+
+    fn input(round: u32, seq: u32) -> C2S {
+        C2S::Input { round, seq, inputs: vec![0] }
+    }
+
+    fn snapshots(msgs: &[S2C]) -> usize {
+        msgs.iter().filter(|m| matches!(m, S2C::Snapshot { .. })).count()
+    }
+
+    #[test]
+    fn snapshots_and_pongs_follow_the_path_they_were_asked_by() {
+        let (mut hub, mut a, mut rtc) = playing();
+        by_rtc(&mut hub, &a, input(1, 1));
+        by_rtc(&mut hub, &a, C2S::Ping { t: 1.0 });
+        hub.tick();
+        hub.tick();
+        let msgs = drain_rtc(&mut rtc);
+        assert!(matches!(msgs.as_slice(), [S2C::Pong { .. }, S2C::Snapshot { .. }]), "{msgs:?}");
+        assert_eq!(snapshots(&a.drain()), 0);
+
+        // the channel died: the next input comes by the WebSocket
+        say(&mut hub, &a, input(1, 2));
+        say(&mut hub, &a, C2S::Ping { t: 2.0 });
+        hub.tick();
+        hub.tick();
+        let msgs = a.drain();
+        assert!(matches!(msgs.as_slice(), [S2C::Pong { .. }, S2C::Snapshot { .. }]), "{msgs:?}");
+        assert!(drain_rtc(&mut rtc).is_empty());
+    }
+
+    #[test]
+    fn the_last_snapshot_of_a_round_goes_by_the_websocket() {
+        let (mut hub, mut a, mut rtc) = playing();
+        by_rtc(&mut hub, &a, input(1, 1));
+        let mut ticks = 0;
+        while hub.room_of(1).unwrap().game.is_some() {
+            hub.tick();
+            ticks += 1;
+            assert!(ticks < 20_000, "round never ended");
+        }
+        let last = a.drain();
+        let Some(S2C::Snapshot { state, .. }) = last.iter().find(|m| matches!(m, S2C::Snapshot { .. })) else { panic!("{last:?}") };
+        assert!(state.is_over() && snapshots(&last) == 1);
+        assert!(snapshots(&drain_rtc(&mut rtc)) > 0);
+    }
+
+    #[test]
+    fn an_input_of_an_earlier_round_is_ignored() {
+        let (mut hub, a, _rtc) = playing();
+        hub.rooms.get_mut(&1).unwrap().game = None;
+        say(&mut hub, &a, C2S::Start);
+        by_rtc(&mut hub, &a, input(1, 9));
+        assert!(hub.room_of(1).unwrap().slots[0].queue.is_empty());
+        assert!(matches!(hub.clients[&1].input_via, Via::Ws));
+        say(&mut hub, &a, input(2, 1));
+        assert_eq!(hub.room_of(1).unwrap().slots[0].last_seq, 1);
+    }
+
+    #[test]
+    fn an_offer_needs_a_login() {
+        let (tx, mut rtc) = mpsc::unbounded_channel();
+        let mut hub = Hub::new(Some("team".into()), 1, Some(tx));
+        let mut a = connect(&mut hub, 1, "An", "nope");
+        say(&mut hub, &a, C2S::Offer { sdp: "v=0".into() });
+        assert!(rtc.try_recv().is_err());
+        assert!(!a.drain().iter().any(|m| matches!(m, S2C::Answer { .. })));
+        let b = connect(&mut hub, 2, "Bình", "team");
+        say(&mut hub, &b, C2S::Offer { sdp: "v=0".into() });
+        assert!(matches!(rtc.try_recv(), Ok(rtc::Cmd::Offer { id: 2, .. })));
+    }
+
     #[test]
     fn input_backlog_is_trimmed() {
-        let mut hub = Hub::new(None, 1);
+        let mut hub = Hub::new(None, 1, None);
         let a = connect(&mut hub, 1, "An", "");
         say(&mut hub, &a, C2S::CreateRoom { name: String::new() });
         say(&mut hub, &a, C2S::AddBot);
         say(&mut hub, &a, C2S::Start);
-        say(&mut hub, &a, C2S::Input { seq: 1, inputs: vec![0; 20] });
+        say(&mut hub, &a, C2S::Input { round: 1, seq: 1, inputs: vec![0; 20] });
         let slot = &hub.room_of(1).unwrap().slots[0];
         assert_eq!(slot.queue.len(), INPUT_KEEP);
         assert_eq!(slot.queue.back().unwrap().0, 20);

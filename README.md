@@ -16,9 +16,11 @@ Mở `http://<máy-chạy-server>:8080`. Biến môi trường của server:
 
 | Biến | Mặc định | Ý nghĩa |
 | --- | --- | --- |
-| `BB_ADDR` | `127.0.0.1:8080` (`dev.sh` đặt `0.0.0.0:8080`) | Địa chỉ lắng nghe |
+| `BB_ADDR` | `127.0.0.1:8080` (`dev.sh` đặt `0.0.0.0:8080`) | Địa chỉ lắng nghe: TCP cho trang web, UDP cùng số cổng cho ván chơi |
 | `BB_PASSWORD` | trống | Mật khẩu team. Để trống thì ai vào được cổng cũng chơi được |
 | `BB_WEB_DIR` | `web` | Thư mục chứa `index.html` và `pkg/` |
+
+Nếu máy chạy server có tường lửa thì mở cả UDP trên cổng đó. Bị chặn thì game vẫn chơi được qua WebSocket, chỉ là mạng chập chờn sẽ giật hơn.
 
 Chỉ build client: `scripts/build-web.sh` (thêm `debug` để build nhanh hơn, file lớn hơn).
 
@@ -62,10 +64,11 @@ Bot trên bản đồ rừng luôn là Hổ và Báo, bản đồ khác là tám
 ```
 maps/          mỗi bản đồ một file
 crates/sim     luật chơi: tất định, chỉ dùng số nguyên; đọc bản đồ (build.rs, maps.rs); quái và boss (monsters.rs); bot AI
-crates/proto   gói tin client ↔ server (postcard, WebSocket nhị phân)
-crates/server  axum: phục vụ web/, /ws, phòng chơi, bot, 60 tick/giây
+crates/proto   gói tin client ↔ server (postcard nén các đoạn byte 0, nhị phân)
+crates/server  axum: phục vụ web/, /ws, phòng chơi, bot, 60 tick/giây; data channel WebRTC (rtc.rs, crate str0m)
 crates/client  WASM: vòng lặp game, vẽ Canvas, dự đoán phía client
-web/           index.html, main.js (menu, sảnh, WebSocket), style.css
+web/           index.html, main.js (menu, sảnh, WebSocket, data channel), style.css
+vendor/        sctp-proto 0.10.9 (MIT/Apache-2.0), chỉ đổi ba hằng số RTO trong src/config.rs
 web/assets/    font JetBrains Mono (SIL OFL)
 art-direction/ PROMPTS-3D.md: prompt Gemini cho nhân vật, quái, boss kiểu 3D; PROMPTS-PLANES.md, PROMPTS-BOSS.md, planes/, boss/, bombs/, jungle/, beasts/: prompt và ảnh gốc của máy bay, boss, bom, gạch rừng, Hổ và Báo; cutout/: tạo trạng thái bằng mô hình trên máy và cắt ảnh nhân vật thành sprite; heroes/: ảnh trạng thái đã chọn; PROMPTS.md, ref/, build_atlas.py: bộ pixel cũ, game không còn dùng
 ```
@@ -116,6 +119,8 @@ Mỗi khung hình vẽ các vật đứng theo từng hàng, từ hàng trên c�
 Giao diện (menu, HUD, nhãn tên) theo kiểu giấy và mực, font JetBrains Mono (giấy phép SIL OFL, kèm trong `web/assets/fonts/`).
 
 Mạng: server giữ trạng thái chuẩn và gửi toàn bộ trạng thái 30 lần/giây kèm `ack` (số thứ tự input cuối đã áp dụng). Client chạy trước server bằng chính bản mô phỏng đó: áp input của mình ngay, khi có snapshot thì lấy trạng thái server làm gốc và chạy lại các input chưa được `ack`. Người chơi khác được đoán bằng input cuối cùng của họ. Sai lệch nhỏ được làm mượt khi vẽ.
+
+Snapshot, input và ping đi qua một data channel WebRTC không giữ thứ tự, không gửi lại (UDP), nên mất một gói không làm cả ván đứng hình chờ gói đó. Thư viện SCTP gốc chờ ít nhất 1 giây sau khi mất gói mới gửi tiếp; bản trong `vendor/` chờ 200–400 ms. Mỗi gói input lặp lại mọi input chưa được `ack` (tối đa 32), và snapshot được nén để vừa một datagram. Đăng nhập, sảnh, bắt tay WebRTC và snapshot cuối ván đi qua WebSocket. Không mở được kênh (trình duyệt không có WebRTC, UDP bị chặn) thì cả ván đi qua WebSocket; kênh đang chơi mà im 1 giây thì client bỏ kênh, chơi tiếp qua WebSocket và thử lại ở ván sau. Server chỉ đưa ra một địa chỉ là địa chỉ mà WebSocket của client đã nối tới (không có STUN/TURN), nên đứng sau reverse proxy thì luôn chơi qua WebSocket.
 
 ## Kiểm thử
 
