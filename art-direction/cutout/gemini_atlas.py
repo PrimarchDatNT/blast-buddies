@@ -15,7 +15,7 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT / "art-direction"
@@ -212,9 +212,23 @@ def beasts() -> None:
     pack("beasts", cells, None, across=6)
 
 
+def backdrops() -> None:
+    """The page around the board, a picture for each map with the name of its file."""
+    out = ROOT / "web" / "assets" / "bg"
+    out.mkdir(exist_ok=True)
+    for path in sorted((ART / "backdrops").glob("*.webp")):
+        img = ImageOps.fit(Image.open(path).convert("RGB"), (1920, 1080), Image.Resampling.LANCZOS)
+        for quality in range(86, 40, -4):
+            img.save(out / path.name, quality=quality, method=6)
+            size = (out / path.name).stat().st_size
+            if size <= 250_000:
+                break
+        print(f"web/assets/bg/{path.name}: quality {quality}, {size // 1000} KB")
+
+
 if __name__ == "__main__":
-    sheets = {"planes": planes, "boss": boss, "bombs": bombs, "beasts": beasts,
+    sheets = {"planes": planes, "boss": boss, "bombs": bombs, "beasts": beasts, "backdrops": backdrops,
               # the lake's blocks stand low in their cells, and frames and handles stick out of them
-              "jungle": partial(tiles, "jungle"), "lake": partial(tiles, "lake", 0.7, 0.1), "desert": partial(tiles, "desert")}
+              "jungle": partial(tiles, "jungle"), "lake": partial(tiles, "lake", 0.7, 0.1), "desert": partial(tiles, "desert", 0.7, 0.1)}
     for name in sys.argv[1:] or sheets:
         sheets[name]()

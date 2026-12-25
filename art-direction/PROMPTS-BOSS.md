@@ -1,14 +1,14 @@
 # Prompt Gemini (Nano Banana): boss, bom, gạch rừng, nhân vật bot
 
-Mười ba bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-<boss|crab|leopard>.webp`, `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`, `lake/gemini-lake.webp`, `beasts/gemini-<tiger|leopard|cow|bear|mouse|dragon|walrus>.webp`.
+Mười bốn bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-<boss|crab|leopard>.webp`, `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`, `lake/gemini-lake.webp`, `desert/gemini-desert.webp`, `beasts/gemini-<tiger|leopard|cow|bear|mouse|dragon|walrus>.webp`.
 
 Đính kèm:
 
-- **Image 1** (boss, bom, gạch rừng, hồ): ảnh mẫu phong cách, gồm vài nhân vật trong `web/assets/heroes.webp` và dải icon `web/assets/items.webp` đặt trên nền kem.
+- **Image 1** (boss, bom, gạch rừng, hồ, sa mạc): ảnh mẫu phong cách, gồm vài nhân vật trong `web/assets/heroes.webp` và dải icon `web/assets/items.webp` đặt trên nền kem.
 - **Image 2** (Rùa Hoả Sơn): bảng boss vẽ bằng code, chụp từ `blastBuddies.monsterSheet()` khi chưa có `boss.webp`.
 - **Image 2** (hai boss sau): ảnh gốc của Rùa Hoả Sơn, thu còn 1254 px, chỉ để theo bố cục, cỡ và chín tư thế.
 - **Image 2** (gạch rừng): ảnh phóng to vài ô của Đồng Cỏ Nắng, để Gemini vẽ đúng góc nhìn và tỉ lệ khối.
-- **Image 2** (hồ): ảnh gốc của gạch rừng, thu còn 1254 px, làm khuôn cho góc nhìn, tỉ lệ khối và bố cục.
+- **Image 2** (hồ, sa mạc): ảnh gốc của gạch rừng, thu còn 1254 px, làm khuôn cho góc nhìn, tỉ lệ khối và bố cục.
 
 Mỗi prompt là phần riêng của bảng, rồi tới phần chung.
 
@@ -155,6 +155,21 @@ Row 2: (4) a square woven wicker fish crate of honey-yellow cane with a flat lid
 Row 3: (7) a neat flat coil of thick beige rope, seen from above. (8) a round red and white fishing float lying on its side, with a short bit of line. (9) a teal-blue dragonfly resting with its four pale clear wings spread, seen from above.
 ```
 
+## Sa mạc xương rồng (3×3)
+
+```
+Create an image: a sheet of DESERT CANYON scenery blocks for the board of a cheerful bomb-dropping party game. Image 1 is the style reference (the heroes and icons of the same game: copy the rendering, not the characters). Image 2 is the finished sheet of another board of this game: use it only as the template: it shows exactly from which angle the blocks are seen, their proportions, their size in the cells and the level of finish. Do not copy its things: no temple stone, no moss, no tiki mask, no bamboo, no banana leaf, no fern, no hibiscus, no mushrooms, no monstera.
+
+THEME: a sunny desert canyon with sandstone rocks and cacti. Flowers are bright yellow; never pink, never purple.
+
+BLOCK SHAPE (cells 1 to 5, most important): a square block seen from straight in front and high above, exactly like the blocks in Image 2: we see ONLY its square top face and, below it, its shorter front face. No left side, no right side, no corner view, no perspective, all vertical edges perfectly vertical. The whole block is a clean upright rectangle, width to height 5 to 7: the top face takes the upper 70%, the front face the lower 30%, darker than the top. Slightly rounded corners. Everything that grows or lies on a block stays inside the rectangle.
+
+LAYOUT: one square image, a strict grid of 3 columns x 3 rows, one object centred in each cell, all blocks the same size, about 65% of the cell wide, wide empty margins, nothing touching or crossing a cell border.
+Row 1: (1) a block of warm orange-brown sandstone with wavy darker and lighter layers running across the front face and soft worn rings on the top face, a few chips and cracks. (2) the same sandstone block with a big round ribbed green barrel cactus growing on the middle of its top face, with pale spines and a crown of bright yellow flowers. (3) the same sandstone block with a green saguaro cactus with two upturned arms standing on it, seen in front of the top face, its tip still inside the upper edge of the block.
+Row 2: (4) a square crate of sun-bleached grey-beige planks with dark iron straps and rivets around the edges and a crossed iron band on the lid. (5) a square terracotta clay chest with a flat lid, still a clean square block, painted with bold zigzag bands in cream, dark brown and turquoise. (6) a small thing seen from above: one little round baby cactus with short pale spines and one yellow flower.
+Row 3: (7) a cute cartoon cow skull with two short curved horns, friendly round eye holes, cream bone, lying flat, seen from above. (8) a little group of five smooth pebbles, orange, beige and grey-brown. (9) a round tumbleweed: a loose light ball of dry straw-brown twigs.
+```
+
 ## Hổ (3×2)
 
 Image 1 của bảy nhân vật bot: hai hàng Lửa và Sao cắt từ `web/assets/heroes.webp`, đặt trên nền kem, để Gemini theo đúng kiểu vẽ, tỉ lệ và sáu tư thế.
@@ -246,4 +261,4 @@ No grid lines, no frames, no text, no letters, no numbers, no logos, no watermar
 
 ## Cắt ảnh
 
-`python3 art-direction/cutout/gemini_atlas.py boss bombs jungle lake beasts`, rồi `scripts/build-web.sh`.
+`python3 art-direction/cutout/gemini_atlas.py boss bombs jungle lake desert beasts`, rồi `scripts/build-web.sh`.
