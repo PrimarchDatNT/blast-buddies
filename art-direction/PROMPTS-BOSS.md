@@ -1,0 +1,65 @@
+# Prompt Gemini (Nano Banana): boss, bom, gạch rừng
+
+Ba bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-boss.webp`, `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`.
+
+Đính kèm:
+
+- **Image 1** (cả ba bảng): ảnh mẫu phong cách, gồm vài nhân vật trong `web/assets/heroes.webp` và dải icon `web/assets/items.webp` đặt trên nền kem.
+- **Image 2** (boss): bảng boss vẽ bằng code, chụp từ `blastBuddies.monsterSheet()` khi chưa có `boss.webp`.
+- **Image 2** (gạch rừng): ảnh phóng to vài ô của Đồng Cỏ Nắng, để Gemini vẽ đúng góc nhìn và tỉ lệ khối.
+
+Mỗi prompt là phần riêng của bảng, rồi tới phần chung.
+
+## Boss: Rùa Hoả Sơn (3×3)
+
+```
+Create an image: the pose sheet of the BOSS of a cheerful bomb-dropping party game. Image 1 is the style reference (the heroes and icons of the same game: copy the rendering, not the characters). Image 2 shows the boss's current flat design: keep this character, but redesign it as a much more impressive, richly modelled 3D cartoon boss.
+
+THE BOSS: a huge, stocky, grumpy volcano turtle. Lime-green skin with a paler belly and jaw, thick stubby elephant-like legs with cream toenails, a big round head with a golden beak, fierce golden eyes and heavy brows, two small rock horns. A big domed copper-brown shell of raised hexagonal plates with thin glowing orange lava cracks between them, edged by a chunky golden rim. On top of the shell a small dark basalt volcano with a wide open crater full of glowing orange-yellow lava that drips down its sides. No smoke, no sparks, no flying rocks, no stars, no motion lines: the game animates those.
+
+LAYOUT: one square image, a strict grid of 3 columns x 3 rows, one pose centred in each cell, the boss at exactly the same scale and standing on the same baseline in every cell, about 75% of the cell wide, wide empty margins, nothing touching or crossing a cell border.
+Row 1: (1) standing, facing the camera, menacing grin. (2) full side view walking to the LEFT, head on the left, one front leg lifted. (3) back view, facing away from us, the shell, the volcano and a short pointed tail.
+Row 2: (4) roaring at the camera, mouth wide open with two fangs, head raised. (5) rearing up toward the camera on its hind legs, both front legs raised high, about to stomp the ground. (6) dazed: sitting facing the camera, dizzy spiral eyes, tongue-less open mouth, head tilted.
+Row 3: (7) hiding: only the closed shell with its volcano, lying flat on the ground, head, legs and tail completely pulled in, dark empty openings under the golden rim, seen from the front. (8) the same closed shell turned a third of the way round, so the plates and lava cracks sit differently. (9) defeated: facing the camera, lying flat on its belly, legs spread out, eyes closed as X shapes, the volcano's lava gone dark and cold.
+
+CAMERA: orthographic, looking slightly down from about 30 degrees above eye level in every cell. Not isometric.
+```
+
+## Bom (3×2)
+
+```
+Create an image: a sheet of 6 different BOMBS for a cheerful bomb-dropping party game, the bomb skins players can choose from. Image 1 is the style reference (the heroes and icons of the same game: copy the rendering, not the characters).
+
+LAYOUT: one image, landscape 3:2, a strict grid of 3 columns x 2 rows, one object centred in each cell, all about the same size, about 65% of the cell, wide empty margins, nothing touching or crossing a cell border. Every object stands upright on the ground, seen from the front, slightly from above.
+Row 1: (1) classic bomb: a round glossy black ball with a golden metal cap and a short curved rope fuse, unlit. (2) energy orb: a glossy glass sphere full of swirling bright cyan and turquoise plasma with a white-hot core, held by two sleek white and teal metal rings crossing around it, on a tiny round metal foot. (3) lightning orb: a dark navy-blue glass sphere with bold bright yellow and white lightning bolts crackling inside, branching out from its centre, with a chunky golden metal cap on top and a golden base below.
+Row 2: (4) C4 charge: three chunky cream-coloured plastic explosive bricks strapped side by side with black tape, a dark grey timer box on the front with a plain dark blank screen and one round red light, short looping red and blue wires. (5) lava bomb: a round ball of dark cracked volcanic rock with glowing orange lava between the cracks. (6) aerial bomb: a chubby glossy red bomb falling straight DOWN, rounded nose at the bottom, a cream stripe around its middle, four yellow tail fins at the top.
+
+They must read clearly when shrunk to 40 pixels: big simple shapes, strong contrast, few small details.
+```
+
+## Gạch rừng (3×3)
+
+```
+Create an image: a sheet of JUNGLE TEMPLE scenery blocks for the board of a cheerful bomb-dropping party game. Image 1 is the style reference (the heroes and icons of the same game: copy the rendering, not the characters). Image 2 is a screenshot of another board of this game: it shows exactly from which angle blocks are seen and their proportions.
+
+BLOCK SHAPE (cells 1 to 5, most important): a square block seen from straight in front and high above, exactly like the blocks in Image 2: we see ONLY its square top face and, below it, its shorter front face. No left side, no right side, no corner view, no perspective, all vertical edges perfectly vertical. The whole block is a clean upright rectangle, width to height 5 to 7: the top face takes the upper 70%, the front face the lower 30%, darker than the top. Slightly rounded corners. Plants stay inside the rectangle.
+
+LAYOUT: one square image, a strict grid of 3 columns x 3 rows, one object centred in each cell, all blocks the same size, about 65% of the cell wide, wide empty margins, nothing touching or crossing a cell border.
+Row 1: (1) a block of old grey-green temple stone, a carved spiral on the top face, patches of bright moss on the edges. (2) the same stone block covered with leafy green vines and two small white flowers. (3) the same stone block with a cute carved tiki mask face on its front face, a mossy top.
+Row 2: (4) a crate of golden-yellow bamboo poles tied with rope, a rope cross on the lid. (5) a wooden jungle crate of warm orange planks with a big green banana leaf tied on the lid. (6) a round lush fern seen from above, flat on the floor.
+Row 3: (7) one big orange-red tropical hibiscus flower with a yellow centre and two leaves, seen from above. (8) a little group of three red mushrooms with white dots. (9) one big glossy monstera leaf lying flat, seen from above.
+```
+
+## Phần chung
+
+```
+LOOK: polished glossy 3D cartoon in the look of a premium casual mobile game, exactly like Image 1: soft rounded vinyl-toy shapes, smooth clay-like materials, soft gradient shading, a bright key light from the upper left, small glossy highlights, very saturated clean candy colours, a crisp continuous dark-brown outline around every silhouette.
+
+BACKGROUND: perfectly flat solid magenta #FF00FF everywhere, no gradient, no texture, no checkerboard, no ground, no cast shadow, no glow or halo outside the objects. No magenta, pink or purple anywhere on the objects.
+
+No grid lines, no frames, no text, no letters, no numbers, no logos, no watermark. Original design, not based on any existing game, film or brand. Generate the image now, in the highest resolution you can.
+```
+
+## Cắt ảnh
+
+`python3 art-direction/cutout/gemini_atlas.py boss bombs jungle`, rồi `scripts/build-web.sh`.

@@ -1,5 +1,5 @@
 // Menus, lobby and the WebSocket. The game itself runs in Rust (pkg/).
-import init, { App, portrait as drawPortrait, hero_sheet as heroSheet, monster_sheet as monsterSheet, set_hero_art as setHeroArt, set_item_art as setItemArt } from './pkg/bb_client.js';
+import init, { App, portrait as drawPortrait, hero_sheet as heroSheet, monster_sheet as monsterSheet, plane_sheet as planeSheet, bomb_portrait as drawBomb, set_hero_art as setHeroArt, set_item_art as setItemArt, set_sheet as setSheet } from './pkg/bb_client.js';
 
 await init();
 // The generated hero art, before any portrait is drawn. Without it the game
@@ -10,18 +10,23 @@ await heroArt.decode().then(() => setHeroArt(heroArt), () => console.warn('hero 
 const itemArt = new Image();
 itemArt.src = 'assets/items.webp';
 await itemArt.decode().then(() => setItemArt(itemArt), () => console.warn('item art missing: vector icons'));
+const cat = JSON.parse(App.catalog());
+await Promise.all(cat.sheets.map((name) => {
+  const img = new Image();
+  img.src = `assets/${name}.webp`;
+  return img.decode().then(() => setSheet(name, img), () => console.warn(`${name} art missing: vector shapes`));
+}));
 // Canvas text needs the font loaded before the first frame.
 await document.fonts.load('800 16px "JetBrains Mono"').catch(() => {});
 const app = new App('game');
-const cat = JSON.parse(App.catalog());
-// for tests and the console: heroSheet() and monsterSheet() return a canvas
-// with every hero or monster in every pose
+// for tests and the console: heroSheet(), monsterSheet() and planeSheet()
+// return a canvas with every hero or monster in every pose, or every plane
 const sheet = (draw) => (scale = 2, time = performance.now()) => {
   const c = document.createElement('canvas');
   draw(c, scale, time);
   return c;
 };
-window.blastBuddies = { app, heroSheet: sheet(heroSheet), monsterSheet: sheet(monsterSheet) };
+window.blastBuddies = { app, heroSheet: sheet(heroSheet), monsterSheet: sheet(monsterSheet), planeSheet: sheet(planeSheet) };
 
 const $ = (s) => document.querySelector(s);
 
@@ -43,14 +48,14 @@ function fitCanvas() {
 new ResizeObserver(fitCanvas).observe(canvas);
 fitCanvas();
 
-/** A hero's head, drawn by the game, for the menus. */
-function portrait(hero, size = 38) {
+/** A hero's head or a bomb, drawn by the game, for the menus. */
+function portrait(index, size = 38, draw = drawPortrait) {
   const c = document.createElement('canvas');
   const dpr = window.devicePixelRatio || 1;
   c.width = c.height = Math.round(size * dpr);
   c.className = 'portrait';
   c.style.width = c.style.height = `${size}px`;
-  drawPortrait(c, hero, dpr);
+  draw(c, index, dpr);
   return c;
 }
 const el = (tag, props = {}, ...kids) => {
@@ -65,7 +70,7 @@ const battleMaps = allMaps.filter(([, i]) => !cat.bossMaps[i]);
 const bossMaps = allMaps.filter(([, i]) => cat.bossMaps[i]);
 
 const saved = JSON.parse(localStorage.getItem('blast-buddies') || '{}');
-const prefs = { name: '', password: '', hero: 0, bots: 3, map: 0, mode: 'ffa', bossMap: bossMaps[0][1], bossBots: 1, ...saved };
+const prefs = { name: '', password: '', hero: 0, skin: 0, bots: 3, map: 0, mode: 'ffa', bossMap: bossMaps[0][1], bossBots: 1, ...saved };
 const save = () => localStorage.setItem('blast-buddies', JSON.stringify(prefs));
 
 function show(id) {
@@ -110,17 +115,22 @@ $('#room-map').replaceChildren(
   el('optgroup', { label: 'Đánh boss (cùng phe)' }, ...mapOptions(bossMaps)),
 );
 options($('#my-hero'), cat.heroes, prefs.hero);
+options($('#my-skin'), cat.skins, prefs.skin);
 options($('#my-team'), cat.teams.map((t) => `Đội ${t}`), 0);
 
-function renderHeroes() {
-  $('#heroes').replaceChildren(...cat.heroes.map((name, i) => {
-    const b = el('button', { className: 'hero' + (i === prefs.hero ? ' on' : '') },
-      portrait(i), name);
-    b.onclick = () => { prefs.hero = i; save(); renderHeroes(); };
+/** Buttons to pick `prefs[key]` from `names`, each with its picture. */
+function renderPicker(box, names, key, draw) {
+  $(box).replaceChildren(...names.map((name, i) => {
+    const b = el('button', { className: 'hero' + (i === prefs[key] ? ' on' : '') }, portrait(i, 38, draw), name);
+    b.onclick = () => { prefs[key] = i; save(); renderPicker(box, names, key, draw); };
     return b;
   }));
 }
-renderHeroes();
+function renderLooks() {
+  renderPicker('#heroes', cat.heroes, 'hero', drawPortrait);
+  renderPicker('#skins', cat.skins, 'skin', drawBomb);
+}
+renderLooks();
 
 const readName = () => { prefs.name = $('#name').value.trim(); save(); return prefs.name; };
 
@@ -136,7 +146,7 @@ $('#play-offline').onclick = () => {
     prefs.map = map;
   }
   save();
-  app.start_offline(readName(), prefs.hero, bots, map, prefs.mode === 'teams');
+  app.start_offline(readName(), prefs.hero, prefs.skin, bots, map, prefs.mode === 'teams');
   show(null);
   $('#game').focus();
 };
@@ -147,7 +157,7 @@ let myId = 0;
 let room = null;
 let welcomed = false;
 let pingTimer = 0;
-let heroSynced = false;
+let looksSynced = false;
 
 function send(msg) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(App.encode(JSON.stringify(msg)));
@@ -167,6 +177,7 @@ function connect() {
   sock.binaryType = 'arraybuffer';
   ws = sock;
   welcomed = false;
+  looksSynced = false;
   sock.onopen = () => sock.send(App.hello(prefs.name, prefs.password));
   sock.onmessage = (e) => {
     const out = app.handle_server(new Uint8Array(e.data));
@@ -190,7 +201,7 @@ function connect() {
 function onServer(m) {
   if (m === 'LeftRoom') {
     room = null;
-    heroSynced = false;
+    looksSynced = false;
     show('rooms');
   } else if (m.Welcome) {
     welcomed = true;
@@ -234,7 +245,8 @@ $('#leave').onclick = () => send('LeaveRoom');
 $('#add-bot').onclick = () => send('AddBot');
 $('#start').onclick = () => send('Start');
 $('#room-map').onchange = (e) => send({ SetMap: { map: +e.target.value } });
-$('#my-hero').onchange = (e) => { prefs.hero = +e.target.value; save(); send({ SetHero: { hero: prefs.hero } }); };
+$('#my-hero').onchange = (e) => { prefs.hero = +e.target.value; save(); renderLooks(); send({ SetHero: { hero: prefs.hero } }); };
+$('#my-skin').onchange = (e) => { prefs.skin = +e.target.value; save(); renderLooks(); send({ SetSkin: { skin: prefs.skin } }); };
 $('#my-team').onchange = (e) => send({ SetTeam: { team: +e.target.value } });
 
 function renderLobby() {
@@ -248,10 +260,12 @@ function renderLobby() {
   $('#boss-note').hidden = !boss;
   const mine = room.slots.find((s) => s.client === myId);
   if (mine) {
-    // Bring the saved hero into a newly joined room once.
-    if (!heroSynced && mine.hero !== prefs.hero) send({ SetHero: { hero: prefs.hero } });
-    heroSynced = true;
+    // Bring the saved hero and bombs into a newly joined room once.
+    if (!looksSynced && mine.hero !== prefs.hero) send({ SetHero: { hero: prefs.hero } });
+    if (!looksSynced && mine.skin !== prefs.skin) send({ SetSkin: { skin: prefs.skin } });
+    looksSynced = true;
     $('#my-hero').value = mine.hero;
+    $('#my-skin').value = mine.skin;
     $('#my-team').value = mine.team;
   }
   $('#slots').replaceChildren(...room.slots.map((s, i) => {

@@ -6,17 +6,21 @@
 //! When a snapshot arrives it restarts from the server's state and replays
 //! the inputs the server has not applied yet (`ack` says which).
 
+mod bombs;
 mod hero_art;
 mod item_art;
 mod heroes;
 mod monsters;
+mod plane_art;
+mod planes;
 mod render;
+mod sprites;
 mod style;
 
 use std::collections::VecDeque;
 
 use bb_proto::{C2S, PROTOCOL, S2C};
-use bb_sim::{Dir, HEROES, Input, Mode as GameMode, Phase, PlayerSpec, State, TICK_HZ, ai::Brain, maps};
+use bb_sim::{BOMB_SKINS, Dir, HEROES, Input, Mode as GameMode, Phase, PlayerSpec, State, TICK_HZ, ai::Brain, maps};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement};
@@ -60,6 +64,7 @@ impl Keys {
 struct OfflineSetup {
     name: String,
     hero: u8,
+    skin: u8,
     bots: u8,
     map: u8,
     teams: bool,
@@ -154,6 +159,8 @@ impl App {
         let boss: Vec<bool> = maps::MAPS.iter().map(|m| m.mode == GameMode::Boss).collect();
         serde_json::json!({
             "heroes": HEROES,
+            "skins": BOMB_SKINS,
+            "sheets": sprites::names(),
             "heroColors": heroes::HERO_COLORS,
             "size": [render::GAME_W, render::GAME_H],
             "maps": maps,
@@ -195,7 +202,7 @@ impl App {
                     && matches!(o.st.phase, Phase::Over { .. })
                 {
                     let s = o.setup.clone();
-                    self.start_offline(&s.name, s.hero, s.bots, s.map, s.teams);
+                    self.start_offline(&s.name, s.hero, s.skin, s.bots, s.map, s.teams);
                 }
             }
             "Escape" if down => {
@@ -216,7 +223,7 @@ impl App {
 
     /// Starts a round against bots. On a boss map the bots are teammates
     /// and there may be none.
-    pub fn start_offline(&mut self, name: &str, hero: u8, bots: u8, map: u8, teams: bool) {
+    pub fn start_offline(&mut self, name: &str, hero: u8, skin: u8, bots: u8, map: u8, teams: bool) {
         let boss = maps::get(map).mode == GameMode::Boss;
         let bots = if boss { bots.min(7) } else { bots.clamp(1, 7) } as usize;
         let seed = random_seed();
@@ -226,11 +233,12 @@ impl App {
             heroes.swap(i, bb_sim::rand_next(&mut rng) as usize % (i + 1));
         }
         let team_of = |i: usize| if teams { (i % 2) as u8 } else { i as u8 };
-        let mut specs = vec![PlayerSpec { team: team_of(0), hero }];
+        let mut specs = vec![PlayerSpec { team: team_of(0), hero, skin }];
         let mut names = vec![if name.trim().is_empty() { "Bạn".to_string() } else { name.trim().to_string() }];
         for b in 0..bots {
             let h = heroes[b % heroes.len()];
-            specs.push(PlayerSpec { team: team_of(b + 1), hero: h });
+            let skin = (bb_sim::rand_next(&mut rng) as usize % BOMB_SKINS.len()) as u8;
+            specs.push(PlayerSpec { team: team_of(b + 1), hero: h, skin });
             names.push(format!("Bot {}", HEROES[h as usize]));
         }
         let st = bb_sim::new_game(map, seed, &specs);
@@ -240,7 +248,7 @@ impl App {
             st,
             brains,
             names,
-            setup: OfflineSetup { name: name.to_string(), hero, bots: bots as u8, map, teams },
+            setup: OfflineSetup { name: name.to_string(), hero, skin, bots: bots as u8, map, teams },
         });
     }
 
@@ -401,7 +409,7 @@ impl App {
         let players: Vec<_> = st
             .players
             .iter()
-            .map(|p| serde_json::json!({ "x": p.x, "y": p.y, "alive": p.alive, "trapped": p.trapped, "team": p.team }))
+            .map(|p| serde_json::json!({ "x": p.x, "y": p.y, "alive": p.alive, "trapped": p.trapped, "team": p.team, "skin": p.skin }))
             .collect();
         serde_json::json!({
             "mode": mode,
@@ -411,6 +419,7 @@ impl App {
             "bombs": st.bombs.len(),
             "boss": st.mode == GameMode::Boss,
             "wave": st.wave,
+            "raid": st.raid.map(|r| serde_json::json!({ "t": r.t, "plane": plane_art::PLANES[planes::flying(st)].name })),
             "monsters": st.monsters.len(),
             "pending": pending,
             "ping": self.ping,
@@ -437,6 +446,23 @@ pub fn set_hero_art(img: HtmlImageElement) {
 #[wasm_bindgen]
 pub fn set_item_art(img: HtmlImageElement) {
     render::set_item_art(img);
+}
+
+/// Hands over the sheet web/assets/<name>.webp once the page has loaded it.
+/// The catalog lists the names under `sheets`. Without a sheet its things are
+/// drawn as vectors.
+#[wasm_bindgen]
+pub fn set_sheet(name: &str, img: HtmlImageElement) {
+    sprites::set(name, img);
+}
+
+/// Draws a bomb of skin `skin` into a square canvas for the menus; `scale` is
+/// the canvas's pixels per CSS pixel.
+#[wasm_bindgen]
+pub fn bomb_portrait(canvas: &HtmlCanvasElement, skin: u8, scale: f64) -> Result<(), JsValue> {
+    let ctx: CanvasRenderingContext2d = canvas.get_context("2d")?.ok_or("no 2d context")?.dyn_into()?;
+    render::draw_bomb_portrait(&ctx, skin as usize, canvas.width() as f64 / scale, scale);
+    Ok(())
 }
 
 /// Draws hero `hero` into a square canvas for the menus; `scale` is the
@@ -469,6 +495,18 @@ pub fn monster_sheet(canvas: &HtmlCanvasElement, scale: f64, time: f64) -> Resul
     canvas.set_height((h * scale) as u32);
     let ctx: CanvasRenderingContext2d = canvas.get_context("2d")?.ok_or("no 2d context")?.dyn_into()?;
     render::draw_monster_sheet(&ctx, scale, time);
+    Ok(vec![canvas.width(), canvas.height()])
+}
+
+/// Draws every air raid plane, for checking the art:
+/// `blastBuddies.planeSheet()` in the console.
+#[wasm_bindgen]
+pub fn plane_sheet(canvas: &HtmlCanvasElement, scale: f64, time: f64) -> Result<Vec<u32>, JsValue> {
+    let (w, h) = render::PLANE_SHEET;
+    canvas.set_width((w * scale) as u32);
+    canvas.set_height((h * scale) as u32);
+    let ctx: CanvasRenderingContext2d = canvas.get_context("2d")?.ok_or("no 2d context")?.dyn_into()?;
+    render::draw_plane_sheet(&ctx, scale, time);
     Ok(vec![canvas.width(), canvas.height()])
 }
 

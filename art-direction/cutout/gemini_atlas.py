@@ -1,0 +1,184 @@
+"""Cuts Gemini's sheets out and packs them for the game.
+
+    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle]
+
+Needs numpy and Pillow, any OS. Reads art-direction/<planes|boss|bombs|jungle>/:
+sheets drawn by Gemini (prompts in PROMPTS-PLANES.md and PROMPTS-BOSS.md), a grid
+of objects on flat magenta, which is keyed out, and the transparent pictures
+render_planes.py makes. Writes web/assets/<name>.webp: square cells in a row and,
+under each, the same picture tinted. Cell sizes must match crates/client/src/sprites.rs.
+Also writes crates/client/src/plane_art.rs.
+"""
+
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+ROOT = Path(__file__).resolve().parents[2]
+ART = ROOT / "art-direction"
+GAP = 4
+
+# name, picture, cell in it (None: the whole picture), then what the game animates:
+# propellers (x, y, blade length) and exhausts (x, y, half width) in fractions of
+# the cell from its centre, and how far the wings beat. The game picks one of these
+# for each raid: delete a line to retire a plane.
+PLANES = [
+    ("Đỏ Kinh Điển", "gemini-1.webp", 0, [(0.37, 0, 0.20)], [], 0),
+    ("Ong Mật", "gemini-1.webp", 1, [(0.383, 0, 0.17)], [], 0.06),
+    ("Cá Mập", "gemini-1.webp", 2, [], [], 0),
+    ("Vận Tải Hai Máy", "gemini-1.webp", 3, [(0.232, -0.274, 0.14), (0.232, 0.274, 0.14)], [], 0),
+    ("Núi Lửa", "gemini-1.webp", 4, [], [(-0.455, -0.071, 0.05), (-0.455, 0.068, 0.05)], 0),
+    ("Thuỷ Phi Cơ Tuyết", "gemini-1.webp", 5, [(0.39, 0, 0.20)], [], 0),
+    ("Vịt Phi Công", "gemini-2.webp", 0, [], [], 0.05),
+    ("Máy Bay Giấy", "gemini-2.webp", 1, [], [], 0.02),
+    ("Pháo Đài Đồng", "gemini-2.webp", 2, [(0.21, -0.288, 0.13), (0.21, 0.288, 0.13), (0.40, 0, 0.18)], [], 0),
+    ("Tên Lửa Nhí", "gemini-2.webp", 3, [], [(-0.47, 0, 0.085)], 0),
+    ("Rồng Con", "gemini-2.webp", 4, [], [], 0.06),
+    ("Hai Tầng Cánh", "gemini-2.webp", 5, [(0.395, 0, 0.21)], [], 0),
+    ("Cà Rốt", "carrot.png", None, [(0.395, 0, 0.19)], [], 0),
+    ("Bọ Rùa", "ladybug.png", None, [(0.36, 0, 0.19)], [], 0),
+    ("Dưa Hấu", "watermelon.png", None, [(0.355, 0, 0.19)], [], 0),
+]
+
+
+def key_out(rgb: np.ndarray) -> np.ndarray:
+    """RGBA with the magenta background removed. No plane has pink or purple on
+    it, so "red and blue both above green" is the background's share of a pixel."""
+    px = rgb.astype(np.float32)
+    border = np.concatenate([px[:6].reshape(-1, 3), px[-6:].reshape(-1, 3), px[:, :6].reshape(-1, 3), px[:, -6:].reshape(-1, 3)])
+    key = np.median(border, 0)
+    share = np.minimum(px[..., 0], px[..., 2]) - px[..., 1]
+    alpha = 1 - np.clip(share / (min(key[0], key[2]) - key[1]), 0, 1)
+    alpha = np.clip((alpha - 0.08) / 0.84, 0, 1)
+    # take the background's colour back out of the half-covered edge pixels
+    a = np.maximum(alpha, 1 / 255)[..., None]
+    clean = np.clip((px - (1 - a) * key) / a, 0, 255)
+    return np.dstack([clean, alpha * 255]).astype(np.uint8)
+
+
+def lone(img: np.ndarray) -> Image.Image:
+    """Only the shape in the middle of the picture, cropped to it: drops specks
+    and Gemini's sparkle mark in the corner of the sheet."""
+    solid = img[..., 3] > 0
+    ys, xs = np.nonzero(img[..., 3] > 200)
+    mid = np.argmin((ys - img.shape[0] / 2) ** 2 + (xs - img.shape[1] / 2) ** 2)
+    on = Image.fromarray(solid.astype(np.uint8) * 255).copy()  # writable
+    ImageDraw.floodfill(on, (int(xs[mid]), int(ys[mid])), 128)
+    shape = Image.fromarray(img * (np.asarray(on) == 128)[..., None])
+    return shape.crop(shape.getbbox())
+
+
+def cut(path: Path, cell: int | None, cols: int, rows: int) -> Image.Image:
+    """One object cut out: the n-th of a sheet, or a transparent picture of its own."""
+    img = Image.open(path)
+    if cell is None:
+        return lone(np.asarray(img.convert("RGBA")))
+    w, h = img.width / cols, img.height / rows
+    x, y = cell % cols, cell // cols
+    box = (round(x * w), round(y * h), round((x + 1) * w), round((y + 1) * h))
+    return lone(key_out(np.asarray(img.convert("RGB").crop(box))))
+
+
+def resize(img: Image.Image, size: tuple[int, int]) -> Image.Image:
+    """Premultiplied, so transparent pixels do not bleed colour into the edge."""
+    return img.convert("RGBa").resize(size, Image.Resampling.LANCZOS).convert("RGBA")
+
+
+def place(img: Image.Image, side: int, k: float, stand: bool) -> Image.Image:
+    """`img` scaled by `k` in a square cell: centred, or standing on its lower edge."""
+    img = resize(img, (round(img.width * k), round(img.height * k)))
+    out = Image.new("RGBA", (side, side))
+    out.paste(img, ((side - img.width) // 2, side - img.height - 2 if stand else (side - img.height) // 2))
+    return out
+
+
+def fit(img: Image.Image, side: int, stand: bool = False) -> Image.Image:
+    return place(img, side, (side - 4) / max(img.size), stand)
+
+
+def block(img: Image.Image, side: int) -> Image.Image:
+    """A block whose body fills the middle 3/4 of a square cell each way (the game
+    knows its real proportions); moss and vines hang over into the margin."""
+    solid = np.asarray(img.getchannel("A")) > 127
+    spans = []
+    for along in (0, 1):  # columns, then rows, that are solid nearly all the way
+        n = solid.sum(along)
+        on = np.flatnonzero(n > 0.8 * n.max())
+        spans.append((int(on[0]), int(on[-1]) + 1))
+    (x0, x1), (y0, y1) = spans
+    mx, my = (x1 - x0) / 6, (y1 - y0) / 6
+    box = (x0 - mx, y0 - my, x1 + mx, y1 + my)
+    return resize(img.crop(tuple(round(v) for v in box)), (side, side))
+
+
+def tint(img: Image.Image, colour: tuple[int, int, int], amount: float) -> Image.Image:
+    flat = Image.new("RGB", img.size, colour)
+    return Image.merge("RGBA", [*Image.blend(img.convert("RGB"), flat, amount).split(), img.getchannel("A")])
+
+
+def pack(name: str, cells: list[Image.Image], tinted: tuple[tuple[int, int, int], float] | None) -> None:
+    side = cells[0].width
+    rows = 2 if tinted else 1
+    atlas = Image.new("RGBA", (GAP + len(cells) * (side + GAP), GAP + rows * (side + GAP)))
+    for i, c in enumerate(cells):
+        x = GAP + i * (side + GAP)
+        atlas.paste(c, (x, GAP))
+        if tinted:
+            atlas.paste(tint(c, *tinted), (x, 2 * GAP + side))
+    out = ROOT / "web" / "assets" / f"{name}.webp"
+    atlas.save(out, quality=90, method=6)
+    print(f"{out.relative_to(ROOT)}: {atlas.width}x{atlas.height}, {out.stat().st_size // 1024} KB")
+
+
+def planes() -> None:
+    pack("planes", [fit(cut(ART / "planes" / sheet, cell, 3, 2), 256) for _, sheet, cell, *_ in PLANES], ((42, 37, 33), 1.0))
+
+    def spots(items: list[tuple]) -> str:
+        return "&[" + ", ".join("(" + ", ".join(f"{v:.3f}" for v in s) + ")" for s in items) + "]"
+
+    rows = "".join(f"    Plane {{ name: \"{label}\", props: {spots(props)}, jets: {spots(jets)}, flap: {flap:.3f} }},\n"
+                   for label, _, _, props, jets, flap in PLANES)
+    (ROOT / "crates" / "client" / "src" / "plane_art.rs").write_text(f"""//! The planes of web/assets/planes.webp, in its order, and what moves on them.
+//! Generated by art-direction/cutout/gemini_atlas.py: don't edit by hand.
+
+/// A plane seen from above, nose toward +x. Lengths are fractions of its cell,
+/// measured from the centre.
+pub struct Plane {{
+    pub name: &'static str,
+    /// Propellers: (x, y, blade length).
+    pub props: &'static [(f64, f64, f64)],
+    /// Exhausts with a flame: (x, y, half width).
+    pub jets: &'static [(f64, f64, f64)],
+    /// How far its wings beat, as a fraction of their span.
+    pub flap: f64,
+}}
+
+pub const PLANES: [Plane; {len(PLANES)}] = [
+{rows}];
+""", encoding="utf-8")
+
+
+def boss() -> None:
+    """Nine poses, standing on the lower edge of their cells."""
+    poses = [cut(ART / "boss" / "gemini-boss.webp", n, 3, 3) for n in range(9)]
+    k = (320 - 4) / max(max(p.size) for p in poses)
+    pack("boss", [place(p, 320, k, True) for p in poses], ((255, 255, 255), 0.75))
+
+
+def bombs() -> None:
+    """The four skins, the boss's lava bomb and the one planes drop."""
+    pack("bombs", [fit(cut(ART / "bombs" / "gemini-bombs.webp", n, 3, 2), 128, True) for n in range(6)], ((255, 40, 30), 0.6))
+
+
+def jungle() -> None:
+    """Five blocks, then four floor plants."""
+    things = [cut(ART / "jungle" / "gemini-jungle.webp", n, 3, 3) for n in range(9)]
+    pack("jungle", [block(b, 160) for b in things[:5]] + [fit(p, 160) for p in things[5:]], None)
+
+
+if __name__ == "__main__":
+    sheets = {"planes": planes, "boss": boss, "bombs": bombs, "jungle": jungle}
+    for name in sys.argv[1:] or sheets:
+        sheets[name]()

@@ -9,6 +9,7 @@ use bb_sim::monsters::{BOSS_DYING_TICKS, DYING_TICKS, ERUPT_TICKS, LAND_TICKS, R
 use bb_sim::{Act, Dir, Kind, Monster};
 use web_sys::CanvasRenderingContext2d;
 
+use crate::sprites::{self, Sheet};
 use crate::style::{GOLD, INK, ORANGE, circle, inked, oval, poly, rrect, star};
 
 type Ctx = CanvasRenderingContext2d;
@@ -497,6 +498,72 @@ fn boss_pose(m: &Monster, time: f64) -> BossPose {
     p
 }
 
+/// Cells of the boss sheet.
+const FRONT: usize = 0;
+const SIDE: usize = 1;
+const BACK: usize = 2;
+const ROAR: usize = 3;
+const REAR: usize = 4;
+const DAZED: usize = 5;
+const SHUT: usize = 6;
+const SHUT_TURNED: usize = 7;
+const BEATEN: usize = 8;
+/// Side of the square a sheet cell is drawn in; the feet are on its lower edge.
+const BOSS_SIZE: f64 = 150.0;
+/// Where the smoking crater is in each cell: px right of the middle and above
+/// the feet. None where it is out of sight or cold.
+const CRATERS: [Option<(f64, f64)>; 9] =
+    [Some((2.0, 115.0)), Some((12.0, 114.0)), Some((0.0, 113.0)), Some((2.0, 117.0)), None, None, Some((0.0, 78.0)), Some((0.0, 85.0)), None];
+
+/// The volcano turtle from the generated sheet, 2×2 cells, feet along (x, y).
+fn boss_art(c: &Ctx, m: &Monster, f: &Frame, p: &BossPose, pale: bool, x: f64, y: f64) {
+    let t = f.t;
+    let mut mirror = f.side && f.flip;
+    let cell = if p.dying > 0.3 {
+        BEATEN
+    } else if p.dazed {
+        DAZED
+    } else if p.hidden {
+        // the closed shell turns: two views of it and their mirror images
+        let quarter = (p.spin / (TAU / 4.0)) as i64 % 4;
+        mirror = quarter >= 2;
+        if quarter % 2 == 0 { SHUT } else { SHUT_TURNED }
+    } else if matches!(m.act, Act::Stomp(_)) {
+        REAR
+    } else if matches!(m.act, Act::Roar(_)) {
+        ROAR
+    } else if f.back {
+        BACK
+    } else if f.side {
+        SIDE
+    } else {
+        FRONT
+    };
+    // a heavy waddle, or slow breathing
+    let step = (f.phase * TAU).sin();
+    let (tilt, squash) = match cell {
+        FRONT | SIDE | BACK if f.moving => (step * 0.045, 1.0 - step.abs() * 0.03),
+        FRONT | SIDE | BACK | ROAR => (0.0, 1.0 + (t * 2.2).sin() * 0.012),
+        _ => (0.0, 1.0),
+    };
+    let base = y - p.lift - if f.moving { step.abs() * 2.5 } else { 0.0 };
+    c.save();
+    let _ = c.translate(x, base);
+    let _ = c.rotate(tilt);
+    let _ = c.scale(if mirror { -1.0 } else { 1.0 }, squash);
+    sprites::draw(c, Sheet::Boss, cell, pale, (-BOSS_SIZE / 2.0, -BOSS_SIZE, BOSS_SIZE, BOSS_SIZE));
+    if let Some((cx, up)) = CRATERS[cell] {
+        crater(c, p, cx, -up, t);
+    }
+    c.restore();
+    match cell {
+        ROAR if p.roar > 0.9 => sound_waves(c, x, base - 58.0, 0.0, 64.0, t),
+        DAZED => dizzy_stars(c, x, base - 90.0, t),
+        SHUT | SHUT_TURNED => speed_lines(c, x, base, t),
+        _ => {}
+    }
+}
+
 /// The volcano turtle, 2×2 cells, feet along (x, y).
 fn boss(c: &Ctx, m: &Monster, f: &Frame, x: f64, y: f64, time: f64) {
     let p = boss_pose(m, time);
@@ -516,6 +583,12 @@ fn boss(c: &Ctx, m: &Monster, f: &Frame, x: f64, y: f64, time: f64) {
         let _ = c.translate(x, y);
         let _ = c.scale(1.0 + k * 0.2, (1.0 - k * 0.8).max(0.1));
         let _ = c.translate(-x, -y);
+    }
+
+    if sprites::loaded(Sheet::Boss) {
+        boss_art(c, m, f, &p, pale, x, y);
+        c.restore();
+        return last_breath(c, &p, x, y, t);
     }
 
     // legs, unless tucked in
@@ -569,14 +642,7 @@ fn boss(c: &Ctx, m: &Monster, f: &Frame, x: f64, y: f64, time: f64) {
     }
     c.restore();
     if p.hidden {
-        // speed lines beside the spinning shell
-        for s in [-1.0, 1.0] {
-            for k in 0..3 {
-                let yy = sy - 30.0 - k as f64 * 10.0;
-                let wob = ((t * 20.0) + k as f64).sin() * 3.0;
-                seg(c, (x + s * (54.0 + wob), yy), (x + s * (66.0 + wob), yy - 2.0), 2.2);
-            }
-        }
+        speed_lines(c, x, sy, t);
     }
 
     // the volcano on its back
@@ -598,17 +664,7 @@ fn boss(c: &Ctx, m: &Monster, f: &Frame, x: f64, y: f64, time: f64) {
     inked(c, if p.glow > 0.7 { GOLD } else { LAVA }, 2.0);
     oval(c, x, sy - 90.5, 6.0, 2.0, 0.0);
     fill(c, "#fff1b8");
-    if p.glow > 0.55 {
-        c.set_global_alpha(((p.glow - 0.55) * 2.0).min(1.0));
-        for k in 0..4 {
-            let a = t * 9.0 + k as f64 * 1.7;
-            let r = 5.0 + (k % 2) as f64 * 2.0;
-            circle(c, x + a.sin() * 9.0, sy - 98.0 - ((t * 4.0 + k as f64 * 0.37).fract()) * 26.0, r * 0.6);
-            inked(c, ORANGE, 1.4);
-        }
-        c.set_global_alpha(1.0);
-    }
-    puffs(c, x + 2.0, sy - 98.0, t, 3, 6.0 + p.glow * 3.0, 30.0);
+    crater(c, &p, x, sy - 90.0, t);
 
     // the head pokes out of the front, or the side, or a tail at the back
     if !p.hidden {
@@ -620,13 +676,64 @@ fn boss(c: &Ctx, m: &Monster, f: &Frame, x: f64, y: f64, time: f64) {
         }
     }
     c.restore();
-    if p.dying > 0.0 {
-        if p.dying < 0.65 {
-            puffs(c, x - 26.0, y - 40.0, t * 2.0, 3, 9.0, 40.0);
-            puffs(c, x + 26.0, y - 46.0, t * 2.0 + 0.5, 3, 9.0, 40.0);
-        } else {
-            poof(c, x, y - 34.0, (p.dying - 0.65) / 0.35, 60.0);
+    last_breath(c, &p, x, y, t);
+}
+
+/// Lava spatter and smoke over the boss's crater at (x, y).
+fn crater(c: &Ctx, p: &BossPose, x: f64, y: f64, t: f64) {
+    if p.glow > 0.55 {
+        c.set_global_alpha(((p.glow - 0.55) * 2.0).min(1.0));
+        for k in 0..4 {
+            let a = t * 9.0 + k as f64 * 1.7;
+            let r = 5.0 + (k % 2) as f64 * 2.0;
+            circle(c, x + a.sin() * 9.0, y - 8.0 - ((t * 4.0 + k as f64 * 0.37).fract()) * 26.0, r * 0.6);
+            inked(c, ORANGE, 1.4);
         }
+        c.set_global_alpha(1.0);
+    }
+    puffs(c, x + 2.0, y - 8.0, t, 3, 6.0 + p.glow * 3.0, 30.0);
+}
+
+/// Speed lines beside the spinning shell, whose foot is at (x, y).
+fn speed_lines(c: &Ctx, x: f64, y: f64, t: f64) {
+    for s in [-1.0, 1.0] {
+        for k in 0..3 {
+            let yy = y - 30.0 - k as f64 * 10.0;
+            let wob = ((t * 20.0) + k as f64).sin() * 3.0;
+            seg(c, (x + s * (54.0 + wob), yy), (x + s * (66.0 + wob), yy - 2.0), 2.2);
+        }
+    }
+}
+
+/// Stars circling a dazed head at (x, y).
+fn dizzy_stars(c: &Ctx, x: f64, y: f64, t: f64) {
+    for k in 0..3 {
+        let a = t * 4.0 + k as f64 / 3.0 * TAU;
+        star(c, x + a.cos() * 18.0, y - 22.0 + a.sin() * 5.0, 4.5, 5, GOLD, 1.4);
+    }
+}
+
+/// Sound waves of a roar on each side of the head at (x, y), or ahead when
+/// it is seen in profile, from `r0` px away.
+fn sound_waves(c: &Ctx, x: f64, y: f64, dir: f64, r0: f64, t: f64) {
+    let sides: &[f64] = if dir == 0.0 { &[0.0, PI] } else if dir > 0.0 { &[0.0] } else { &[PI] };
+    for k in 0..2 {
+        let r = r0 + ((t * 3.0 + k as f64 * 0.5).fract()) * 30.0;
+        for &a in sides {
+            c.begin_path();
+            let _ = c.arc(x, y + 2.0, r, a - 0.35, a + 0.35);
+            stroke(c, INK, 2.2);
+        }
+    }
+}
+
+/// Smoke from the boss as it falls, then the cloud it leaves in.
+fn last_breath(c: &Ctx, p: &BossPose, x: f64, y: f64, t: f64) {
+    if p.dying > 0.65 {
+        poof(c, x, y - 34.0, (p.dying - 0.65) / 0.35, 60.0);
+    } else if p.dying > 0.0 {
+        puffs(c, x - 26.0, y - 40.0, t * 2.0, 3, 9.0, 40.0);
+        puffs(c, x + 26.0, y - 46.0, t * 2.0 + 0.5, 3, 9.0, 40.0);
     }
 }
 
@@ -668,22 +775,10 @@ fn boss_head(c: &Ctx, f: &Frame, p: &BossPose, hx: f64, hy: f64, skin: &str, ski
         }
     }
     if p.dazed {
-        for k in 0..3 {
-            let a = t * 4.0 + k as f64 / 3.0 * TAU;
-            star(c, hx + a.cos() * 18.0, hy - 22.0 + a.sin() * 5.0, 4.5, 5, GOLD, 1.4);
-        }
+        dizzy_stars(c, hx, hy, t);
     }
     if p.roar > 0.9 {
-        // sound waves on each side, or ahead when seen in profile
-        let sides: &[f64] = if dir == 0.0 { &[0.0, PI] } else if dir > 0.0 { &[0.0] } else { &[PI] };
-        for k in 0..2 {
-            let r = 26.0 + ((t * 3.0 + k as f64 * 0.5).fract()) * 30.0;
-            for &a in sides {
-                c.begin_path();
-                let _ = c.arc(hx, hy + 2.0, r, a - 0.35, a + 0.35);
-                stroke(c, INK, 2.2);
-            }
-        }
+        sound_waves(c, hx, hy, dir, 26.0, t);
     }
 }
 

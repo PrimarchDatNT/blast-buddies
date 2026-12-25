@@ -54,6 +54,8 @@ pub const BOSS_OWNER: u8 = u8::MAX;
 
 /// Hero names, indexed by `Player::hero`.
 pub const HEROES: [&str; 8] = ["Ộp", "Lửa", "Bông", "Bíp", "Sao", "Đào", "Mochi", "Cam"];
+/// Bomb skins, indexed by `Player::skin`. Only the look differs.
+pub const BOMB_SKINS: [&str; 4] = ["Cổ điển", "Cầu năng lượng", "Cầu sét", "Bom C4"];
 pub const TEAMS: u8 = 4;
 
 /// Perpendicular offset from a lane centre beyond which a blocked move
@@ -197,6 +199,7 @@ pub struct Bomb {
 pub struct Player {
     pub team: u8,
     pub hero: u8,
+    pub skin: u8,
     pub x: i32,
     pub y: i32,
     pub facing: Dir,
@@ -276,6 +279,8 @@ pub struct State {
 pub struct PlayerSpec {
     pub team: u8,
     pub hero: u8,
+    /// Look of its bombs, an index into `BOMB_SKINS`.
+    pub skin: u8,
 }
 
 #[inline]
@@ -331,6 +336,7 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
                 // the boss mode is co-operative
                 team: if boss { 0 } else { s.team },
                 hero: s.hero,
+                skin: s.skin,
                 x: center(tx),
                 y: center(ty),
                 facing: Dir::Down,

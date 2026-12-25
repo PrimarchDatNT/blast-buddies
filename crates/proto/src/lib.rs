@@ -4,7 +4,7 @@
 use bb_sim::State;
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL: u16 = 6;
+pub const PROTOCOL: u16 = 7;
 pub const MAX_NAME: usize = 16;
 pub const MAX_ROOM_NAME: usize = 24;
 
@@ -15,6 +15,8 @@ pub enum C2S {
     JoinRoom { room: u32 },
     LeaveRoom,
     SetHero { hero: u8 },
+    /// The look of the player's bombs.
+    SetSkin { skin: u8 },
     SetTeam { team: u8 },
     /// Host only.
     SetMap { map: u8 },
@@ -66,6 +68,7 @@ pub struct RoomView {
 pub struct SlotView {
     pub name: String,
     pub hero: u8,
+    pub skin: u8,
     pub team: u8,
     /// 0 for a bot.
     pub client: u64,

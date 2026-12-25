@@ -2,7 +2,7 @@
 
 Game đặt bom theo lưới, chơi nội bộ team: chơi offline với bot ngay trên trình duyệt, hoặc chơi online qua server. Có hai chế độ: đối kháng, và đánh boss cùng phe. Toàn bộ viết bằng Rust: luật chơi dùng chung cho server (native) và client (WebAssembly).
 
-Tên game, nhân vật (Ộp, Lửa, Bông, Bíp, Sao, Đào, Mochi, Cam), quái vật, boss, bản đồ và hình ảnh đều là bản gốc. Nhân vật dùng ảnh vẽ bằng Gemini theo kiểu 3D hoạt hình (`web/assets/heroes.webp`), icon vật phẩm là ảnh 3D cùng kiểu tạo trên máy (`web/assets/items.webp`); mọi thứ khác được vẽ bằng code (vector phẳng có viền mực, xem mục Đồ hoạ).
+Tên game, nhân vật (Ộp, Lửa, Bông, Bíp, Sao, Đào, Mochi, Cam), quái vật, boss, bản đồ và hình ảnh đều là bản gốc. Nhân vật dùng ảnh vẽ bằng Gemini theo kiểu 3D hoạt hình (`web/assets/heroes.webp`), icon vật phẩm là ảnh 3D cùng kiểu tạo trên máy (`web/assets/items.webp`), máy bay dội bom là ảnh vẽ bằng Gemini và dựng 3D bằng code (`web/assets/planes.webp`), boss, bom và gạch map rừng là ảnh vẽ bằng Gemini (`boss.webp`, `bombs.webp`, `jungle.webp`); mọi thứ khác được vẽ bằng code (vector phẳng có viền mực, xem mục Đồ hoạ).
 
 ## Chạy
 
@@ -36,11 +36,13 @@ Di chuyển: mũi tên hoặc WASD. Đặt bom: Space hoặc J (có găng thì b
 - Găng: bấm đặt bom lần nữa khi đứng trên quả bom thì ném nó đi theo hướng đang nhìn, bay qua tường, thùng, người, rơi xuống ô trống đầu tiên cách từ 3 ô trở đi; hết bom để đặt thì ném quả ngay trước mặt. Bom trên không không chặn ai và ngòi tạm dừng.
 - Bom kích nổ: bom đặt sau khi nhặt có ăng-ten đèn đỏ, bấm Shift/K (khi không bị nhốt) là nổ hết cùng lúc; không bấm thì tự nổ sau 10 giây. Bot cũng biết kích nổ khi vụ nổ không trúng mình hay đồng đội.
 - Trên HUD, các món giày, khiên, găng, bom kích nổ đang có hiện thành icon nhỏ cạnh tên.
-- Máy bay dội bom: ván bắt đầu được 40 giây thì có đợt đầu, sau đó cứ 30–45 giây một đợt (cả hai chế độ). Máy bay nhắm vào hàng hoặc cột của một người chơi bất kỳ: các ô sắp trúng bom hiện đỏ kèm dòng "Máy bay dội bom!" trong 2,5 giây, rồi máy bay bay ngang qua (mỗi ô 4 tick), thả bom dọc đường bay. Cả hàng hoặc cột cháy, cứ cách một ô lại cháy thêm hai ô hai bên. Lửa này xuyên tường (tường không vỡ), phá thùng và làm nổ bom nằm trên đường; quái cũng bị trúng. Bot biết tránh các ô sắp cháy.
+- Máy bay dội bom: ván bắt đầu được 40 giây thì có đợt đầu, sau đó cứ 30–45 giây một đợt (cả hai chế độ). Máy bay nhắm vào hàng hoặc cột của một người chơi bất kỳ: các ô sắp trúng bom hiện đỏ kèm dòng "Máy bay dội bom!" trong 2,5 giây, rồi máy bay bay ngang qua (mỗi ô 4 tick), thả bom dọc đường bay. Cả hàng hoặc cột cháy, cứ cách một ô lại cháy thêm hai ô hai bên. Lửa này xuyên tường (tường không vỡ), phá thùng và làm nổ bom nằm trên đường; quái cũng bị trúng. Bot biết tránh các ô sắp cháy. Mỗi đợt là một trong 15 máy bay, chọn ngẫu nhiên, ai trong phòng cũng thấy cùng một chiếc; chúng chỉ khác hình.
 
-Đối kháng (Đồng Cỏ Nắng, Hồ Băng, Xưởng Bánh Răng): mỗi người một phe hoặc chia đội. Còn một đội thì đội đó thắng; hết 4 phút là hoà.
+Mỗi người chọn một kiểu bom ở menu hoặc trong sảnh: cổ điển, cầu năng lượng, cầu sét, bom C4. Cả phòng thấy đúng kiểu bom của từng người; các kiểu chỉ khác hình, ngòi và tầm lửa như nhau. Bot dùng kiểu ngẫu nhiên.
 
-Đánh boss (Hang Núi Lửa, Cảng Băng Trôi): mọi người cùng phe, mỗi người 3 mạng, mất mạng thì 3 giây sau hồi sinh ở chỗ xuất phát. Chơi một mình cũng được. Ván dài 5 phút.
+Đối kháng (Đồng Cỏ Nắng, Hồ Băng, Xưởng Bánh Răng, Rừng Rậm): mỗi người một phe hoặc chia đội. Còn một đội thì đội đó thắng; hết 4 phút là hoà.
+
+Đánh boss (Hang Núi Lửa, Cảng Băng Trôi, Đền Rừng Cổ): mọi người cùng phe, mỗi người 3 mạng, mất mạng thì 3 giây sau hồi sinh ở chỗ xuất phát. Chơi một mình cũng được. Ván dài 5 phút.
 
 - Đợt 1 là quái: Thạch (lang thang), Nấm Gắt (đuổi theo người, biết né bom), Ong (nhanh, đổi hướng lung tung), Bọ Giáp (đỡ được 1 phát, đuổi theo người). Quái chặn đường bởi thùng và bom; đặt bom trước mặt thì nó quay đầu.
 - Dọn hết quái thì boss Rùa Hoả Sơn rơi xuống vòng đỏ. Boss to 2×2 ô, húc vỡ thùng, đi qua được bom, máu 10 + 3 × số người. Mỗi vụ nổ trúng boss trừ 1 máu. Chiêu của boss:
@@ -62,7 +64,7 @@ crates/server  axum: phục vụ web/, /ws, phòng chơi, bot, 60 tick/giây
 crates/client  WASM: vòng lặp game, vẽ Canvas, dự đoán phía client
 web/           index.html, main.js (menu, sảnh, WebSocket), style.css
 web/assets/    font JetBrains Mono (SIL OFL)
-art-direction/ PROMPTS-3D.md: prompt Gemini cho nhân vật, quái, boss kiểu 3D; cutout/: tạo trạng thái bằng mô hình trên máy và cắt ảnh nhân vật thành sprite; heroes/: ảnh trạng thái đã chọn; PROMPTS.md, ref/, build_atlas.py: bộ pixel cũ, game không còn dùng
+art-direction/ PROMPTS-3D.md: prompt Gemini cho nhân vật, quái, boss kiểu 3D; PROMPTS-PLANES.md, PROMPTS-BOSS.md, planes/, boss/, bombs/, jungle/: prompt và ảnh gốc của máy bay, boss, bom, gạch rừng; cutout/: tạo trạng thái bằng mô hình trên máy và cắt ảnh nhân vật thành sprite; heroes/: ảnh trạng thái đã chọn; PROMPTS.md, ref/, build_atlas.py: bộ pixel cũ, game không còn dùng
 ```
 
 ## Đồ hoạ
@@ -73,12 +75,15 @@ Mọi thứ được vẽ bằng path trên Canvas 2D từ Rust, theo kiểu min
 - `heroes.rs`: 8 nhân vật chibi, mỗi con có dáng nhìn trước, nhìn nghiêng thật (lật ngang cho hướng phải) và nhìn sau. Tay chân tách rời và vung theo bước, người co giãn mỗi bước chân, đầu, đuôi, tai, khăn đung đưa trễ nhịp, mắt to có đốm sáng, mỗi bộ phận có mảng tối tạo khối. Vài con có dáng đi riêng: cánh cụt lạch bạch, robot đi cứng, thỏ nảy, chuột lang thong thả và mắt lim dim. Các trạng thái: đứng thở, đi bộ, đặt bom, bị nhốt (mắt tròn, giơ tay, giọt mồ hôi), ăn mừng, choáng, bẹp, hồn ma. Trong console, `document.body.append(blastBuddies.heroSheet())` hiện một bảng mọi nhân vật ở mọi tư thế, tiện soát hình.
 - Ảnh nhân vật: khi trang nạp được `web/assets/heroes.webp`, nhân vật được vẽ từ ảnh thay cho bản vector (bản vector vẫn là dự phòng). Mỗi con có 6 ảnh: nhìn trước, nghiêng (quay trái, lật ngang khi đi sang phải), quay lưng, bị nhốt, ăn mừng, choáng; đi bộ được diễn bằng nhún, co giãn và lắc lư. Vị trí từng ảnh trong sheet nằm ở `hero_art.rs`, do script sinh ra. Ảnh nhìn trước lấy từ ảnh 4×2 vẽ bằng Gemini (bước 0 của `art-direction/PROMPTS-3D.md`, thứ tự Ộp, Lửa, Bông, Bíp / Sao, Đào, Mochi, Cam); 5 trạng thái còn lại tạo ngay trên máy bằng FLUX.2 Klein 4B (bản 8-bit ở `~/models/flux2-klein-4b-q8`), sửa từ ảnh nhìn trước, khoảng 1 phút một ảnh; ảnh đã chọn nằm ở `art-direction/heroes/`. Làm lại: `cvpy art-direction/cutout/hero_atlas.py refs ẢNH.png` (ảnh tham khảo), `~/.local/share/uv/tools/mflux/bin/python art-direction/cutout/gen_states.py` (tạo ảnh vào `art-direction/build/gen/out/`), chép ảnh ưng ý thành `art-direction/heroes/<số>_<trạng thái>.png`, rồi `cvpy art-direction/cutout/hero_atlas.py build ẢNH.png` và `scripts/build-web.sh`. Script dùng Vision của macOS để tách nhân vật và tự xoá nền caro mà Gemini vẽ thay cho nền trong suốt.
 - Icon vật phẩm: khi trang nạp được `web/assets/items.webp`, huy hiệu vật phẩm trên sân và các chỉ số trên HUD dùng ảnh này thay cho icon vector (bom có dấu cộng, cầu vồng, tia sét, kim chỉ, cầu vồng có sao, giày, khiên bong bóng, găng, nút kích nổ). Ảnh tạo bằng FLUX.2 Klein 4B từ chữ: `~/.local/share/uv/tools/mflux/bin/python art-direction/cutout/gen_items.py` (3 ảnh mỗi loại vào `art-direction/build/gen/items/`), chép ảnh ưng ý thành `art-direction/items/<bomb|range|speed|needle|max|kick|shield|glove|remote>.png`, rồi `cvpy art-direction/cutout/item_atlas.py` (ghi `items.webp` và `item_art.rs`) và `scripts/build-web.sh`.
+- Máy bay dội bom: khi trang nạp được `web/assets/planes.webp`, mỗi đợt dội bom dùng một trong 15 ảnh máy bay nhìn từ trên xuống, xoay theo hướng bay; cánh quạt quay, lửa phụt và nhịp vỗ cánh do `planes.rs` vẽ thêm (bản vector vẫn là dự phòng). 12 chiếc vẽ bằng Gemini (`art-direction/PROMPTS-PLANES.md`); Cà Rốt, Bọ Rùa, Dưa Hấu dựng 3D bằng code trong `art-direction/cutout/render_planes.py`. Làm lại: `python3 art-direction/cutout/render_planes.py` (chỉ khi sửa ba chiếc đó), `python3 art-direction/cutout/gemini_atlas.py planes` (ghi `planes.webp` và `plane_art.rs`; cần numpy, Pillow, chạy được trên mọi máy), rồi `scripts/build-web.sh`. Bỏ một chiếc: xoá dòng của nó trong `PLANES` ở `gemini_atlas.py planes`. Trong console, `document.body.append(blastBuddies.planeSheet())` hiện bảng mọi máy bay.
 - `monsters.rs`: quái và boss cùng phong cách với nhân vật, có dáng đi, nhìn nghiêng, nhìn sau, nháy trắng khi trúng đòn và tan thành khói khi chết. Boss là con rùa cõng núi lửa đang bốc khói, có tư thế riêng cho từng chiêu: gồng dậm, núi lửa phun, rụt mai xoay, gầm, choáng, rơi xuống. `document.body.append(blastBuddies.monsterSheet())` hiện bảng mọi quái ở mọi tư thế.
-- `render.rs`: sân 23×15 ô (mỗi ô 48 px) đặt trên bệ. Có 4 theme:
+- Boss, bom, gạch rừng: ảnh vẽ bằng Gemini (`art-direction/PROMPTS-BOSS.md`), cắt bằng `python3 art-direction/cutout/gemini_atlas.py boss bombs jungle`. `sprites.rs` giữ các sheet, trang nạp chúng theo danh sách `sheets` trong catalog; thiếu sheet nào thì phần đó vẽ bằng vector như cũ. Boss có 9 tư thế (trước, nghiêng, sau, gầm, dậm, choáng, hai góc mai đóng, gục); khói, dung nham bắn, sao choáng và nhịp đi do `monsters.rs` vẽ thêm. Tia lửa, quầng sáng, tia sét và đèn nháy của bom do `bombs.rs` vẽ thêm.
+- `render.rs`: sân 23×15 ô (mỗi ô 48 px) đặt trên bệ. Có 5 theme:
   - đồng cỏ: bụi cây và thùng gỗ;
   - băng: khối băng và hộp quà;
   - xưởng: tủ máy và thùng các-tông;
-  - núi lửa: đá bazan có vết nứt dung nham và thùng quặng.
+  - núi lửa: đá bazan có vết nứt dung nham và thùng quặng;
+  - rừng: gạch đền phủ rêu, thùng tre, dương xỉ, hoa và nấm trên sàn.
 
   Ngoài ra còn bom, vụ nổ là tia laser cầu vồng nằm trên sàn (quầng sáng đổi màu, 6 dải màu, lõi trắng nhấp nháy; không có ngọn lửa), nền huy hiệu item màu đậm, bong bóng và HUD. Chế độ đánh boss có thêm thanh máu boss, số quái còn lại, tim mạng sống, đồng hồ hồi sinh, ô cảnh báo chiêu boss và bom dung nham rơi từ trên xuống.
 

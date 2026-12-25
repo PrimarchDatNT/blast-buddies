@@ -1,0 +1,131 @@
+//! The planes that fly the air raids, seen from above with the nose toward
+//! +x: generated art with the propellers, flames and wing beats drawn here
+//! (plane_art.rs says where), or one vector plane until the art has loaded.
+
+use bb_sim::State;
+use web_sys::CanvasRenderingContext2d;
+
+use crate::plane_art::PLANES;
+use crate::sprites::{self, Sheet};
+use crate::style::*;
+
+/// Side of the square a plane is drawn in, in px.
+const SIZE: f64 = 122.0;
+const VECTOR_SCALE: f64 = 1.25;
+/// Outline width of the vector plane.
+const LW: f64 = 2.6;
+const SHADOW_ALPHA: f64 = 0.24;
+
+/// Which plane flies the raid under way. The wait for the next raid is drawn
+/// at random when a raid starts and stands still until it is over, so it picks
+/// the same plane for everyone in the room without being sent.
+pub fn flying(st: &State) -> usize {
+    st.raid_in as usize % PLANES.len()
+}
+
+fn sprite(ctx: &CanvasRenderingContext2d, n: usize, silhouette: bool) {
+    sprites::draw(ctx, Sheet::Planes, n, silhouette, (-SIZE / 2.0, -SIZE / 2.0, SIZE, SIZE));
+}
+
+/// The shadow of plane `n` on the floor.
+pub fn draw_shadow(ctx: &CanvasRenderingContext2d, n: usize) {
+    ctx.save();
+    if sprites::loaded(Sheet::Planes) {
+        ctx.set_global_alpha(SHADOW_ALPHA);
+        sprite(ctx, n, true);
+    } else {
+        let _ = ctx.scale(VECTOR_SCALE, VECTOR_SCALE);
+        plane_shape(ctx, |ctx| {
+            ctx.set_fill_style_str("rgba(42,37,33,0.22)");
+            ctx.fill();
+        });
+    }
+    ctx.restore();
+}
+
+/// Plane `n`, its propellers turning, jets burning and wings beating.
+pub fn draw_plane(ctx: &CanvasRenderingContext2d, n: usize, time: f64) {
+    ctx.save();
+    if sprites::loaded(Sheet::Planes) {
+        let plane = &PLANES[n];
+        // engines go under the plane: hubs and nozzles cover their roots
+        for &(x, y, r) in plane.jets {
+            flame(ctx, x * SIZE, y * SIZE, r * SIZE, time);
+        }
+        for &(x, y, r) in plane.props {
+            propeller(ctx, x * SIZE, y * SIZE, r * SIZE, time);
+        }
+        let beat = 1.0 - plane.flap * (0.5 + 0.5 * (time / 70.0).sin());
+        let _ = ctx.scale(1.0, beat);
+        sprite(ctx, n, false);
+    } else {
+        let _ = ctx.scale(VECTOR_SCALE, VECTOR_SCALE);
+        draw_vector(ctx, time);
+    }
+    ctx.restore();
+}
+
+/// A propeller seen edge on, blades reaching `r` either side of its hub.
+fn propeller(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, time: f64) {
+    oval(ctx, x, y, 3.6, r, 0.0);
+    ctx.set_fill_style_str("rgba(255,255,255,0.6)");
+    ctx.fill();
+    ctx.set_stroke_style_str("rgba(42,37,33,0.35)");
+    ctx.set_line_width(1.0);
+    ctx.stroke();
+    let tip = (time / 25.0).sin() * r * 0.94;
+    ctx.set_line_cap("round");
+    line(ctx, (x, y - tip), (x, y + tip), 4.0, INK);
+}
+
+/// A flickering flame blowing back from an exhaust of half width `r`.
+fn flame(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, time: f64) {
+    let flicker = 1.0 + 0.16 * (time / 31.0).sin() + 0.10 * (time / 17.0).sin();
+    for (color, w, len) in [("#ff7a1a", 1.0, 4.4), ("#ffc93d", 0.68, 3.1), ("#fffbe0", 0.38, 1.9)] {
+        let tail = x - r * len * flicker;
+        ctx.begin_path();
+        ctx.move_to(x, y - r * w);
+        ctx.quadratic_curve_to((x + tail) / 2.0, y - r * w * 1.15, tail, y);
+        ctx.quadratic_curve_to((x + tail) / 2.0, y + r * w * 1.15, x, y + r * w);
+        ctx.close_path();
+        ctx.set_fill_style_str(color);
+        ctx.fill();
+    }
+}
+
+/// Calls `paint` on each part of a plane seen from above, nose toward +x,
+/// back to front: wings, tail, body.
+fn plane_shape(ctx: &CanvasRenderingContext2d, paint: impl Fn(&CanvasRenderingContext2d)) {
+    poly(ctx, &[(-7.0, -36.0), (3.0, -36.0), (11.0, -8.0), (11.0, 8.0), (3.0, 36.0), (-7.0, 36.0)]);
+    paint(ctx);
+    poly(ctx, &[(-36.0, -15.0), (-29.0, -15.0), (-24.0, -4.0), (-24.0, 4.0), (-29.0, 15.0), (-36.0, 15.0)]);
+    paint(ctx);
+    rrect(ctx, -38.0, -9.0, 74.0, 18.0, 9.0);
+    paint(ctx);
+}
+
+/// A chubby cartoon plane seen from above, nose toward +x.
+fn draw_vector(ctx: &CanvasRenderingContext2d, time: f64) {
+    let parts = std::cell::Cell::new(0);
+    plane_shape(ctx, |ctx| {
+        let fill = match parts.get() {
+            0 => "#ffcf3d",
+            1 => "#ffcf3d",
+            _ => "#ef4b3c",
+        };
+        parts.set(parts.get() + 1);
+        inked(ctx, fill, LW);
+    });
+    // stripes on the wings, a white band and the cockpit
+    for b in [-24.0, 24.0] {
+        line(ctx, (b * 0.09 - 2.0, b), (b * 0.09 + 8.0, b), 3.0, PAPER);
+    }
+    ctx.set_fill_style_str(PAPER);
+    ctx.fill_rect(-20.0, -8.0, 5.0, 16.0);
+    oval(ctx, 14.0, 0.0, 8.0, 5.5, 0.0);
+    inked(ctx, "#7fd0ff", 1.6);
+    blob(ctx, "rgba(255,255,255,0.8)", 12.0, -2.0, 3.0, 1.6);
+    propeller(ctx, 39.0, 0.0, 15.0, time);
+    circle(ctx, 38.0, 0.0, 4.0);
+    inked(ctx, CHARCOAL, 1.4);
+}

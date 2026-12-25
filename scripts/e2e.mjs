@@ -49,6 +49,8 @@ const newPage = async () => {
   const page = await newPage();
   await shot(page, '1-menu');
   await page.fill('#name', 'Tester');
+  await page.click('#skins button:nth-child(3)');
+  check(await page.evaluate(() => JSON.parse(localStorage.getItem('blast-buddies')).skin === 2), 'menu: the picked bomb is remembered');
   await page.click('#play-offline');
   await waitPlaying(page);
   const before = (await state(page)).players[0];
@@ -109,12 +111,24 @@ const newPage = async () => {
   await a.click('#add-bot');
   await sleep(200);
   check((await a.locator('#slots li').count()) === 3, 'online: lobby shows 2 players + 1 bot');
+  await b.selectOption('#my-skin', '3');
+  check(await b.evaluate(() => document.querySelector('#skins .on').textContent === 'Bom C4'), 'online: the menu follows the bomb picked in the lobby');
+  // Bình drops out of the room and comes back: a new slot on the server
+  await b.evaluate(() => document.querySelector('#disconnect').click());
+  await b.waitForSelector('#menu:not([hidden])');
+  await b.click('#connect');
+  await b.waitForSelector('#room-list li.clickable');
+  await b.click('#room-list li.clickable');
+  await b.waitForSelector('#lobby:not([hidden])');
+  await sleep(200);
   await shot(a, '3-lobby');
   await a.click('#start');
   await waitPlaying(a);
   await waitPlaying(b);
 
   const meA = (await state(a)).me;
+  const meB = (await state(b)).me;
+  check((await state(a)).players[meB].skin === 3, 'online: An sees the bombs Bình picked, after a reconnect too');
   const start = (await state(a)).players[meA];
   await hold(a, 'ArrowDown', 400);
   await sleep(400);

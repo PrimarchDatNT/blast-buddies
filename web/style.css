@@ -46,6 +46,9 @@ button.ghost:active { transform: none; }
 .card button { margin-top: auto; }
 .card .row label, .card label.row { justify-content: space-between; width: 100%; }
 .heroes { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
+.skins { grid-template-columns: repeat(4, 1fr); }
+.skins .hero { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 5px; }
+.skins .hero .portrait { margin: 0; }
 .hero { padding: 8px 2px 6px; border-radius: 12px; font-size: 12px; text-align: center; }
 .hero .portrait { display: block; margin: 0 auto 4px; }
 .hero.on { background: var(--green); }

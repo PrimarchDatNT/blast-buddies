@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::Duration;
 
 use bb_proto::{C2S, MAX_NAME, MAX_ROOM_NAME, PROTOCOL, RoomSummary, RoomView, S2C, SlotView, encode};
-use bb_sim::{HEROES, Input, MAX_PLAYERS, Mode, PlayerSpec, State, TEAMS, TICK_HZ, ai, maps};
+use bb_sim::{BOMB_SKINS, HEROES, Input, MAX_PLAYERS, Mode, PlayerSpec, State, TEAMS, TICK_HZ, ai, maps};
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 
@@ -38,6 +38,7 @@ struct Slot {
     client: Option<ClientId>,
     name: String,
     hero: u8,
+    skin: u8,
     team: u8,
     brain: Option<ai::Brain>,
     queue: VecDeque<(u32, Input)>,
@@ -55,6 +56,7 @@ impl Slot {
             client,
             name,
             hero,
+            skin: 0,
             team,
             brain: None,
             queue: VecDeque::new(),
@@ -86,7 +88,7 @@ impl Room {
             slots: self
                 .slots
                 .iter()
-                .map(|s| SlotView { name: s.name.clone(), hero: s.hero, team: s.team, client: s.client.unwrap_or(0) })
+                .map(|s| SlotView { name: s.name.clone(), hero: s.hero, skin: s.skin, team: s.team, client: s.client.unwrap_or(0) })
                 .collect(),
         }
     }
@@ -274,6 +276,11 @@ impl Hub {
                     s.hero = hero % HEROES.len() as u8;
                 }
             }
+            C2S::SetSkin { skin } => {
+                if let Some(s) = room.slot_of(id) {
+                    s.skin = skin % BOMB_SKINS.len() as u8;
+                }
+            }
             C2S::SetTeam { team } => {
                 if let Some(s) = room.slot_of(id) {
                     s.team = team % TEAMS;
@@ -286,7 +293,9 @@ impl Hub {
                 }
                 let hero = (seed % HEROES.len() as u64) as u8;
                 let team = room.free_team();
-                room.slots.push(Slot::new(None, format!("Bot {}", HEROES[hero as usize]), hero, team));
+                let mut bot = Slot::new(None, format!("Bot {}", HEROES[hero as usize]), hero, team);
+                bot.skin = ((seed >> 8) % BOMB_SKINS.len() as u64) as u8;
+                room.slots.push(bot);
             }
             C2S::RemoveSlot { slot } if is_host => {
                 let k = slot as usize;
@@ -313,7 +322,7 @@ impl Hub {
                         return self.error(id, "Mọi người đang cùng một đội: đổi đội cho ai đó.");
                     }
                 }
-                let specs: Vec<PlayerSpec> = room.slots.iter().map(|s| PlayerSpec { team: s.team, hero: s.hero }).collect();
+                let specs: Vec<PlayerSpec> = room.slots.iter().map(|s| PlayerSpec { team: s.team, hero: s.hero, skin: s.skin }).collect();
                 let state = bb_sim::new_game(room.map, seed, &specs);
                 let names: Vec<String> = room.slots.iter().map(|s| s.name.clone()).collect();
                 for (k, s) in room.slots.iter_mut().enumerate() {
@@ -486,18 +495,20 @@ mod tests {
         say(&mut hub, &a, C2S::AddBot);
         say(&mut hub, &a, C2S::AddBot);
         say(&mut hub, &b, C2S::SetHero { hero: 3 });
+        say(&mut hub, &b, C2S::SetSkin { skin: 2 });
         // Only the host may start.
         say(&mut hub, &b, C2S::Start);
         assert!(hub.room_of(1).unwrap().game.is_none());
         say(&mut hub, &a, C2S::Start);
         assert!(hub.room_of(1).unwrap().game.is_some());
         let start = a.drain().into_iter().find_map(|m| match m {
-            S2C::GameStart { you, names, .. } => Some((you, names)),
+            S2C::GameStart { you, names, state } => Some((you, names, state)),
             _ => None,
         });
-        let (you, names) = start.expect("the host gets GameStart");
+        let (you, names, state) = start.expect("the host gets GameStart");
         assert_eq!(you, 0);
         assert_eq!(names.len(), 4);
+        assert_eq!((state.players[1].hero, state.players[1].skin), (3, 2), "everyone sees the bombs Bình picked");
         assert_eq!(names[..2], ["An".to_string(), "Bình".to_string()]);
         assert!(names[2].starts_with("Bot "));
         b.drain();

@@ -1,7 +1,7 @@
 //! Canvas drawing of a game state, seen from above at a slant: the floor
 //! is the simulation's square grid, and blocks, bombs and heroes stand up
-//! from it showing their top and front. Everything is vector shapes with
-//! ink outlines, no images.
+//! from it showing their top and front. Vector shapes with ink outlines, and
+//! generated art (sprites.rs) where there is some.
 //!
 //! Coordinates are game pixels (GAME_W × GAME_H); `draw` scales them to the
 //! canvas, whose backing store follows its on-screen size.
@@ -18,9 +18,13 @@ use bb_sim::{
 use wasm_bindgen::JsCast;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement};
 
+use crate::bombs::{Look, draw_bomb};
 use crate::heroes::{self, Arms, Eyes, Pose};
 use crate::item_art;
 use crate::monsters;
+use crate::plane_art::PLANES;
+use crate::planes;
+use crate::sprites::{self, Sheet};
 use crate::style::*;
 
 /// Size of a floor tile.
@@ -264,8 +268,8 @@ struct Theme {
     decor: &'static str,
 }
 
-/// In `bb_sim::maps` theme order: meadow, frost, workshop, lava.
-const THEMES: [Theme; 4] = [
+/// In `bb_sim::maps` theme order: meadow, frost, workshop, lava, jungle.
+const THEMES: [Theme; 5] = [
     Theme {
         floor: ["#c0ea8c", "#b1e077"],
         seam: "#98ce64",
@@ -306,7 +310,36 @@ const THEMES: [Theme; 4] = [
         trim: "#563321",
         decor: "#e63f0e",
     },
+    Theme {
+        floor: ["#86bf5e", "#78b152"],
+        seam: "#649c42",
+        side: "#7a5a34",
+        halo: "#3f8f4f",
+        wall: ["#a9b39a", "#7c886f", "#4f5b46"],
+        crate_: ["#f2c14e", "#cf9330", "#8f5f1e"],
+        trim: "#7a4a1c",
+        decor: "#3f7d2f",
+    },
 ];
+/// The jungle: its blocks and plants are generated art. As vectors they are
+/// the meadow's, in jungle colours.
+const JUNGLE: usize = 4;
+
+/// Cells of the jungle sheet: three walls, two crates, then floor plants.
+const JUNGLE_CRATES: usize = 3;
+const JUNGLE_PLANTS: usize = 5;
+
+/// A generated block over cells x0..x1 × y0..y1, `h` tall, like `block`.
+fn art_block(ctx: &CanvasRenderingContext2d, n: usize, (x0, y0, x1, y1): (f64, f64, f64, f64), h: f64) {
+    let (l, top, w, tall) = (OX + x0 * T, OY + y0 * T - h, (x1 - x0) * T, (y1 - y0) * T + h);
+    // its body is the middle 3/4 of the cell; moss and vines hang over
+    sprites::draw(ctx, Sheet::Jungle, n, false, (l - w / 6.0, top - tall / 6.0, w * 4.0 / 3.0, tall * 4.0 / 3.0));
+}
+
+/// The theme whose vector shapes stand in for `kind`.
+fn vector_kind(kind: usize) -> usize {
+    if kind == JUNGLE { 0 } else { kind }
+}
 
 // ---------------------------------------------------------------- shapes
 
@@ -507,7 +540,6 @@ fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, s: f64
 
 /// Height of a raiding plane above the floor, in px.
 const PLANE_Z: f64 = 74.0;
-const PLANE_SCALE: f64 = 1.25;
 
 /// The plane of an air raid and the bombs falling from it.
 fn draw_raid(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
@@ -525,7 +557,7 @@ fn draw_raid(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
             oval(ctx, x, y + BOMB_DROP, 6.0 + 5.0 * f, 3.0 + 2.5 * f, 0.0);
             ctx.set_fill_style_str(SHADOW);
             ctx.fill();
-            draw_bomb(ctx, x, y + BOMB_DROP - PLANE_Z * (1.0 - f * f), 9.0, time, true, k as f64, false);
+            draw_bomb(ctx, Look::Aerial, x, y + BOMB_DROP - PLANE_Z * (1.0 - f * f), 9.0, time, true, k as f64);
         }
     }
     let s = r.plane();
@@ -540,64 +572,17 @@ fn draw_raid(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
         (true, false) => FRAC_PI_2,
         (true, true) => -FRAC_PI_2,
     };
+    let n = planes::flying(st);
     ctx.save();
     let _ = ctx.translate(x + 6.0, y + 4.0);
     let _ = ctx.rotate(angle);
-    let _ = ctx.scale(PLANE_SCALE, PLANE_SCALE);
-    plane_shape(ctx, |ctx| {
-        ctx.set_fill_style_str("rgba(42,37,33,0.22)");
-        ctx.fill();
-    });
+    planes::draw_shadow(ctx, n);
     ctx.restore();
     ctx.save();
     let _ = ctx.translate(x, y - PLANE_Z + (time / 160.0).sin() * 2.5);
     let _ = ctx.rotate(angle);
-    let _ = ctx.scale(PLANE_SCALE, PLANE_SCALE);
-    draw_plane(ctx, time);
+    planes::draw_plane(ctx, n, time);
     ctx.restore();
-}
-
-/// Calls `paint` on each part of a plane seen from above, nose toward +x,
-/// back to front: wings, tail, body.
-fn plane_shape(ctx: &CanvasRenderingContext2d, paint: impl Fn(&CanvasRenderingContext2d)) {
-    poly(ctx, &[(-7.0, -36.0), (3.0, -36.0), (11.0, -8.0), (11.0, 8.0), (3.0, 36.0), (-7.0, 36.0)]);
-    paint(ctx);
-    poly(ctx, &[(-36.0, -15.0), (-29.0, -15.0), (-24.0, -4.0), (-24.0, 4.0), (-29.0, 15.0), (-36.0, 15.0)]);
-    paint(ctx);
-    rrect(ctx, -38.0, -9.0, 74.0, 18.0, 9.0);
-    paint(ctx);
-}
-
-/// A chubby cartoon plane seen from above, nose toward +x.
-fn draw_plane(ctx: &CanvasRenderingContext2d, time: f64) {
-    let parts = std::cell::Cell::new(0);
-    plane_shape(ctx, |ctx| {
-        let fill = match parts.get() {
-            0 => "#ffcf3d",
-            1 => "#ffcf3d",
-            _ => "#ef4b3c",
-        };
-        parts.set(parts.get() + 1);
-        inked(ctx, fill, LW);
-    });
-    // stripes on the wings, a white band and the cockpit
-    for b in [-24.0, 24.0] {
-        line(ctx, (b * 0.09 - 2.0, b), (b * 0.09 + 8.0, b), 3.0, PAPER);
-    }
-    ctx.set_fill_style_str(PAPER);
-    ctx.fill_rect(-20.0, -8.0, 5.0, 16.0);
-    oval(ctx, 14.0, 0.0, 8.0, 5.5, 0.0);
-    inked(ctx, "#7fd0ff", 1.6);
-    blob(ctx, "rgba(255,255,255,0.8)", 12.0, -2.0, 3.0, 1.6);
-    // a spinning propeller
-    oval(ctx, 39.0, 0.0, 3.0, 15.0, 0.0);
-    ctx.set_fill_style_str("rgba(255,255,255,0.45)");
-    ctx.fill();
-    let spin = time / 25.0;
-    let tip = spin.sin() * 14.0;
-    line(ctx, (39.0, -tip), (39.0, tip), 3.2, INK);
-    circle(ctx, 38.0, 0.0, 4.0);
-    inked(ctx, CHARCOAL, 1.4);
 }
 
 /// Peak height of a thrown bomb, in px.
@@ -691,48 +676,6 @@ fn bubble(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, t: f64) {
     blob(ctx, "rgba(255,255,255,0.95)", x + r * 0.45, y + r * 0.3, 2.0, 2.0);
 }
 
-/// A bomb resting on (x, y); a `lava` one is the boss's.
-#[allow(clippy::too_many_arguments)]
-fn draw_bomb(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, time: f64, hurry: bool, seed: f64, lava: bool) {
-    let cy = y - r - 1.0;
-    let flash = hurry && (time / 90.0) as i64 % 2 == 0;
-    let cap = (x + r * 0.22, cy - r - 1.0);
-    let end = (cap.0 + 7.5, cap.1 - 6.5);
-    ctx.set_line_cap("round");
-    ctx.begin_path();
-    ctx.move_to(cap.0, cap.1);
-    ctx.quadratic_curve_to(cap.0 + 1.0, cap.1 - 7.0, end.0, end.1);
-    ctx.set_stroke_style_str(INK);
-    ctx.set_line_width(2.0 + LW * 2.0);
-    ctx.stroke();
-    ctx.set_stroke_style_str("#d9a86a");
-    ctx.set_line_width(2.0);
-    ctx.stroke();
-    circle(ctx, x, cy, r);
-    inked(ctx, if flash { RED_D } else if lava { "#5a2a22" } else { CHARCOAL }, LW);
-    if lava {
-        // glowing cracks
-        ctx.begin_path();
-        ctx.move_to(x - r * 0.6, cy + r * 0.1);
-        ctx.line_to(x - r * 0.15, cy + r * 0.3);
-        ctx.line_to(x + r * 0.1, cy - r * 0.1);
-        ctx.line_to(x + r * 0.6, cy + r * 0.2);
-        ctx.move_to(x - r * 0.15, cy + r * 0.3);
-        ctx.line_to(x - r * 0.05, cy + r * 0.75);
-        ctx.set_stroke_style_str(if (time / 120.0 + seed).sin() > 0.0 { "#ff8a3a" } else { GOLD });
-        ctx.set_line_width(2.0);
-        ctx.stroke();
-    }
-    oval(ctx, x - r * 0.38, cy - r * 0.38, r * 0.3, r * 0.19, -0.7);
-    ctx.set_fill_style_str("rgba(255,255,255,0.5)");
-    ctx.fill();
-    rrect(ctx, cap.0 - 3.2, cap.1 - 1.5, 6.4, 4.6, 1.5);
-    inked(ctx, "#8a8178", 1.4);
-    let s = 4.2 + (time / 45.0 + seed).sin() * 1.3;
-    star(ctx, end.0, end.1, s + 1.6, 7, ORANGE, 0.0);
-    star(ctx, end.0, end.1, s * 0.6, 5, "#fff4cf", 0.0);
-}
-
 // ---------------------------------------------------------------- arena
 
 fn draw_backdrop(ctx: &CanvasRenderingContext2d) {
@@ -819,7 +762,14 @@ fn draw_decor(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
         let (tx, ty) = cell_grid(c);
         let (gx, gy) = (tx as f64 + 0.3 + (r % 40) as f64 / 100.0, ty as f64 + 0.3 + ((r >> 8) % 40) as f64 / 100.0);
         let (x, y) = pos(gx, gy);
-        match (kind, r % 9) {
+        if kind == JUNGLE && sprites::loaded(Sheet::Jungle) {
+            if r.is_multiple_of(7) {
+                let side = 24.0;
+                sprites::draw(ctx, Sheet::Jungle, JUNGLE_PLANTS + (r / 7) as usize % 4, false, (x - side / 2.0, y - side / 2.0, side, side));
+            }
+            continue;
+        }
+        match (vector_kind(kind), r % 9) {
             (0, 0 | 1) => {
                 ctx.begin_path();
                 for (dx, tip) in [(-2.6, -3.2), (0.0, -0.4), (2.6, 2.6)] {
@@ -883,10 +833,14 @@ fn draw_wall(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize, c: usize) 
     let (tx, ty) = cell_grid(c);
     let (x0, y0) = (tx as f64 + 0.02, ty as f64 + 0.02);
     let (x1, y1) = (tx as f64 + 0.98, ty as f64 + 0.98);
+    let r = cell_hash(c, 11);
+    if kind == JUNGLE && sprites::loaded(Sheet::Jungle) {
+        // mostly carved stone, some overgrown, a few with a face
+        return art_block(ctx, [0, 0, 0, 1, 1, 2][r as usize % 6], (x0, y0, x1, y1), WALL_H);
+    }
     block(ctx, (x0, y0, x1, y1), 0.0, WALL_H, [th.wall[0], th.wall[1]]);
     let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-    let r = cell_hash(c, 11);
-    match kind {
+    match vector_kind(kind) {
         0 => {
             // leaves on the hedge
             let o = (r % 3) as f64 * 0.06;
@@ -993,9 +947,12 @@ fn draw_crate(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize, c: usize,
     if h < 1.0 {
         return;
     }
+    if kind == JUNGLE && sprites::loaded(Sheet::Jungle) {
+        return art_block(ctx, JUNGLE_CRATES + cell_hash(c, 7) as usize % 2, (x0, y0, x1, y1), h);
+    }
     block(ctx, (x0, y0, x1, y1), 0.0, h, [th.crate_[0], th.crate_[1]]);
     let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-    match kind {
+    match vector_kind(kind) {
         0 => {
             // planks: a seam across the front, two across the lid, a brace
             ctx.begin_path();
@@ -1317,7 +1274,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, v: &Vie
                 }
                 let hurry = b.fuse < 45;
                 let r = 12.0 * (1.0 + (v.time / if hurry { 60.0 } else { 150.0 }).sin() * if hurry { 0.08 } else { 0.04 });
-                let lava = b.owner == BOSS_OWNER;
+                let look = if b.owner == BOSS_OWNER { Look::Lava } else { Look::Skin(st.players[b.owner as usize].skin) };
                 let fall = fx.falling(b.id, v.time);
                 if fall > 0.0 {
                     // a target ring where it will land
@@ -1327,7 +1284,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, v: &Vie
                     ctx.stroke();
                 }
                 let by = y + BOMB_DROP - fall * fall * DROP_HEIGHT;
-                draw_bomb(ctx, x, by, r, v.time, hurry, b.id as f64, lava);
+                draw_bomb(ctx, look, x, by, r, v.time, hurry, b.id as f64);
                 if b.remote {
                     antenna(ctx, x, by - r - 1.0, r, v.time);
                 }
@@ -1945,6 +1902,14 @@ pub fn draw_portrait(ctx: &CanvasRenderingContext2d, hero: usize, size: f64, sca
     heroes::portrait(ctx, hero, size / 2.0, size / 2.0, size);
 }
 
+/// A bomb for the page's menus, on a canvas of its own.
+pub fn draw_bomb_portrait(ctx: &CanvasRenderingContext2d, skin: usize, size: f64, scale: f64) {
+    let _ = ctx.set_transform(scale, 0.0, 0.0, scale, 0.0, 0.0);
+    ctx.clear_rect(0.0, 0.0, size, size);
+    ctx.set_line_join("round");
+    draw_bomb(ctx, Look::Skin(skin as u8), size / 2.0, size * 0.95, size * 0.3, 0.0, false, 0.0);
+}
+
 const BEAST_CELL: (f64, f64) = (135.0, 80.0);
 const BOSS_ROW: f64 = 165.0;
 const BEAST_COLUMNS: [&str; 8] = ["trước", "bước", "nghiêng", "bước", "sau", "trúng đòn", "tan 30%", "tan 70%"];
@@ -2035,5 +2000,29 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
             blob(ctx, SHADOW, x, y - 18.0, 54.0, 18.0);
             monsters::draw_monster(ctx, &m, x, y, time);
         }
+    }
+}
+
+const PLANE_CELL: (f64, f64) = (176.0, 185.0);
+const PLANE_COLUMNS: usize = 5;
+/// Size of the plane sheet in CSS pixels.
+pub const PLANE_SHEET: (f64, f64) =
+    (PLANE_CELL.0 * PLANE_COLUMNS as f64, PLANE_CELL.1 * PLANES.len().div_ceil(PLANE_COLUMNS) as f64);
+
+/// Every air raid plane over its shadow, for checking the art.
+pub fn draw_plane_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64) {
+    let _ = ctx.set_transform(scale, 0.0, 0.0, scale, 0.0, 0.0);
+    ctx.set_line_join("round");
+    rect(ctx, GREEN, 0.0, 0.0, PLANE_SHEET.0, PLANE_SHEET.1);
+    let (cw, ch) = PLANE_CELL;
+    for (n, plane) in PLANES.iter().enumerate() {
+        let (x, y) = (((n % PLANE_COLUMNS) as f64 + 0.5) * cw, ((n / PLANE_COLUMNS) as f64 + 0.44) * ch);
+        ctx.save();
+        let _ = ctx.translate(x + 6.0, y + 16.0);
+        planes::draw_shadow(ctx, n);
+        let _ = ctx.translate(-6.0, -16.0);
+        planes::draw_plane(ctx, n, time);
+        ctx.restore();
+        ink_text(ctx, &format!("{}. {}", n + 1, plane.name), (x, y + ch * 0.44), 11.0, 700, INK, "center");
     }
 }
