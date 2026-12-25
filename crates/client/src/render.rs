@@ -6,8 +6,9 @@
 //! Coordinates are game pixels (GAME_W × GAME_H); `draw` scales them to the
 //! canvas, whose backing store follows its on-screen size.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::rc::Rc;
 
 use bb_sim::monsters::{STOMP_TICKS, stomp_cells};
 use bb_sim::raid::{RAID_FALL, RAID_WARN};
@@ -16,6 +17,7 @@ use bb_sim::{
     ROUND_TICKS, Raid, State, THROW_TICKS, TICK_HZ, TILE, TRAP_TICKS, Tile, W,
 };
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement};
 
 use crate::bombs::{Look, draw_bomb};
@@ -72,55 +74,103 @@ pub struct View<'a> {
 pub struct Layer {
     canvas: HtmlCanvasElement,
     ctx: CanvasRenderingContext2d,
+    /// Set when the browser hands the canvas back empty, after its graphics
+    /// process died.
+    wiped: Rc<Cell<bool>>,
 }
 
 impl Layer {
     fn new(doc: &web_sys::Document) -> Option<Layer> {
         let canvas: HtmlCanvasElement = doc.create_element("canvas").ok()?.dyn_into().ok()?;
         let ctx = canvas.get_context("2d").ok()??.dyn_into().ok()?;
-        Some(Layer { canvas, ctx })
+        let wiped = Rc::new(Cell::new(false));
+        let flag = wiped.clone();
+        let on_restored = Closure::<dyn Fn()>::new(move || flag.set(true)).into_js_value();
+        canvas.add_event_listener_with_callback("contextrestored", on_restored.unchecked_ref()).ok()?;
+        Some(Layer { canvas, ctx, wiped })
     }
 
-    /// Matches the size of `ctx`'s canvas; returns that size.
-    fn fit(&self, ctx: &CanvasRenderingContext2d) -> (u32, u32) {
-        let (w, h) = ctx.canvas().map_or((0, 0), |c| (c.width(), c.height()));
+    /// Makes it w × h pixels and empty, ready for `begin`.
+    fn reset(&self, w: u32, h: u32) {
         if self.canvas.width() != w || self.canvas.height() != h {
             self.canvas.set_width(w);
             self.canvas.set_height(h);
         }
-        (w, h)
+        let _ = self.ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+        self.ctx.clear_rect(0.0, 0.0, w as f64, h as f64);
+    }
+
+    /// Lays it onto `ctx` pixel for pixel, its top at pixel row `y`.
+    fn paint(&self, ctx: &CanvasRenderingContext2d, y: f64) {
+        ctx.save();
+        let _ = ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+        let _ = ctx.draw_image_with_html_canvas_element(&self.canvas, 0.0, y);
+        ctx.restore();
     }
 }
 
-/// An offscreen copy of the scenery that does not change during a round,
-/// so each frame starts from one image instead of redrawing it.
+fn canvas_size(ctx: &CanvasRenderingContext2d) -> (u32, u32) {
+    ctx.canvas().map_or((0, 0), |c| (c.width(), c.height()))
+}
+
+/// The tiles of one row.
+type RowTiles = [Tile; W as usize];
+
+/// What the picture of a row depends on: theme, whether its art has loaded,
+/// canvas width and tiles.
+type RowKey = (usize, bool, u32, RowTiles);
+
+/// How far a row's picture reaches above and below its cells: the height of
+/// a wall and the moss hanging over it.
+const ROW_ABOVE: f64 = WALL_H + 13.0;
+const ROW_BELOW: f64 = 13.0;
+
+/// Offscreen copies of the scenery, redrawn only when it changes. Drawing the
+/// walls and crates anew took most of a frame.
 pub struct Layers {
     ground: Layer,
     /// Theme and pixel size, as last drawn.
     ground_key: Option<(usize, u32, u32)>,
+    /// The walls and crates of each row: whoever walks between two rows is
+    /// drawn between their pictures.
+    rows: Vec<(Layer, Option<RowKey>)>,
 }
 
 impl Layers {
     pub fn new(doc: &web_sys::Document) -> Option<Layers> {
-        Some(Layers { ground: Layer::new(doc)?, ground_key: None })
+        let rows = (0..H).map(|_| Some((Layer::new(doc)?, None))).collect::<Option<_>>()?;
+        Some(Layers { ground: Layer::new(doc)?, ground_key: None, rows })
     }
 
     /// Lays the backdrop and board onto `ctx`, redrawing them only when the
     /// theme or the canvas size changed.
     fn paint_ground(&mut self, ctx: &CanvasRenderingContext2d, kind: usize, zoom: f64) {
-        let (w, h) = self.ground.fit(ctx);
+        let (w, h) = canvas_size(ctx);
         let key = (kind, w, h);
-        if self.ground_key != Some(key) {
-            let g = &self.ground.ctx;
-            let _ = g.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
-            g.clear_rect(0.0, 0.0, w as f64, h as f64);
-            draw_ground(g, kind, zoom);
+        if self.ground.wiped.take() || self.ground_key != Some(key) {
+            self.ground.reset(w, h);
+            draw_ground(&self.ground.ctx, kind, zoom);
             self.ground_key = Some(key);
         }
-        ctx.save();
-        let _ = ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
-        let _ = ctx.draw_image_with_html_canvas_element(&self.ground.canvas, 0.0, 0.0);
-        ctx.restore();
+        self.ground.paint(ctx, 0.0);
+    }
+
+    /// Lays the walls and crates of row `ty` onto `ctx`, redrawing them only
+    /// when one of them or the canvas size changed.
+    fn paint_row(&mut self, ctx: &CanvasRenderingContext2d, kind: usize, ty: i32, tiles: &RowTiles, zoom: f64) {
+        let (layer, drawn) = &mut self.rows[ty as usize];
+        let (w, _) = canvas_size(ctx);
+        // whole pixels, so the picture lands exactly where it was drawn
+        let top = ((OY + ty as f64 * T - ROW_ABOVE) * zoom).floor();
+        let key = (kind, sprites::loaded(Sheet::Jungle), w, *tiles);
+        if layer.wiped.take() || *drawn != Some(key) {
+            layer.reset(w, ((T + ROW_ABOVE + ROW_BELOW) * zoom).ceil() as u32 + 1);
+            begin(&layer.ctx, zoom);
+            let _ = layer.ctx.set_transform(zoom, 0.0, 0.0, zoom, 0.0, -top);
+            draw_row(&layer.ctx, kind, ty, tiles);
+            *drawn = Some(key);
+        }
+        layer.paint(ctx, top);
     }
 }
 
@@ -134,6 +184,29 @@ fn ground(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usi
     match layers {
         Some(l) => l.paint_ground(ctx, kind, zoom),
         None => draw_ground(ctx, kind, zoom),
+    }
+}
+
+/// The walls and crates of row `ty`.
+fn lay_row(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usize, ty: i32, tiles: &RowTiles, zoom: f64) {
+    if tiles.iter().all(|&t| t == Tile::Floor) {
+        return;
+    }
+    match layers {
+        Some(l) => l.paint_row(ctx, kind, ty, tiles, zoom),
+        None => draw_row(ctx, kind, ty, tiles),
+    }
+}
+
+fn draw_row(ctx: &CanvasRenderingContext2d, kind: usize, ty: i32, tiles: &RowTiles) {
+    let th = &THEMES[kind];
+    for (tx, tile) in tiles.iter().enumerate() {
+        let c = ty as usize * W as usize + tx;
+        match tile {
+            Tile::Wall => draw_wall(ctx, th, kind, c),
+            Tile::Crate => draw_crate(ctx, th, kind, c, 0.0),
+            Tile::Floor => {}
+        }
     }
 }
 
@@ -1138,8 +1211,8 @@ fn begin(ctx: &CanvasRenderingContext2d, zoom: f64) {
 
 #[derive(Clone, Copy)]
 enum Obj {
-    Wall(usize),
-    Crate(usize),
+    /// The walls and crates of a row.
+    Row(i32),
     Break(usize, f64),
     Item(usize),
     Bomb(usize),
@@ -1154,12 +1227,12 @@ fn feet(gx: f64, gy: f64) -> (f64, f64) {
     (x, y + FEET)
 }
 
-pub fn draw(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, v: &View, fx: &Fx, zoom: f64) {
+pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: &View, fx: &Fx, zoom: f64) {
     let st = v.st;
     let kind = st.theme as usize % THEMES.len();
     let th = &THEMES[kind];
     let teams = is_team_game(st);
-    ground(ctx, layers, kind, zoom);
+    ground(ctx, layers.as_deref_mut(), kind, zoom);
     begin(ctx, zoom);
 
     // shadows on the floor, as one path so overlaps don't darken
@@ -1223,15 +1296,12 @@ pub fn draw(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, v: &Vie
 
     // everything standing up, from the back row forward
     let mut objs: Vec<(f64, u8, Obj)> = Vec::new();
-    for c in 0..CELLS {
-        let (_, gy) = cell_center(c);
-        match st.tiles[c] {
-            Tile::Wall => objs.push((gy, 0, Obj::Wall(c))),
-            Tile::Crate => objs.push((gy, 0, Obj::Crate(c))),
-            Tile::Floor => {}
-        }
-        if st.items[c].is_some() {
-            objs.push((gy, 1, Obj::Item(c)));
+    for ty in 0..H {
+        objs.push((ty as f64 + 0.5, 0, Obj::Row(ty)));
+    }
+    for (c, item) in st.items.iter().enumerate() {
+        if item.is_some() {
+            objs.push((cell_center(c).1, 1, Obj::Item(c)));
         }
     }
     for &(c, t) in &fx.breaks {
@@ -1254,8 +1324,11 @@ pub fn draw(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, v: &Vie
     objs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     for &(_, _, obj) in &objs {
         match obj {
-            Obj::Wall(c) => draw_wall(ctx, th, kind, c),
-            Obj::Crate(c) => draw_crate(ctx, th, kind, c, 0.0),
+            Obj::Row(ty) => {
+                let from = (ty * W) as usize;
+                let tiles = std::array::from_fn(|tx| st.tiles[from + tx]);
+                lay_row(ctx, layers.as_deref_mut(), kind, ty, &tiles, zoom);
+            }
             Obj::Break(c, t) => draw_break(ctx, th, kind, c, ((v.time - t) / BREAK_MS).clamp(0.0, 1.0)),
             Obj::Item(c) => {
                 if let Some(item) = st.items[c] {
@@ -1814,22 +1887,22 @@ fn draw_overlay(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
 }
 
 /// The screen behind the menus: a quiet board with the heroes walking by.
-pub fn draw_idle(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, time: f64, zoom: f64) {
+pub fn draw_idle(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, time: f64, zoom: f64) {
     let kind = ((time / 9000.0) as usize) % THEMES.len();
-    let th = &THEMES[kind];
-    ground(ctx, layers, kind, zoom);
+    ground(ctx, layers.as_deref_mut(), kind, zoom);
     begin(ctx, zoom);
     rect(ctx, PANEL, 0.0, 0.0, GAME_W as f64, HUD);
     rect(ctx, LINE, 0.0, HUD - 2.0, GAME_W as f64, 2.0);
 
     let row = H as f64 / 2.0;
-    let mut objs: Vec<(f64, Option<usize>, usize)> = Vec::new();
+    // walls on every other cell of every other row
+    let tiles: RowTiles = std::array::from_fn(|tx| if tx % 2 == 1 { Tile::Wall } else { Tile::Floor });
+    let mut objs: Vec<(f64, Option<usize>, i32)> = Vec::new();
     ctx.begin_path();
     for ty in (1..H).step_by(2) {
+        objs.push((ty as f64 + 0.5, None, ty));
         for tx in (1..W).step_by(2) {
-            let c = (ty * W + tx) as usize;
             add_block_shadow(ctx, tx as f64 + 0.98, ty as f64 + 0.02, ty as f64 + 0.98, 0.3);
-            objs.push((ty as f64 + 0.5, None, c));
         }
     }
     let span = W as f64 - 0.6;
@@ -1844,9 +1917,9 @@ pub fn draw_idle(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, ti
     ctx.set_fill_style_str(SHADOW);
     ctx.fill();
     objs.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (_, hero, c) in objs {
+    for (_, hero, ty) in objs {
         match hero {
-            None => draw_wall(ctx, th, kind, c),
+            None => lay_row(ctx, layers.as_deref_mut(), kind, ty, &tiles, zoom),
             Some(h) => {
                 let gx = walkers[h].1;
                 let (x, y) = feet(gx, row);

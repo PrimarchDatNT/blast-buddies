@@ -85,6 +85,64 @@ const newPage = async (init = cuttable) => {
   await page.context().close();
 }
 
+// ---- saved scenery ----
+{
+  const page = await newPage(() => {
+    window.canvases = [];
+    const { createElement } = Document.prototype;
+    Document.prototype.createElement = function (...a) {
+      const e = createElement.apply(this, a);
+      if (e instanceof HTMLCanvasElement) window.canvases.push(e);
+      return e;
+    };
+  });
+  await page.selectOption('#off-map', { index: 1 });
+  await page.selectOption('#bots', '7');
+  await page.click('#play-offline');
+  await waitPlaying(page);
+  const { crates } = await state(page);
+  for (let i = 0; i < 100 && (await state(page)).crates > crates - 3; i++) await sleep(100);
+  const left = (await state(page)).crates;
+  check(left < crates, `scenery: bots broke crates (${crates} → ${left})`);
+  // The same moment drawn from the saved rows, then again after a change of
+  // size has made the game draw every row anew.
+  const r = await page.evaluate(() => {
+    const { app } = window.blastBuddies;
+    const c = document.querySelector('#game');
+    const t = performance.now();
+    const pixels = () => {
+      app.frame(t);
+      return c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    };
+    const proto = CanvasRenderingContext2D.prototype;
+    const { stroke } = proto;
+    let strokes = 0;
+    proto.stroke = function (...a) { strokes++; return stroke.apply(this, a); };
+    app.frame(t);
+    const saved = pixels();
+    const drawn = strokes / 2;
+    const { width } = c;
+    c.width = width + 1;
+    app.frame(t);
+    c.width = width;
+    const fresh = pixels();
+    proto.stroke = stroke;
+    const anew = strokes - 2 * drawn;
+    // what a crash of the browser's graphics process does to a canvas
+    for (const h of window.canvases) {
+      h.width = h.width;
+      h.dispatchEvent(new Event('contextrestored'));
+    }
+    const restored = pixels();
+    const off = (a) => a.reduce((n, v, i) => n + (Math.abs(v - fresh[i]) > 16), 0);
+    return { off: off(saved), lost: off(restored), drawn, anew };
+  });
+  check(r.off === 0, `scenery: the saved walls and crates look like freshly drawn ones (${r.off} values off)`);
+  check(r.lost === 0, `scenery: it comes back after the browser wiped its canvases (${r.lost} values off)`);
+  check(r.drawn < r.anew / 4, `scenery: standing walls and crates are not drawn again (${r.drawn} strokes, ${r.anew} for two fresh drawings)`);
+  await page.context().close();
+}
+
 // ---- offline boss round ----
 {
   const page = await newPage();

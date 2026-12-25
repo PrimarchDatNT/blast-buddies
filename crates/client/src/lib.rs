@@ -422,6 +422,7 @@ impl App {
             "me": me,
             "phase": format!("{:?}", st.phase),
             "bombs": st.bombs.len(),
+            "crates": st.tiles.iter().filter(|&&t| t == bb_sim::Tile::Crate).count(),
             "boss": st.mode == GameMode::Boss,
             "wave": st.wave,
             "raid": st.raid.map(|r| serde_json::json!({ "t": r.t, "plane": plane_art::PLANES[planes::flying(st)].name })),
