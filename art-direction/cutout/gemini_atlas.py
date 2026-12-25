@@ -1,8 +1,8 @@
 """Cuts Gemini's sheets out and packs them for the game.
 
-    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle beasts]
+    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle lake desert beasts]
 
-Needs numpy and Pillow, any OS. Reads art-direction/<planes|boss|bombs|jungle|beasts>/:
+Needs numpy and Pillow, any OS. Reads art-direction/<planes|boss|bombs|jungle|lake|desert|beasts>/:
 sheets drawn by Gemini (prompts in PROMPTS-PLANES.md and PROMPTS-BOSS.md), a grid
 of objects on flat magenta, which is keyed out, and the transparent pictures
 render_planes.py makes. Writes web/assets/<name>.webp: square cells in a row and,
@@ -11,6 +11,7 @@ Also writes crates/client/src/plane_art.rs.
 """
 
 import sys
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -100,14 +101,15 @@ def fit(img: Image.Image, side: int, stand: bool = False) -> Image.Image:
     return place(img, side, (side - 4) / max(img.size), stand)
 
 
-def block(img: Image.Image, side: int) -> Image.Image:
+def block(img: Image.Image, side: int, body: float) -> Image.Image:
     """A block whose body fills the middle 3/4 of a square cell each way (the game
-    knows its real proportions); moss and vines hang over into the margin."""
+    knows its real proportions); moss and vines hang over into the margin. The body
+    is every column and row at least `body` as solid as the most solid one."""
     solid = np.asarray(img.getchannel("A")) > 127
     spans = []
-    for along in (0, 1):  # columns, then rows, that are solid nearly all the way
+    for along in (0, 1):  # columns, then rows
         n = solid.sum(along)
-        on = np.flatnonzero(n > 0.8 * n.max())
+        on = np.flatnonzero(n > body * n.max())
         spans.append((int(on[0]), int(on[-1]) + 1))
     (x0, x1), (y0, y1) = spans
     mx, my = (x1 - x0) / 6, (y1 - y0) / 6
@@ -178,10 +180,10 @@ def bombs() -> None:
     pack("bombs", [fit(cut(ART / "bombs" / "gemini-bombs.webp", n, 3, 2), 128, True) for n in range(6)], ((255, 40, 30), 0.6))
 
 
-def jungle() -> None:
-    """Five blocks, then four floor plants."""
-    things = [cut(ART / "jungle" / "gemini-jungle.webp", n, 3, 3) for n in range(9)]
-    pack("jungle", [block(b, 160) for b in things[:5]] + [fit(p, 160) for p in things[5:]], None)
+def tiles(theme: str, body: float = 0.8, spill: float = 0) -> None:
+    """A map's scenery: five blocks (three walls, two crates), then four floor things."""
+    things = [cut(ART / theme / f"gemini-{theme}.webp", n, 3, 3, spill) for n in range(9)]
+    pack(theme, [block(b, 160, body) for b in things[:5]] + [fit(p, 160) for p in things[5:]], None)
 
 
 def beasts() -> None:
@@ -190,7 +192,7 @@ def beasts() -> None:
     tail is."""
     side, tall = 256, 200
     cells = []
-    for name in ("tiger", "leopard", "cow", "bear", "mouse", "dragon", "walrus"):
+    for name in ("tiger", "leopard", "cow", "bear", "mouse", "dragon", "walrus", "duck", "meerkat"):
         poses = [cut(ART / "beasts" / f"gemini-{name}.webp", n, 3, 2) for n in range(6)]
         k = tall / poses[0].height
         tops = []
@@ -211,6 +213,8 @@ def beasts() -> None:
 
 
 if __name__ == "__main__":
-    sheets = {"planes": planes, "boss": boss, "bombs": bombs, "jungle": jungle, "beasts": beasts}
+    sheets = {"planes": planes, "boss": boss, "bombs": bombs, "beasts": beasts,
+              # the lake's blocks stand low in their cells, and frames and handles stick out of them
+              "jungle": partial(tiles, "jungle"), "lake": partial(tiles, "lake", 0.7, 0.1), "desert": partial(tiles, "desert")}
     for name in sys.argv[1:] or sheets:
         sheets[name]()

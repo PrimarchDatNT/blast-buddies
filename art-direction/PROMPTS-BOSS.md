@@ -1,13 +1,14 @@
 # Prompt Gemini (Nano Banana): boss, bom, gạch rừng, nhân vật bot
 
-Mười hai bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-<boss|crab|leopard>.webp`, `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`, `beasts/gemini-<tiger|leopard|cow|bear|mouse|dragon|walrus>.webp`.
+Mười ba bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-<boss|crab|leopard>.webp`, `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`, `lake/gemini-lake.webp`, `beasts/gemini-<tiger|leopard|cow|bear|mouse|dragon|walrus>.webp`.
 
 Đính kèm:
 
-- **Image 1** (boss, bom, gạch rừng): ảnh mẫu phong cách, gồm vài nhân vật trong `web/assets/heroes.webp` và dải icon `web/assets/items.webp` đặt trên nền kem.
+- **Image 1** (boss, bom, gạch rừng, hồ): ảnh mẫu phong cách, gồm vài nhân vật trong `web/assets/heroes.webp` và dải icon `web/assets/items.webp` đặt trên nền kem.
 - **Image 2** (Rùa Hoả Sơn): bảng boss vẽ bằng code, chụp từ `blastBuddies.monsterSheet()` khi chưa có `boss.webp`.
 - **Image 2** (hai boss sau): ảnh gốc của Rùa Hoả Sơn, thu còn 1254 px, chỉ để theo bố cục, cỡ và chín tư thế.
 - **Image 2** (gạch rừng): ảnh phóng to vài ô của Đồng Cỏ Nắng, để Gemini vẽ đúng góc nhìn và tỉ lệ khối.
+- **Image 2** (hồ): ảnh gốc của gạch rừng, thu còn 1254 px, làm khuôn cho góc nhìn, tỉ lệ khối và bố cục.
 
 Mỗi prompt là phần riêng của bảng, rồi tới phần chung.
 
@@ -139,6 +140,21 @@ Row 2: (4) a crate of golden-yellow bamboo poles tied with rope, a rope cross on
 Row 3: (7) one big orange-red tropical hibiscus flower with a yellow centre and two leaves, seen from above. (8) a little group of three red mushrooms with white dots. (9) one big glossy monstera leaf lying flat, seen from above.
 ```
 
+## Hồ hoa súng (3×3)
+
+```
+Create an image: a sheet of WATER LILY LAKE scenery blocks for the board of a cheerful bomb-dropping party game. Image 1 is the style reference (the heroes and icons of the same game: copy the rendering, not the characters). Image 2 is the finished sheet of another board of this game: use it only as the template: it shows exactly from which angle the blocks are seen, their proportions, their size in the cells and the level of finish. Do not copy its things: no temple stone, no moss, no tiki mask, no bamboo, no banana leaf, no fern, no hibiscus, no mushrooms, no monstera.
+
+THEME: wooden rafts floating on a sunny lake full of water lilies. The players walk on the raft's planks; cells 1 to 3 are the holes in the raft where the lake shows: they must read at first glance as deep open water that nobody can walk on, nothing like a wooden floor. Flowers are creamy white with a golden yellow centre, or coral red; never pink, never purple.
+
+BLOCK SHAPE (cells 1 to 5, most important): a square block seen from straight in front and high above, exactly like the blocks in Image 2: we see ONLY its square top face and, below it, its shorter front face. No left side, no right side, no corner view, no perspective, all vertical edges perfectly vertical. The whole block is a clean upright rectangle, width to height 5 to 7: the top face takes the upper 70%, the front face the lower 30%, darker than the top. Slightly rounded corners. Everything that grows or lies on a block stays inside the rectangle.
+
+LAYOUT: one square image, a strict grid of 3 columns x 3 rows, one object centred in each cell, all blocks the same size, about 65% of the cell wide, wide empty margins, nothing touching or crossing a cell border.
+Row 1: (1) a basin of the lake: the top face is glossy deep turquoise-blue water with light ripples and highlights, framed all round by a thin rim of round brown logs, three round bright green lily pads with a notch floating on it and one big open creamy white water lily with a golden centre; the front face is the side of the logs with dark water below. (2) the same basin with the water nearly covered by six lily pads of different sizes and two closed coral-red lily buds. (3) the same basin with a cute round grey stone frog statue sitting in the middle on one big lily pad, water around it, a few green cattail leaves in a corner.
+Row 2: (4) a square woven wicker fish crate of honey-yellow cane with a flat lid, tied crosswise with a thick cream rope. (5) a square crate of teal-green painted planks, a cream fishing net with a few small round cork floats spread over the lid and hanging over the front. (6) a small thing lying flat, seen from above: two little round lily pads side by side, one with a tiny creamy white flower.
+Row 3: (7) a neat flat coil of thick beige rope, seen from above. (8) a round red and white fishing float lying on its side, with a short bit of line. (9) a teal-blue dragonfly resting with its four pale clear wings spread, seen from above.
+```
+
 ## Hổ (3×2)
 
 Image 1 của bảy nhân vật bot: hai hàng Lửa và Sao cắt từ `web/assets/heroes.webp`, đặt trên nền kem, để Gemini theo đúng kiểu vẽ, tỉ lệ và sáu tư thế.
@@ -230,4 +246,4 @@ No grid lines, no frames, no text, no letters, no numbers, no logos, no watermar
 
 ## Cắt ảnh
 
-`python3 art-direction/cutout/gemini_atlas.py boss bombs jungle beasts`, rồi `scripts/build-web.sh`.
+`python3 art-direction/cutout/gemini_atlas.py boss bombs jungle lake beasts`, rồi `scripts/build-web.sh`.
