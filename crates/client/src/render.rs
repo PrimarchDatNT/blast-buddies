@@ -323,7 +323,7 @@ const THEMES: [Theme; 5] = [
 ];
 /// The jungle: its blocks and plants are generated art. As vectors they are
 /// the meadow's, in jungle colours.
-const JUNGLE: usize = 4;
+const JUNGLE: usize = bb_sim::maps::JUNGLE as usize;
 
 /// Cells of the jungle sheet: three walls, two crates, then floor plants.
 const JUNGLE_CRATES: usize = 3;
@@ -1690,10 +1690,13 @@ fn draw_hud(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
                 item_glyph(ctx, *item, hx, y + 13.0, 4.6);
             }
             let name = v.names.get(i).map(String::as_str).unwrap_or("?");
-            let max = ((room - has.len() as f64 * 15.0) / 7.2).max(3.0) as usize;
+            // a long name gets smaller letters (0.6 em wide each), then an ellipsis
+            let left = room - 11.0 - has.len() as f64 * 15.0;
+            let size = (left / (name.chars().count() as f64 * 0.6)).clamp(8.5, 11.0);
+            let max = (left / (size * 0.6) + 0.01).max(3.0) as usize;
             let shown: String = if name.chars().count() > max { name.chars().take(max.saturating_sub(1)).chain(['…']).collect() } else { name.to_string() };
             dot(ctx, sx + 4.0, y + 13.0, 3.5, player_color(st, i, teams));
-            ink_text(ctx, &shown, (sx + 11.0, y + 13.5), 11.0, 800, INK, "left");
+            ink_text(ctx, &shown, (sx + 11.0, y + 13.5), size, 800, INK, "left");
             let fit = ((room + 4.0) / 29.0).floor().min(4.0) as usize;
             for (k, (item, value)) in stats.iter().take(fit).enumerate() {
                 let ix = sx + k as f64 * 29.0;
@@ -1830,7 +1833,7 @@ pub fn draw_idle(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, ti
         }
     }
     let span = W as f64 - 0.6;
-    let walkers: Vec<(usize, f64)> = (0..heroes::HERO_COLORS.len()).map(|h| (h, 0.3 + (time / 700.0 + h as f64 * span / 8.0) % span)).collect();
+    let walkers: Vec<(usize, f64)> = (0..heroes::HERO_COLORS.len()).map(|h| (h, 0.3 + (time / 700.0 + h as f64 * span / heroes::HERO_COLORS.len() as f64) % span)).collect();
     for &(_, gx) in &walkers {
         let (x, y) = feet(gx, row);
         add_ellipse(ctx, x, y, 12.0, 5.5);
@@ -1860,7 +1863,7 @@ pub fn draw_idle(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, ti
 const SHEET_CELL: (f64, f64) = (64.0, 84.0);
 const SHEET_COLUMNS: [&str; 12] = ["trước", "bước", "bước", "nghiêng", "bước", "bước", "sau", "bước", "bị nhốt", "thắng", "đặt bom", "choáng"];
 /// Size of the hero sheet in CSS pixels.
-pub const HERO_SHEET: (f64, f64) = (SHEET_CELL.0 * 12.0 + 20.0, SHEET_CELL.1 * 8.0 + 30.0);
+pub const HERO_SHEET: (f64, f64) = (SHEET_CELL.0 * 12.0 + 20.0, SHEET_CELL.1 * heroes::HERO_COLORS.len() as f64 + 30.0);
 
 /// Every hero in every pose, for checking the art.
 pub fn draw_hero_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64) {

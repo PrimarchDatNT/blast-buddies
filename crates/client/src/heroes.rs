@@ -1,4 +1,4 @@
-//! The eight heroes as flat vector chibis with ink outlines.
+//! The heroes as flat vector chibis with ink outlines.
 //!
 //! A hero is drawn around its feet at (0, 0), about 52 px tall at scale 1:
 //! facing the viewer, walking left (side) or walking away (back), and
@@ -15,9 +15,11 @@
 use std::cell::RefCell;
 use std::f64::consts::{PI, TAU};
 
+use bb_sim::HEROES;
 use web_sys::{CanvasRenderingContext2d, HtmlImageElement};
 
-use crate::hero_art;
+use crate::hero_art::{self, Art};
+use crate::sprites::{self, Sheet};
 use crate::style::{GOLD, INK, PAPER, circle, inked, oval, poly, rrect, star};
 
 type Ctx = CanvasRenderingContext2d;
@@ -32,8 +34,18 @@ pub fn set_art(img: HtmlImageElement) {
     ART.with(|a| *a.borrow_mut() = Some(img));
 }
 
-fn art() -> Option<HtmlImageElement> {
-    ART.with(|a| a.borrow().clone())
+/// Top of the head in each picture of the tiger and the leopard, whose cells
+/// are drawn standing on their lower edge. gemini_atlas.py prints it.
+const BEAST_TOPS: [[f64; 6]; 2] = [[54.0, 54.0, 55.0, 54.0, 49.0, 70.0], [54.0, 53.0, 54.0, 57.0, 54.0, 70.0]];
+
+/// The generated picture of a hero in `state`: its sheet and its place there.
+fn picture(hero: usize, state: usize) -> Option<(HtmlImageElement, Art)> {
+    if let Some(art) = hero_art::ART.get(hero) {
+        return ART.with(|a| a.borrow().clone()).map(|img| (img, art[state]));
+    }
+    let beast = hero - hero_art::ART.len();
+    let (img, x, y, side) = sprites::cell(Sheet::Beasts, beast * 6 + state, false)?;
+    Some((img, Art { x, y, w: side, h: side, ax: side / 2.0, ay: side - 2.0, top: BEAST_TOPS[beast][state] }))
 }
 
 /// Scaling a big picture down looks soft with the default filter.
@@ -88,7 +100,7 @@ impl Default for Pose {
 }
 
 /// Main outfit colour of each hero, for the menus and the HUD.
-pub const HERO_COLORS: [&str; 8] = ["#f6c433", "#ec7726", "#3a4670", "#5f8fd6", "#b89cf0", "#6c9fe8", "#7fd0aa", "#bf8a4c"];
+pub const HERO_COLORS: [&str; HEROES.len()] = ["#f6c433", "#ec7726", "#3a4670", "#5f8fd6", "#b89cf0", "#6c9fe8", "#7fd0aa", "#bf8a4c", "#ff9d2e", "#e6b32e"];
 
 /// A teardrop: a circle drawn out to a point (flames, sweat).
 pub fn teardrop(ctx: &CanvasRenderingContext2d, (cx, cy): (f64, f64), r: f64, (ax, ay): (f64, f64)) {
@@ -478,8 +490,8 @@ pub fn draw_hero(ctx: &Ctx, hero: usize, x: f64, y: f64, k: f64, pose: &Pose) {
         7 => m.swing *= 0.6,
         _ => {}
     }
-    if let Some(img) = art() {
-        draw_art(ctx, &img, hero, (x, y), k, pose, &m);
+    if let Some((img, art)) = picture(hero, art_state(pose)) {
+        draw_art(ctx, &img, &art, (x, y), k, pose, &m);
         return;
     }
     let mut eyes = pose.eyes;
@@ -508,7 +520,8 @@ pub fn draw_hero(ctx: &Ctx, hero: usize, x: f64, y: f64, k: f64, pose: &Pose) {
         1 => fox(&ink, facing, &m, pose.arms, eyes),
         2 => penguin(&ink, facing, &m, pose.arms, eyes),
         3 => robot(&ink, facing, &m, pose.arms, eyes),
-        4 => cat(&ink, facing, &m, pose.arms, eyes),
+        // the tiger and the leopard have no vectors of their own
+        4 | 8 | 9 => cat(&ink, facing, &m, pose.arms, eyes),
         5 => mole(&ink, facing, &m, pose.arms, eyes),
         6 => bunny(&ink, facing, &m, pose.arms, eyes),
         _ => capybara(&ink, facing, &m, pose.arms, eyes),
@@ -538,12 +551,11 @@ fn art_state(pose: &Pose) -> usize {
     }
 }
 
-/// Draws hero `hero` from the generated sheet with its feet at (x, y). Each
+/// Draws a hero's picture `a` from its sheet with its feet at (x, y). Each
 /// state is one still picture (the side view faces left and is mirrored for
 /// walking right), so walking shows as a hop, a squash at each footfall and
 /// a side-to-side waddle.
-fn draw_art(ctx: &Ctx, img: &HtmlImageElement, hero: usize, (x, y): (f64, f64), k: f64, pose: &Pose, m: &Motion) {
-    let a = &hero_art::ART[hero][art_state(pose)];
+fn draw_art(ctx: &Ctx, img: &HtmlImageElement, a: &Art, (x, y): (f64, f64), k: f64, pose: &Pose, m: &Motion) {
     let s = hero_art::SCALE;
     ctx.save();
     let _ = ctx.translate(x, y - pose.lift * k);
@@ -1561,9 +1573,8 @@ pub fn draw_ghost(ctx: &CanvasRenderingContext2d, hero: usize, x: f64, y: f64, k
 /// A hero's head and shoulders filling a `size` square centred on (cx, cy).
 pub fn portrait(ctx: &CanvasRenderingContext2d, hero: usize, cx: f64, cy: f64, size: f64) {
     let hero = hero % HERO_COLORS.len();
-    if let Some(img) = art() {
+    if let Some((img, a)) = picture(hero, hero_art::FRONT) {
         // a square from just above the head down through the shoulders
-        let a = &hero_art::ART[hero][hero_art::FRONT];
         let side = ((a.ay - a.top) * 0.62).min(a.w).min(a.h);
         let sx = (a.ax - side / 2.0).clamp(0.0, a.w - side);
         let sy = (a.top - side * 0.04).max(0.0);

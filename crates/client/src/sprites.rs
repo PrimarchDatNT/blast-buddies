@@ -19,10 +19,12 @@ pub enum Sheet {
     Bombs,
     /// Has no tinted row.
     Jungle,
+    /// The tiger and the leopard, six poses each. Has no tinted row.
+    Beasts,
 }
 
 /// File name and cell side in pixels, in the order of `Sheet`.
-const SHEETS: [(&str, f64); 4] = [("planes", 256.0), ("boss", 320.0), ("bombs", 128.0), ("jungle", 160.0)];
+const SHEETS: [(&str, f64); 5] = [("planes", 256.0), ("boss", 320.0), ("bombs", 128.0), ("jungle", 160.0), ("beasts", 256.0)];
 /// Pixels between cells and around the sheet.
 const GAP: f64 = 4.0;
 
@@ -46,13 +48,19 @@ pub fn loaded(sheet: Sheet) -> bool {
     ART.with(|a| a.borrow()[sheet as usize].is_some())
 }
 
+/// A loaded sheet, and the left edge, top edge and side of its cell `n`.
+pub fn cell(sheet: Sheet, n: usize, tinted: bool) -> Option<(HtmlImageElement, f64, f64, f64)> {
+    let img = ART.with(|a| a.borrow()[sheet as usize].clone())?;
+    let side = SHEETS[sheet as usize].1;
+    let at = |k: usize| GAP + k as f64 * (side + GAP);
+    Some((img, at(n), at(tinted as usize), side))
+}
+
 /// Draws cell `n` of a sheet into the box (x, y, w, h), if it has loaded.
 pub fn draw(ctx: &CanvasRenderingContext2d, sheet: Sheet, n: usize, tinted: bool, (x, y, w, h): (f64, f64, f64, f64)) {
-    let Some(img) = ART.with(|a| a.borrow()[sheet as usize].clone()) else { return };
-    let cell = SHEETS[sheet as usize].1;
-    let at = |k: usize| GAP + k as f64 * (cell + GAP);
+    let Some((img, sx, sy, side)) = cell(sheet, n, tinted) else { return };
     heroes::smooth(ctx);
     let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
-        &img, at(n), at(tinted as usize), cell, cell, x, y, w, h,
+        &img, sx, sy, side, side, x, y, w, h,
     );
 }

@@ -227,19 +227,16 @@ impl App {
         let boss = maps::get(map).mode == GameMode::Boss;
         let bots = if boss { bots.min(7) } else { bots.clamp(1, 7) } as usize;
         let seed = random_seed();
-        let mut heroes: Vec<u8> = (0..HEROES.len() as u8).filter(|&h| h != hero).collect();
         let mut rng = bb_sim::splitmix(seed);
-        for i in (1..heroes.len()).rev() {
-            heroes.swap(i, bb_sim::rand_next(&mut rng) as usize % (i + 1));
-        }
         let team_of = |i: usize| if teams { (i % 2) as u8 } else { i as u8 };
         let mut specs = vec![PlayerSpec { team: team_of(0), hero, skin }];
         let mut names = vec![if name.trim().is_empty() { "Bạn".to_string() } else { name.trim().to_string() }];
         for b in 0..bots {
-            let h = heroes[b % heroes.len()];
+            let heroes: Vec<u8> = specs.iter().map(|s| s.hero).collect();
+            let (h, bot) = bb_sim::cast_bot(map, &heroes, &names, bb_sim::rand_next(&mut rng).into());
             let skin = (bb_sim::rand_next(&mut rng) as usize % BOMB_SKINS.len()) as u8;
             specs.push(PlayerSpec { team: team_of(b + 1), hero: h, skin });
-            names.push(format!("Bot {}", HEROES[h as usize]));
+            names.push(bot);
         }
         let st = bb_sim::new_game(map, seed, &specs);
         let brains = (0..specs.len()).map(|i| (i > 0).then(|| Brain::new(seed ^ ((i as u64) << 20)))).collect();

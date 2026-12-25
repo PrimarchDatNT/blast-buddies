@@ -1,10 +1,10 @@
-# Prompt Gemini (Nano Banana): boss, bom, gạch rừng
+# Prompt Gemini (Nano Banana): boss, bom, gạch rừng, hổ và báo
 
-Ba bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-boss.webp`, `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`.
+Năm bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-boss.webp`, `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`, `beasts/gemini-tiger.webp`, `beasts/gemini-leopard.webp`.
 
 Đính kèm:
 
-- **Image 1** (cả ba bảng): ảnh mẫu phong cách, gồm vài nhân vật trong `web/assets/heroes.webp` và dải icon `web/assets/items.webp` đặt trên nền kem.
+- **Image 1** (boss, bom, gạch rừng): ảnh mẫu phong cách, gồm vài nhân vật trong `web/assets/heroes.webp` và dải icon `web/assets/items.webp` đặt trên nền kem.
 - **Image 2** (boss): bảng boss vẽ bằng code, chụp từ `blastBuddies.monsterSheet()` khi chưa có `boss.webp`.
 - **Image 2** (gạch rừng): ảnh phóng to vài ô của Đồng Cỏ Nắng, để Gemini vẽ đúng góc nhìn và tỉ lệ khối.
 
@@ -50,6 +50,30 @@ Row 2: (4) a crate of golden-yellow bamboo poles tied with rope, a rope cross on
 Row 3: (7) one big orange-red tropical hibiscus flower with a yellow centre and two leaves, seen from above. (8) a little group of three red mushrooms with white dots. (9) one big glossy monstera leaf lying flat, seen from above.
 ```
 
+## Hổ (3×2)
+
+Image 1 của hổ và báo: hai hàng Lửa và Sao cắt từ `web/assets/heroes.webp`, đặt trên nền kem, để Gemini theo đúng kiểu vẽ, tỉ lệ và sáu tư thế.
+
+```
+Create an image: the pose sheet of the TIGER, a new hero of a cheerful bomb-dropping party game. Image 1 shows two heroes of the same game, each in the six poses wanted here: match their rendering, chibi proportions, head size, eye style, camera and poses exactly, but do not copy the characters.
+
+THE HERO: a cocky little tiger, the tough guy of the jungle. Bright orange fur with bold, thick black stripes on the forehead, cheeks, arms, legs and tail, white muzzle, cheeks and belly, round ears with cream insides, a black nose, a long striped tail with a black tip. He wears a short open sleeveless vest of dark navy leather with two gold studs and a gold ring necklace. Chibi proportions: a big round head about half of the total height, a small soft body, short limbs, small rounded paws. Huge glossy dark-brown eyes with big white catchlights, strong slanted brows. The same face, markings and outfit in every pose.
+
+LAYOUT: one landscape image, aspect ratio 3:2, a strict grid of 3 columns x 2 rows, one pose centred in each cell, the hero at exactly the same scale and standing on the same baseline in every cell, about 75% of the cell high, wide empty margins, nothing touching or crossing a cell border.
+Row 1: (1) standing, facing the camera, hands on the hips, a confident cheeky grin with one small fang. (2) full side view walking to the LEFT, head on the left, tail on the right, mid-stride. (3) back view, standing, facing away from us, the tail hanging down the middle.
+Row 2: (4) trapped: facing the camera, both paws raised beside the head, worried open mouth, wide eyes. (5) victory: facing the camera, both arms thrown up high, eyes squeezed shut in a huge open laugh. (6) dizzy: sitting flat on the floor facing the camera, legs forward, spiral eyes, wobbly open mouth.
+
+CAMERA: orthographic, looking slightly down from about 30 degrees above eye level in every cell. Not isometric. Mouths and tongues are orange-red, never pink. No motion lines, no stars, no sweat drops: the game draws those.
+```
+
+## Báo (3×2)
+
+Như hổ, thay TIGER bằng LEOPARD và đoạn THE HERO:
+
+```
+THE HERO: a sly, fast little leopard, the tiger's partner. Golden-yellow fur with big dark-brown rosette spots on the forehead, arms, back, legs and tail, cream muzzle and belly, round ears with cream insides, a dark-brown nose, dark tear lines beside the nose, a long spotted tail. He wears a bright red bandana tied around the forehead like a headband, its two short ends hanging at the back, and a dark-green sleeveless shirt. Chibi proportions: a big round head about half of the total height, a small soft body, short limbs, small rounded paws. Huge glossy dark-brown eyes with big white catchlights, strong slanted brows. The same face, markings and outfit in every pose.
+```
+
 ## Phần chung
 
 ```
@@ -62,4 +86,4 @@ No grid lines, no frames, no text, no letters, no numbers, no logos, no watermar
 
 ## Cắt ảnh
 
-`python3 art-direction/cutout/gemini_atlas.py boss bombs jungle`, rồi `scripts/build-web.sh`.
+`python3 art-direction/cutout/gemini_atlas.py boss bombs jungle beasts`, rồi `scripts/build-web.sh`.

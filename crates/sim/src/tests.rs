@@ -199,6 +199,27 @@ fn bots_finish_rounds_on_every_map() {
 }
 
 
+/// Bots get the heroes of the map, each about as often, under names of
+/// their own.
+#[test]
+fn bots_are_cast_to_fit_the_map() {
+    for map in 0..maps::MAPS.len() as u8 {
+        let jungle = maps::get(map).theme == maps::JUNGLE;
+        for seed in 0..20 {
+            let (mut heroes, mut names) = (vec![0], vec!["Bot Hổ".to_string()]);
+            for i in 0..7 {
+                let (hero, name) = cast_bot(map, &heroes, &names, splitmix(seed * 7 + i));
+                assert_eq!(["Hổ", "Báo"].contains(&HEROES[hero as usize]), jungle, "{} on {}", HEROES[hero as usize], maps::get(map).name);
+                assert!(!names.contains(&name), "{name} twice");
+                heroes.push(hero);
+                names.push(name);
+            }
+            let most = heroes.iter().map(|h| heroes.iter().filter(|&x| x == h).count()).max().unwrap();
+            assert_eq!(most, if jungle { 4 } else { 1 });
+        }
+    }
+}
+
 // ---------------------------------------------------------------- boss mode
 
 /// An open boss-mode board without monsters or waves, already playing.

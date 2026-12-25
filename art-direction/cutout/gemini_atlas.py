@@ -1,8 +1,8 @@
 """Cuts Gemini's sheets out and packs them for the game.
 
-    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle]
+    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle beasts]
 
-Needs numpy and Pillow, any OS. Reads art-direction/<planes|boss|bombs|jungle>/:
+Needs numpy and Pillow, any OS. Reads art-direction/<planes|boss|bombs|jungle|beasts>/:
 sheets drawn by Gemini (prompts in PROMPTS-PLANES.md and PROMPTS-BOSS.md), a grid
 of objects on flat magenta, which is keyed out, and the transparent pictures
 render_planes.py makes. Writes web/assets/<name>.webp: square cells in a row and,
@@ -178,7 +178,29 @@ def jungle() -> None:
     pack("jungle", [block(b, 160) for b in things[:5]] + [fit(p, 160) for p in things[5:]], None)
 
 
+def beasts() -> None:
+    """The tiger's six poses, then the leopard's, as tall as the other heroes and
+    standing with their feet in the middle, wherever the tail is."""
+    side, tall = 256, 200
+    cells = []
+    for name in ("tiger", "leopard"):
+        poses = [cut(ART / "beasts" / f"gemini-{name}.webp", n, 3, 2) for n in range(6)]
+        k = tall / poses[0].height
+        tops = []
+        for p in poses:
+            p = resize(p, (round(p.width * k), round(p.height * k)))
+            feet = np.flatnonzero((np.asarray(p.getchannel("A"))[-tall // 16 :] > 127).any(0))
+            cell = Image.new("RGBA", (side, side))
+            cell.paste(p, (side // 2 - int(feet[0] + feet[-1]) // 2, side - 2 - p.height))
+            box = cell.getbbox()
+            assert box[0] > 0 and box[2] < side, f"{name} does not fit its cell"
+            tops.append(box[1])
+            cells.append(cell)
+        print(f"{name}: BEAST_TOPS in heroes.rs {tops}")
+    pack("beasts", cells, None)
+
+
 if __name__ == "__main__":
-    sheets = {"planes": planes, "boss": boss, "bombs": bombs, "jungle": jungle}
+    sheets = {"planes": planes, "boss": boss, "bombs": bombs, "jungle": jungle, "beasts": beasts}
     for name in sys.argv[1:] or sheets:
         sheets[name]()

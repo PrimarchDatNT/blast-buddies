@@ -10,6 +10,9 @@
 
 use crate::{CELLS, H, Mode, Tile, idx, rand_next};
 
+/// The jungle's `theme`.
+pub const JUNGLE: u8 = 4;
+
 /// Spawn point used by the n-th player: opposite corners first.
 pub const SPAWN_ORDER: [usize; 8] = [0, 3, 1, 2, 4, 5, 6, 7];
 
