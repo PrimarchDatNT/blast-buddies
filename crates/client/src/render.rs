@@ -137,8 +137,8 @@ const GLOW_SCALE: f64 = 4.0;
 /// changes: drawing the walls and crates anew took most of a frame.
 pub struct Layers {
     ground: Layer,
-    /// Theme and pixel size, as last drawn.
-    ground_key: Option<(usize, u32, u32)>,
+    /// Theme, whether its art has loaded and pixel size, as last drawn.
+    ground_key: Option<(usize, bool, u32, u32)>,
     /// The ground with the shadows of the walls and crates on it.
     floor: Layer,
     /// Theme, pixel size and tiles, as last drawn.
@@ -167,11 +167,12 @@ impl Layers {
     /// redrawing only what changed.
     fn paint_floor(&mut self, ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile], zoom: f64) {
         let (w, h) = canvas_size(ctx);
-        let bare = self.ground.wiped.take() || self.ground_key != Some((kind, w, h));
+        let key = (kind, art(kind).is_some(), w, h);
+        let bare = self.ground.wiped.take() || self.ground_key != Some(key);
         if bare {
             self.ground.reset(w, h);
             draw_ground(&self.ground.ctx, kind, zoom);
-            self.ground_key = Some((kind, w, h));
+            self.ground_key = Some(key);
         }
         let drawn = self.floor_key.as_ref().is_some_and(|(k, fw, fh, t)| (*k, *fw, *fh) == (kind, w, h) && t == tiles);
         if self.floor.wiped.take() || bare || !drawn {
@@ -201,7 +202,7 @@ impl Layers {
         let (w, _) = canvas_size(ctx);
         // whole pixels, so the picture lands exactly where it was drawn
         let top = ((OY + ty as f64 * T - ROW_ABOVE) * zoom).floor();
-        let key = (kind, sprites::loaded(Sheet::Jungle), w, *tiles);
+        let key = (kind, art(kind).is_some(), w, *tiles);
         if layer.wiped.take() || *drawn != Some(key) {
             layer.reset(w, ((T + ROW_ABOVE + ROW_BELOW) * zoom).ceil() as u32 + 1);
             begin(&layer.ctx, zoom);
@@ -401,8 +402,9 @@ struct Theme {
     decor: &'static str,
 }
 
-/// In the order of `THEMES` in crates/sim/build.rs: meadow, frost, workshop, lava, jungle.
-const THEMES: [Theme; 5] = [
+/// In the order of `THEMES` in crates/sim/build.rs: meadow, frost, workshop,
+/// lava, jungle, lake, desert.
+const THEMES: [Theme; 7] = [
     Theme {
         floor: ["#c0ea8c", "#b1e077"],
         seam: "#98ce64",
@@ -453,25 +455,62 @@ const THEMES: [Theme; 5] = [
         trim: "#7a4a1c",
         decor: "#3f7d2f",
     },
+    // a raft of planks on a lake: the slab's front and the halo are water
+    Theme {
+        floor: ["#dcc394", "#d3b886"],
+        seam: "#a98c5c",
+        side: "#3f8ea6",
+        halo: "#4fa9bd",
+        wall: ["#6cc0c4", "#3f95a6", "#3f8a3c"],
+        crate_: ["#e0a458", "#bd7f38", "#8a5a26"],
+        trim: "#6e4519",
+        decor: "#7a6038",
+    },
+    Theme {
+        floor: ["#ecd49c", "#e6cc92"],
+        seam: "#d3b375",
+        side: "#b07a45",
+        halo: "#d9a860",
+        wall: ["#d99a62", "#b4713f", "#86502c"],
+        crate_: ["#d9774a", "#b4552f", "#83391d"],
+        trim: "#f3d9a4",
+        decor: "#b3925a",
+    },
 ];
-/// The jungle: its blocks and plants are generated art. As vectors they are
-/// the meadow's, in jungle colours.
 const JUNGLE: usize = bb_sim::maps::JUNGLE as usize;
+const LAKE: usize = bb_sim::maps::LAKE as usize;
+const DESERT: usize = bb_sim::maps::DESERT as usize;
 
-/// Cells of the jungle sheet: three walls, two crates, then floor plants.
-const JUNGLE_CRATES: usize = 3;
-const JUNGLE_PLANTS: usize = 5;
-
-/// A generated block over cells x0..x1 × y0..y1, `h` tall, like `block`.
-fn art_block(ctx: &CanvasRenderingContext2d, n: usize, (x0, y0, x1, y1): (f64, f64, f64, f64), h: f64) {
-    let (l, top, w, tall) = (OX + x0 * T, OY + y0 * T - h, (x1 - x0) * T, (y1 - y0) * T + h);
-    // its body is the middle 3/4 of the cell; moss and vines hang over
-    sprites::draw(ctx, Sheet::Jungle, n, false, (l - w / 6.0, top - tall / 6.0, w * 4.0 / 3.0, tall * 4.0 / 3.0));
+/// The generated blocks and floor things of a theme that has them. All such
+/// sheets are alike: three walls, two crates, then four things on the floor.
+fn tile_sheet(kind: usize) -> Option<Sheet> {
+    match kind {
+        JUNGLE => Some(Sheet::Jungle),
+        LAKE => Some(Sheet::Lake),
+        DESERT => Some(Sheet::Desert),
+        _ => None,
+    }
 }
 
-/// The theme whose vector shapes stand in for `kind`.
+/// `tile_sheet`, once it has loaded.
+fn art(kind: usize) -> Option<Sheet> {
+    tile_sheet(kind).filter(|&s| sprites::loaded(s))
+}
+
+const ART_CRATES: usize = 3;
+const ART_FLOOR: usize = 5;
+
+/// A generated block over cells x0..x1 × y0..y1, `h` tall, like `block`.
+fn art_block(ctx: &CanvasRenderingContext2d, sheet: Sheet, n: usize, (x0, y0, x1, y1): (f64, f64, f64, f64), h: f64) {
+    let (l, top, w, tall) = (OX + x0 * T, OY + y0 * T - h, (x1 - x0) * T, (y1 - y0) * T + h);
+    // its body is the middle 3/4 of the cell; moss and vines hang over
+    sprites::draw(ctx, sheet, n, false, (l - w / 6.0, top - tall / 6.0, w * 4.0 / 3.0, tall * 4.0 / 3.0));
+}
+
+/// The theme whose vector shapes stand in for `kind`: without their art the
+/// jungle, the lake and the desert are the meadow in their own colours.
 fn vector_kind(kind: usize) -> usize {
-    if kind == JUNGLE { 0 } else { kind }
+    if tile_sheet(kind).is_some() { 0 } else { kind }
 }
 
 // ---------------------------------------------------------------- shapes
@@ -838,10 +877,11 @@ fn draw_backdrop(ctx: &CanvasRenderingContext2d) {
 /// The board on its slab, with the floor pattern.
 fn draw_board(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
     let (w, h) = (W as f64 * T, H as f64 * T);
-    let m = 0.3 * T;
+    // the lake reaches further out than the other themes' tinted footprint
+    let m = if kind == LAKE { 0.55 * T } else { 0.3 * T };
     ctx.begin_path();
     ctx.rect(OX - m, OY - m + SLAB + 3.0, w + 2.0 * m, h + 2.0 * m);
-    ctx.set_global_alpha(0.45);
+    ctx.set_global_alpha(if kind == LAKE { 0.85 } else { 0.45 });
     ctx.set_fill_style_str(th.halo);
     ctx.fill();
     ctx.set_global_alpha(1.0);
@@ -865,6 +905,23 @@ fn draw_board(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
     ctx.set_fill_style_str(th.floor[1]);
     ctx.fill();
 
+    match kind {
+        LAKE => draw_raft(ctx, th),
+        DESERT => draw_sand(ctx, th),
+        _ => draw_seams(ctx, th, kind),
+    }
+    draw_decor(ctx, th, kind);
+
+    ctx.begin_path();
+    ctx.rect(OX, OY, w, h);
+    ctx.set_stroke_style_str(INK);
+    ctx.set_line_width(LW);
+    ctx.stroke();
+}
+
+/// The lines between floor cells.
+fn draw_seams(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
+    let (w, h) = (W as f64 * T, H as f64 * T);
     ctx.begin_path();
     for k in 1..W {
         let x = OX + k as f64 * T;
@@ -881,12 +938,92 @@ fn draw_board(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
     ctx.set_stroke_style_str(th.seam);
     ctx.set_line_width(1.0);
     ctx.stroke();
-    draw_decor(ctx, th, kind);
+}
 
+/// The lake's raft: planks lying across, water showing in the gaps between
+/// them, and here and there a nail or a rope.
+fn draw_raft(ctx: &CanvasRenderingContext2d, th: &Theme) {
+    let w = W as f64 * T;
+    // the water round the raft, on its halo
     ctx.begin_path();
-    ctx.rect(OX, OY, w, h);
-    ctx.set_stroke_style_str(INK);
-    ctx.set_line_width(LW);
+    for k in 0..(2 * (W + H)) as usize {
+        let r = cell_hash(k, 23);
+        let along = (r % 1000) as f64 / 1000.0;
+        let out = 10.0 + ((r >> 10) % 10) as f64;
+        let h = H as f64 * T;
+        let (x, y) = match k % 4 {
+            0 => (OX + along * w, OY - out),
+            1 => (OX + along * w, OY + h + SLAB + out),
+            2 => (OX - out - 6.0, OY + along * h),
+            _ => (OX + w + out - 6.0, OY + along * h),
+        };
+        ctx.move_to(x, y);
+        ctx.quadratic_curve_to(x + 6.0, y - 3.0, x + 12.0, y);
+    }
+    ctx.set_stroke_style_str("rgba(255,255,255,0.55)");
+    ctx.set_line_width(1.5);
+    ctx.stroke();
+
+    for ty in 0..H {
+        let y = OY + ty as f64 * T;
+        // two planks to a cell, faintly apart
+        rect(ctx, "rgba(120,85,45,0.22)", OX, y + T / 2.0, w, 1.0);
+        if ty > 0 {
+            rect(ctx, th.side, OX, y - 1.5, w, 3.0);
+        }
+        // where one plank ends and the next begins, with its nails
+        for half in 0..2 {
+            let y = y + half as f64 * T / 2.0;
+            let mut x = 40.0 + (cell_hash((ty * 2 + half) as usize, 29) % 160) as f64;
+            while x < w - 20.0 {
+                rect(ctx, th.seam, OX + x, y + 1.5, 1.5, T / 2.0 - 3.0);
+                blob(ctx, th.decor, OX + x - 4.0, y + T / 4.0, 1.3, 1.3);
+                blob(ctx, th.decor, OX + x + 5.5, y + T / 4.0, 1.3, 1.3);
+                x += 150.0 + (cell_hash(x as usize, 31) % 130) as f64;
+            }
+        }
+    }
+    // ropes lashing neighbouring planks together
+    ctx.begin_path();
+    for c in 0..CELLS {
+        let r = cell_hash(c, 37);
+        let (tx, ty) = cell_grid(c);
+        if ty > 0 && r.is_multiple_of(11) {
+            let (x, y) = pos(tx as f64 + 0.2 + ((r >> 8) % 60) as f64 / 100.0, ty as f64);
+            for dx in [-3.0, 2.0] {
+                ctx.move_to(x + dx, y - 5.0);
+                ctx.line_to(x + dx + 2.0, y + 5.0);
+            }
+        }
+    }
+    ctx.set_line_cap("round");
+    ctx.set_stroke_style_str("#8d6c3f");
+    ctx.set_line_width(2.4);
+    ctx.stroke();
+    ctx.set_line_cap("butt");
+}
+
+/// The desert's sand: faint ripples and a few pebbles.
+fn draw_sand(ctx: &CanvasRenderingContext2d, th: &Theme) {
+    ctx.begin_path();
+    for c in 0..CELLS {
+        let r = cell_hash(c, 41);
+        let (tx, ty) = cell_grid(c);
+        let (x, y) = pos(tx as f64 + 0.1 + (r % 25) as f64 / 100.0, ty as f64 + 0.25 + ((r >> 8) % 50) as f64 / 100.0);
+        if r.is_multiple_of(3) {
+            for (dx, dy) in [(0.0, 0.0), (7.0, 6.0)] {
+                ctx.move_to(x + dx, y + dy);
+                ctx.quadratic_curve_to(x + dx + 7.0, y + dy - 4.0, x + dx + 14.0, y + dy);
+                ctx.quadratic_curve_to(x + dx + 21.0, y + dy + 4.0, x + dx + 27.0, y + dy);
+            }
+        } else if r % 17 == 1 {
+            for (dx, dy, s) in [(6.0, 0.0, 2.4), (12.0, 3.0, 1.6)] {
+                blob(ctx, th.decor, x + dx, y + dy, s, s * 0.75);
+            }
+        }
+    }
+    ctx.set_stroke_style_str(th.seam);
+    ctx.set_line_width(1.3);
     ctx.stroke();
 }
 
@@ -897,11 +1034,17 @@ fn draw_decor(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
         let (tx, ty) = cell_grid(c);
         let (gx, gy) = (tx as f64 + 0.3 + (r % 40) as f64 / 100.0, ty as f64 + 0.3 + ((r >> 8) % 40) as f64 / 100.0);
         let (x, y) = pos(gx, gy);
-        if kind == JUNGLE && sprites::loaded(Sheet::Jungle) {
-            if r.is_multiple_of(7) {
+        if let Some(sheet) = art(kind) {
+            // fewer on the pale floors of the lake and the desert
+            let every = if kind == JUNGLE { 7 } else { 13 };
+            if r.is_multiple_of(every) {
                 let side = 24.0;
-                sprites::draw(ctx, Sheet::Jungle, JUNGLE_PLANTS + (r / 7) as usize % 4, false, (x - side / 2.0, y - side / 2.0, side, side));
+                sprites::draw(ctx, sheet, ART_FLOOR + (r / every) as usize % 4, false, (x - side / 2.0, y - side / 2.0, side, side));
             }
+            continue;
+        }
+        // the raft and the sand have their own details, painted with the floor
+        if kind == LAKE || kind == DESERT {
             continue;
         }
         match (vector_kind(kind), r % 9) {
@@ -969,9 +1112,9 @@ fn draw_wall(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize, c: usize) 
     let (x0, y0) = (tx as f64 + 0.02, ty as f64 + 0.02);
     let (x1, y1) = (tx as f64 + 0.98, ty as f64 + 0.98);
     let r = cell_hash(c, 11);
-    if kind == JUNGLE && sprites::loaded(Sheet::Jungle) {
-        // mostly carved stone, some overgrown, a few with a face
-        return art_block(ctx, [0, 0, 0, 1, 1, 2][r as usize % 6], (x0, y0, x1, y1), WALL_H);
+    if let Some(sheet) = art(kind) {
+        // mostly the first, plain one, some the second, a few the third
+        return art_block(ctx, sheet, [0, 0, 0, 1, 1, 2][r as usize % 6], (x0, y0, x1, y1), WALL_H);
     }
     block(ctx, (x0, y0, x1, y1), 0.0, WALL_H, [th.wall[0], th.wall[1]]);
     let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
@@ -1082,8 +1225,8 @@ fn draw_crate(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize, c: usize,
     if h < 1.0 {
         return;
     }
-    if kind == JUNGLE && sprites::loaded(Sheet::Jungle) {
-        return art_block(ctx, JUNGLE_CRATES + cell_hash(c, 7) as usize % 2, (x0, y0, x1, y1), h);
+    if let Some(sheet) = art(kind) {
+        return art_block(ctx, sheet, ART_CRATES + cell_hash(c, 7) as usize % 2, (x0, y0, x1, y1), h);
     }
     block(ctx, (x0, y0, x1, y1), 0.0, h, [th.crate_[0], th.crate_[1]]);
     let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);

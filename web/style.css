@@ -45,7 +45,16 @@ button.ghost:active { transform: none; }
 .card { border: 2px solid var(--ink); border-radius: 14px; padding: 14px 16px; background: var(--paper); display: flex; flex-direction: column; box-shadow: var(--lift); }
 .card button { margin-top: auto; }
 .card .row label, .card label.row { justify-content: space-between; width: 100%; }
-.heroes { display: grid; grid-template-columns: repeat(auto-fit, minmax(46px, 1fr)); gap: 8px; }
+.heroes { display: grid; gap: 8px; }
+/* 17 heroes: rows of 9 and 8, and of 6, 6 and 5 where the menu is narrow */
+#heroes { grid-template-columns: repeat(9, minmax(0, 1fr)); }
+#menu { container-type: inline-size; }
+@container (max-width: 479px) { #heroes { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@container (max-width: 319px) {
+  #heroes { gap: 4px; }
+  #heroes .hero { font-size: 10px; padding: 3px 0; }
+  #heroes .portrait { width: 100% !important; max-width: 38px; height: auto !important; }
+}
 .skins { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
 .skins .hero { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 5px; }
 .skins .hero .portrait { margin: 0; }

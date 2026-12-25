@@ -25,11 +25,14 @@ pub enum Sheet {
     Jungle,
     /// The maps' bot heroes, a row of six poses each. Has no tinted rows.
     Beasts,
+    /// The lily lake and the desert, laid out like the jungle.
+    Lake,
+    Desert,
 }
 
 /// File name and cell side in pixels, in the order of `Sheet`.
-const SHEETS: [(&str, f64); 7] =
-    [("planes", 256.0), ("boss", 320.0), ("crab", 320.0), ("leopard", 320.0), ("bombs", 128.0), ("jungle", 160.0), ("beasts", 256.0)];
+const SHEETS: [(&str, f64); 9] =
+    [("planes", 256.0), ("boss", 320.0), ("crab", 320.0), ("leopard", 320.0), ("bombs", 128.0), ("jungle", 160.0), ("beasts", 256.0), ("lake", 160.0), ("desert", 160.0)];
 /// Pixels between cells and around the sheet.
 const GAP: f64 = 4.0;
 

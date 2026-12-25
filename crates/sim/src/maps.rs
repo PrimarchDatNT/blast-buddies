@@ -14,6 +14,10 @@ use crate::{CELLS, H, Mode, Tile, idx, rand_next};
 pub const FROST: u8 = 1;
 /// The jungle's `theme`.
 pub const JUNGLE: u8 = 4;
+/// The lily lake's.
+pub const LAKE: u8 = 5;
+/// The desert's.
+pub const DESERT: u8 = 6;
 
 /// Spawn point used by the n-th player: opposite corners first.
 pub const SPAWN_ORDER: [usize; 8] = [0, 3, 1, 2, 4, 5, 6, 7];
@@ -106,6 +110,29 @@ mod tests {
             for (x, y) in [(lx, ly), (lx + 1, ly), (lx, ly + 1), (lx + 1, ly + 1)] {
                 assert!(crate::in_bounds(x, y) && b.tiles[idx(x, y)] != Tile::Wall, "{}: lair blocked", m.name);
             }
+        }
+    }
+
+    /// With the crates gone, every open cell of every map is connected: all
+    /// spawns reach each other and nothing is walled in.
+    #[test]
+    fn no_cell_is_walled_in() {
+        for m in &MAPS {
+            let b = m.build(&mut 1);
+            let open = |(x, y): (i32, i32)| crate::in_bounds(x, y) && b.tiles[idx(x, y)] != Tile::Wall;
+            let mut region = vec![b.spawns[0]];
+            let mut k = 0;
+            while k < region.len() {
+                let (x, y) = region[k];
+                k += 1;
+                for next in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+                    if open(next) && !region.contains(&next) {
+                        region.push(next);
+                    }
+                }
+            }
+            let cells = b.tiles.iter().filter(|&&t| t != Tile::Wall).count();
+            assert_eq!(region.len(), cells, "{}: cells cut off from spawn 1", m.name);
         }
     }
 

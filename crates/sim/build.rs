@@ -12,7 +12,7 @@ use heroes::HEROES;
 const W: usize = 23;
 const H: usize = 15;
 /// In the order of `THEMES` in the client's render.rs.
-const THEMES: [&str; 5] = ["meadow", "frost", "workshop", "lava", "jungle"];
+const THEMES: [&str; 7] = ["meadow", "frost", "workshop", "lava", "jungle", "lake", "desert"];
 
 fn main() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../maps");
