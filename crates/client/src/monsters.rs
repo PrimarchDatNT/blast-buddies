@@ -1,12 +1,13 @@
-//! The monsters and the boss of the boss mode, drawn like the heroes: flat
+//! The monsters and the bosses of the boss mode, drawn like the heroes: flat
 //! vector shapes with thick ink outlines and a shade on the lower right,
 //! around their feet at (x, y). All of them are original designs: a jelly,
-//! a grumpy mushroom, a bee, an armoured beetle and the volcano turtle.
+//! a grumpy mushroom, a bee, an armoured beetle and the bosses: the volcano
+//! turtle and, only as generated art, the iceberg crab and the temple armadillo.
 
 use std::f64::consts::{PI, TAU};
 
 use bb_sim::monsters::{BOSS_DYING_TICKS, DYING_TICKS, ERUPT_TICKS, LAND_TICKS, ROAR_TICKS, SPIN_TICKS, STOMP_TICKS};
-use bb_sim::{Act, Dir, Kind, Monster};
+use bb_sim::{Act, Dir, Kind, Monster, maps};
 use web_sys::CanvasRenderingContext2d;
 
 use crate::sprites::{self, Sheet};
@@ -15,9 +16,10 @@ use crate::style::{GOLD, INK, ORANGE, circle, inked, oval, poly, rrect, star};
 type Ctx = CanvasRenderingContext2d;
 
 const LW: f64 = 2.4;
+/// The frosty maps' `theme`.
+const FROST: u8 = 1;
 /// Size of the small monsters next to the heroes.
 const SMALL: f64 = 1.15;
-pub const BOSS_NAME: &str = "RÙA HOẢ SƠN";
 /// How high the boss starts its drop, px.
 pub const LAND_HEIGHT: f64 = 320.0;
 
@@ -136,13 +138,14 @@ fn brow(c: &Ctx, x: f64, y: f64, r: f64, inner: f64) {
 }
 
 /// Smoke puffs drifting from (x, y) as the clock runs.
-fn puffs(c: &Ctx, x: f64, y: f64, t: f64, n: usize, size: f64, rise: f64) {
+#[allow(clippy::too_many_arguments)]
+fn puffs(c: &Ctx, color: &str, x: f64, y: f64, t: f64, n: usize, size: f64, rise: f64) {
     for k in 0..n {
         let p = (t * 0.6 + k as f64 / n as f64).fract();
         let (px, py) = (x + (p * 5.0 + k as f64 * 2.1).sin() * 6.0, y - p * rise);
         c.set_global_alpha((1.0 - p) * 0.9);
         circle(c, px, py, size * (0.5 + p * 0.7));
-        inked(c, "#e9e2da", 1.6);
+        inked(c, color, 1.6);
     }
     c.set_global_alpha(1.0);
 }
@@ -159,11 +162,11 @@ fn poof(c: &Ctx, x: f64, y: f64, p: f64, reach: f64) {
     c.set_global_alpha(1.0);
 }
 
-/// Draws monster `m` with its feet at (x, y).
-pub fn draw_monster(c: &Ctx, m: &Monster, x: f64, y: f64, time: f64) {
+/// Draws monster `m` with its feet at (x, y). `look` is the boss of its map.
+pub fn draw_monster(c: &Ctx, m: &Monster, look: &Boss, x: f64, y: f64, time: f64) {
     let f = Frame::new(m, time);
     if m.big() {
-        return boss(c, m, &f, x, y, time);
+        return boss(c, m, look, &f, x, y, time);
     }
     c.save();
     let _ = c.translate(x, y);
@@ -428,6 +431,52 @@ fn beetle(c: &Ctx, f: &Frame, x: f64, y: f64, cracked: bool) {
 
 // ---------------------------------------------------------------- the boss
 
+/// What the boss of a map looks like. They all move and fight alike.
+pub struct Boss {
+    pub name: &'static str,
+    sheet: Sheet,
+    /// The smoking hole on its back in each cell of the sheet: px right of the
+    /// middle and above the feet. None where it is out of sight, cold or behind
+    /// the dizzy stars.
+    vents: [Option<(f64, f64)>; 9],
+    /// Colours of what the hole spits before a throw, and of its smoke.
+    spatter: &'static str,
+    smoke: &'static str,
+}
+
+const TURTLE: Boss = Boss {
+    name: "RÙA HOẢ SƠN",
+    sheet: Sheet::Boss,
+    vents: [Some((2.0, 115.0)), Some((12.0, 114.0)), Some((0.0, 113.0)), Some((2.0, 117.0)), None, None, Some((0.0, 78.0)), Some((0.0, 85.0)), None],
+    spatter: ORANGE,
+    smoke: "#e9e2da",
+};
+const CRAB: Boss = Boss {
+    name: "CUA BĂNG SƠN",
+    sheet: Sheet::Crab,
+    vents: [Some((0.0, 119.0)), Some((22.0, 118.0)), Some((0.0, 118.0)), Some((0.0, 121.0)), None, None, Some((0.0, 93.0)), Some((2.0, 93.0)), None],
+    spatter: "#8fe6ff",
+    smoke: "#e2f5ff",
+};
+const ARMADILLO: Boss = Boss {
+    name: "TATU CỔ MIẾU",
+    sheet: Sheet::Armadillo,
+    vents: [Some((0.0, 105.0)), Some((12.0, 104.0)), Some((0.0, 104.0)), Some((0.0, 107.0)), None, None, Some((0.0, 72.0)), Some((-1.0, 78.0)), None],
+    spatter: "#4fe3c1",
+    smoke: "#d5f0de",
+};
+
+pub const BOSSES: [&Boss; 3] = [&TURTLE, &CRAB, &ARMADILLO];
+
+/// The boss of the maps with this theme.
+pub fn boss_of(theme: u8) -> &'static Boss {
+    match theme {
+        FROST => &CRAB,
+        maps::JUNGLE => &ARMADILLO,
+        _ => &TURTLE,
+    }
+}
+
 const SKIN: &str = "#7cc95a";
 const SKIN_D: &str = "#56a33e";
 const SHELL: &str = "#b06c3b";
@@ -510,13 +559,10 @@ const SHUT_TURNED: usize = 7;
 const BEATEN: usize = 8;
 /// Side of the square a sheet cell is drawn in; the feet are on its lower edge.
 const BOSS_SIZE: f64 = 150.0;
-/// Where the smoking crater is in each cell: px right of the middle and above
-/// the feet. None where it is out of sight or cold.
-const CRATERS: [Option<(f64, f64)>; 9] =
-    [Some((2.0, 115.0)), Some((12.0, 114.0)), Some((0.0, 113.0)), Some((2.0, 117.0)), None, None, Some((0.0, 78.0)), Some((0.0, 85.0)), None];
 
-/// The volcano turtle from the generated sheet, 2×2 cells, feet along (x, y).
-fn boss_art(c: &Ctx, m: &Monster, f: &Frame, p: &BossPose, pale: bool, x: f64, y: f64) {
+/// The boss from its generated sheet, 2×2 cells, feet along (x, y).
+#[allow(clippy::too_many_arguments)]
+fn boss_art(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, p: &BossPose, pale: bool, x: f64, y: f64) {
     let t = f.t;
     let mut mirror = f.side && f.flip;
     let cell = if p.dying > 0.3 {
@@ -551,9 +597,9 @@ fn boss_art(c: &Ctx, m: &Monster, f: &Frame, p: &BossPose, pale: bool, x: f64, y
     let _ = c.translate(x, base);
     let _ = c.rotate(tilt);
     let _ = c.scale(if mirror { -1.0 } else { 1.0 }, squash);
-    sprites::draw(c, Sheet::Boss, cell, pale, (-BOSS_SIZE / 2.0, -BOSS_SIZE, BOSS_SIZE, BOSS_SIZE));
-    if let Some((cx, up)) = CRATERS[cell] {
-        crater(c, p, cx, -up, t);
+    sprites::draw(c, look.sheet, cell, pale, (-BOSS_SIZE / 2.0, -BOSS_SIZE, BOSS_SIZE, BOSS_SIZE));
+    if let Some((cx, up)) = look.vents[cell] {
+        vent(c, look, p, cx, -up, t);
     }
     c.restore();
     match cell {
@@ -564,8 +610,9 @@ fn boss_art(c: &Ctx, m: &Monster, f: &Frame, p: &BossPose, pale: bool, x: f64, y
     }
 }
 
-/// The volcano turtle, 2×2 cells, feet along (x, y).
-fn boss(c: &Ctx, m: &Monster, f: &Frame, x: f64, y: f64, time: f64) {
+/// The boss, 2×2 cells, feet along (x, y): without its art, any of them is the
+/// volcano turtle in vectors.
+fn boss(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, x: f64, y: f64, time: f64) {
     let p = boss_pose(m, time);
     let t = f.t;
     let pale = f.pale || (p.dying > 0.0 && p.dying < 0.6 && (time / 110.0) as i64 % 2 == 0);
@@ -585,10 +632,10 @@ fn boss(c: &Ctx, m: &Monster, f: &Frame, x: f64, y: f64, time: f64) {
         let _ = c.translate(-x, -y);
     }
 
-    if sprites::loaded(Sheet::Boss) {
-        boss_art(c, m, f, &p, pale, x, y);
+    if sprites::loaded(look.sheet) {
+        boss_art(c, m, look, f, &p, pale, x, y);
         c.restore();
-        return last_breath(c, &p, x, y, t);
+        return last_breath(c, look, &p, x, y, t);
     }
 
     // legs, unless tucked in
@@ -664,7 +711,7 @@ fn boss(c: &Ctx, m: &Monster, f: &Frame, x: f64, y: f64, time: f64) {
     inked(c, if p.glow > 0.7 { GOLD } else { LAVA }, 2.0);
     oval(c, x, sy - 90.5, 6.0, 2.0, 0.0);
     fill(c, "#fff1b8");
-    crater(c, &p, x, sy - 90.0, t);
+    vent(c, look, &p, x, sy - 90.0, t);
 
     // the head pokes out of the front, or the side, or a tail at the back
     if !p.hidden {
@@ -676,22 +723,22 @@ fn boss(c: &Ctx, m: &Monster, f: &Frame, x: f64, y: f64, time: f64) {
         }
     }
     c.restore();
-    last_breath(c, &p, x, y, t);
+    last_breath(c, look, &p, x, y, t);
 }
 
-/// Lava spatter and smoke over the boss's crater at (x, y).
-fn crater(c: &Ctx, p: &BossPose, x: f64, y: f64, t: f64) {
+/// Spatter and smoke over the hole on the boss's back at (x, y).
+fn vent(c: &Ctx, look: &Boss, p: &BossPose, x: f64, y: f64, t: f64) {
     if p.glow > 0.55 {
         c.set_global_alpha(((p.glow - 0.55) * 2.0).min(1.0));
         for k in 0..4 {
             let a = t * 9.0 + k as f64 * 1.7;
             let r = 5.0 + (k % 2) as f64 * 2.0;
             circle(c, x + a.sin() * 9.0, y - 8.0 - ((t * 4.0 + k as f64 * 0.37).fract()) * 26.0, r * 0.6);
-            inked(c, ORANGE, 1.4);
+            inked(c, look.spatter, 1.4);
         }
         c.set_global_alpha(1.0);
     }
-    puffs(c, x + 2.0, y - 8.0, t, 3, 6.0 + p.glow * 3.0, 30.0);
+    puffs(c, look.smoke, x + 2.0, y - 8.0, t, 3, 6.0 + p.glow * 3.0, 30.0);
 }
 
 /// Speed lines beside the spinning shell, whose foot is at (x, y).
@@ -728,12 +775,12 @@ fn sound_waves(c: &Ctx, x: f64, y: f64, dir: f64, r0: f64, t: f64) {
 }
 
 /// Smoke from the boss as it falls, then the cloud it leaves in.
-fn last_breath(c: &Ctx, p: &BossPose, x: f64, y: f64, t: f64) {
+fn last_breath(c: &Ctx, look: &Boss, p: &BossPose, x: f64, y: f64, t: f64) {
     if p.dying > 0.65 {
         poof(c, x, y - 34.0, (p.dying - 0.65) / 0.35, 60.0);
     } else if p.dying > 0.0 {
-        puffs(c, x - 26.0, y - 40.0, t * 2.0, 3, 9.0, 40.0);
-        puffs(c, x + 26.0, y - 46.0, t * 2.0 + 0.5, 3, 9.0, 40.0);
+        puffs(c, look.smoke, x - 26.0, y - 40.0, t * 2.0, 3, 9.0, 40.0);
+        puffs(c, look.smoke, x + 26.0, y - 46.0, t * 2.0 + 0.5, 3, 9.0, 40.0);
     }
 }
 
@@ -783,8 +830,8 @@ fn boss_head(c: &Ctx, f: &Frame, p: &BossPose, hx: f64, hy: f64, skin: &str, ski
 }
 
 /// A small head-on picture of a monster kind for the HUD, inside a box of
-/// `size` px centred on (x, y).
-pub fn icon(c: &Ctx, kind: Kind, x: f64, y: f64, size: f64, time: f64) {
+/// `size` px centred on (x, y). `look` is the boss of the map.
+pub fn icon(c: &Ctx, kind: Kind, look: &Boss, x: f64, y: f64, size: f64, time: f64) {
     let m = Monster {
         id: 0,
         kind,
@@ -809,6 +856,29 @@ pub fn icon(c: &Ctx, kind: Kind, x: f64, y: f64, size: f64, time: f64) {
     c.save();
     let _ = c.translate(x, y + size * foot);
     let _ = c.scale(k, k);
-    draw_monster(c, &m, 0.0, 0.0, time);
+    draw_monster(c, &m, look, 0.0, 0.0, time);
     c.restore();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bb_sim::Mode;
+    use std::collections::BTreeSet;
+
+    /// Boss maps of different themes have different bosses, by name and by art,
+    /// and every boss has a map.
+    #[test]
+    fn each_boss_theme_has_its_own_boss() {
+        let themes: BTreeSet<u8> = maps::MAPS.iter().filter(|m| m.mode == Mode::Boss).map(|m| m.theme).collect();
+        let looks: Vec<&Boss> = themes.into_iter().map(boss_of).collect();
+        assert_eq!(looks.len(), BOSSES.len());
+        for (i, a) in looks.iter().enumerate() {
+            assert!(looks[..i].iter().all(|b| a.name != b.name && a.sheet as usize != b.sheet as usize), "{} twice", a.name);
+        }
+        let boss_on = |map: &str| boss_of(maps::MAPS.iter().find(|m| m.name == map).unwrap().theme).name;
+        assert_eq!(boss_on("Hang Núi Lửa"), "RÙA HOẢ SƠN");
+        assert_eq!(boss_on("Cảng Băng Trôi"), "CUA BĂNG SƠN");
+        assert_eq!(boss_on("Đền Rừng Cổ"), "TATU CỔ MIẾU");
+    }
 }

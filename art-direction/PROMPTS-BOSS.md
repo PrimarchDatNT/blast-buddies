@@ -1,11 +1,12 @@
 # Prompt Gemini (Nano Banana): boss, bom, gạch rừng, nhân vật bot
 
-Mười bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-boss.webp`, `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`, `beasts/gemini-<tiger|leopard|cow|bear|mouse|dragon|walrus>.webp`.
+Mười hai bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-<boss|crab|armadillo>.webp`, `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`, `beasts/gemini-<tiger|leopard|cow|bear|mouse|dragon|walrus>.webp`.
 
 Đính kèm:
 
 - **Image 1** (boss, bom, gạch rừng): ảnh mẫu phong cách, gồm vài nhân vật trong `web/assets/heroes.webp` và dải icon `web/assets/items.webp` đặt trên nền kem.
-- **Image 2** (boss): bảng boss vẽ bằng code, chụp từ `blastBuddies.monsterSheet()` khi chưa có `boss.webp`.
+- **Image 2** (Rùa Hoả Sơn): bảng boss vẽ bằng code, chụp từ `blastBuddies.monsterSheet()` khi chưa có `boss.webp`.
+- **Image 2** (hai boss sau): ảnh gốc của Rùa Hoả Sơn, thu còn 1254 px, chỉ để theo bố cục, cỡ và chín tư thế.
 - **Image 2** (gạch rừng): ảnh phóng to vài ô của Đồng Cỏ Nắng, để Gemini vẽ đúng góc nhìn và tỉ lệ khối.
 
 Mỗi prompt là phần riêng của bảng, rồi tới phần chung.
@@ -21,6 +22,80 @@ LAYOUT: one square image, a strict grid of 3 columns x 3 rows, one pose centred 
 Row 1: (1) standing, facing the camera, menacing grin. (2) full side view walking to the LEFT, head on the left, one front leg lifted. (3) back view, facing away from us, the shell, the volcano and a short pointed tail.
 Row 2: (4) roaring at the camera, mouth wide open with two fangs, head raised. (5) rearing up toward the camera on its hind legs, both front legs raised high, about to stomp the ground. (6) dazed: sitting facing the camera, dizzy spiral eyes, tongue-less open mouth, head tilted.
 Row 3: (7) hiding: only the closed shell with its volcano, lying flat on the ground, head, legs and tail completely pulled in, dark empty openings under the golden rim, seen from the front. (8) the same closed shell turned a third of the way round, so the plates and lava cracks sit differently. (9) defeated: facing the camera, lying flat on its belly, legs spread out, eyes closed as X shapes, the volcano's lava gone dark and cold.
+
+CAMERA: orthographic, looking slightly down from about 30 degrees above eye level in every cell. Not isometric.
+```
+
+## Boss: Cua Băng Sơn (3×3)
+
+Vẽ ba bước. Ảnh trong repo là kết quả bước 3; bảng của bước 1 và 2 không giữ. Bước 2 và 3 gửi đúng như dưới, không thêm phần chung.
+
+Bước 1, dáng và vỏ băng (con cua lúc này màu cam):
+
+```
+Create an image: the pose sheet of the HERMIT CRAB BOSS of a cheerful bomb-dropping party game. Image 1 is the style reference (the heroes and icons of the same game: copy the rendering, not the characters). Image 2 is the finished pose sheet of another boss of the same game: use it only as the template for the layout. Match its grid, the size of the boss in each cell, the baseline, the camera, the nine poses in the same order and the level of finish, but do NOT copy the turtle: no turtle, no green skin, no hexagonal plates, no volcano, no lava. The new boss is a completely different creature.
+
+THE BOSS: a huge, stocky, grumpy hermit crab that carries an iceberg as its shell. The crab: a warm tangerine-orange body with a cream belly, a wide flat face with a big mouth, two fierce golden eyes on short thick stalks under heavy brows, two enormous chunky front claws with cream tips, and four thick stubby legs. The shell: a big dome of smooth faceted glacier ice, deep teal at the bottom turning to bright cyan at the top, with thick rounded white snow draped over its shoulders, a few chunky ice spikes, and a chunky pale ice rim around its lower edge. On top of the shell a small open ice crater, like a frozen geyser, with a wide round mouth glowing bright icy white-cyan inside. It is wide and heavy, about as wide as it is tall, with the glowing opening always the highest point of the closed shell. No smoke, no mist, no steam, no snowflakes, no flying ice, no stars, no motion lines: the game animates those. No violet or purple in the ice or its shadows, only teal, cyan and white. The same face, colours and shell in every pose.
+
+LAYOUT: one square image, a strict grid of 3 columns x 3 rows, one pose centred in each cell, the boss at exactly the same scale and standing on the same baseline in every cell, about 75% of the cell wide, wide empty margins, nothing touching or crossing a cell border.
+Row 1: (1) standing on its legs, facing the camera, both claws resting on the ground in front, menacing grin. (2) full side view walking to the LEFT, face and claws on the left, the ice shell behind it on the right, one front leg lifted. (3) back view, facing away from us, no face visible: the ice shell, its crater and the tips of the legs.
+Row 2: (4) roaring at the camera, mouth wide open with two fangs, both claws opened. (5) rearing up toward the camera on its back legs, showing the cream belly, both giant claws raised high, about to slam the ground. (6) dazed: sitting facing the camera, claws hanging limp on the ground, dizzy spiral eyes, open mouth, eye stalks drooping.
+Row 3: (7) hiding: only the closed ice shell with its crater, lying flat on the ground, the crab completely pulled inside, no eyes, no claws and no legs visible, a dark empty opening under the pale ice rim, seen from the front. (8) the same closed ice shell turned a third of the way round, so the facets, snow and spikes sit differently, again no eyes, claws or legs visible. (9) defeated: facing the camera, lying flat on its belly, legs and claws spread out, eyes closed as X shapes, the ice shell turned dull dark grey-blue, the crater dark and empty, no glow.
+
+CAMERA: orthographic, looking slightly down from about 30 degrees above eye level in every cell. Not isometric.
+```
+
+Bước 2, chỉ đính kèm bảng của bước 1 làm Image 1; đổi da sang cyan, thêm gai băng:
+
+```
+Edit Image 1: RECOLOUR the CRAB in this finished 3x3 boss pose sheet of a cheerful bomb-dropping party game, and grow ice spikes on it. Image 1 is the master. Give back the same sheet with only the crab's own body changed.
+
+KEEP EXACTLY AS IN IMAGE 1: the strict grid of 3 columns x 3 rows, the order of the nine poses, every pose, the position and size of the boss in every cell, the baseline, the camera, the faces and expressions, the golden yellow eyes with their fierce look, the fangs, the ice shell with its crater, snow and facets, the flat magenta #FF00FF background, the glossy 3D cartoon rendering, the wide empty margins.
+
+CHANGE THE CRAB (cells 1, 2, 3, 4, 5, 6 and 9):
+- Skin: every orange or red part (face, brows, eye stalks, claws, arms, legs, back of the body) becomes frosty CYAN: a deep, strongly saturated cyan-teal, about #0FA3C4 in the light and #0A6F94 in the shade. Not a single orange, red or brown patch may remain on the crab anywhere.
+- Belly, chin and the tips of the claws and legs: much paler, icy bluish white, about #DDF6FB. The inside of the open mouth: dark navy with an icy blue tongue.
+- Ice spikes: sharp, clear, faceted crystal spikes that look like real ice, pale and glassy with white glints, growing out of the outer edge of both big claws, the shoulders and the joints of the legs. A few big chunky ones, not many thin ones. They stay close to the body, so that nothing comes nearer to a cell border than in Image 1.
+
+THE CRAB MUST STAND OUT FROM ITS SHELL even when the picture is only 150 px tall: the skin is clearly darker and more saturated than the shell; the shell stays pale, light icy blue-white, with thick white snow on its shoulders and along its lower rim; a thick, dark blue-black outline (#0B2233) goes around the crab, around the shell and between the two.
+
+CELLS 7 AND 8: only the closed ice shell, as in Image 1, no crab visible at all, the same pale ice, snow and blue-black outline as the shell in the other cells.
+CELL 9: defeated, eyes closed as X shapes: the shell stays dull dark grey-blue with its crater dark and empty, the crab's skin is the same cyan as in the other cells, spikes included.
+
+BACKGROUND: perfectly flat solid magenta #FF00FF everywhere, no gradient, no ground, no cast shadow, no glow or halo outside the boss. No magenta, pink or purple anywhere on the boss.
+
+No smoke, no mist, no snowflakes, no stars, no sparkles, no motion lines, no grid lines, no frames, no text, no letters, no numbers, no logos, no watermark. Generate the image now, in the highest resolution you can.
+```
+
+Bước 3, chỉ đính kèm bảng của bước 2 làm Image 1; đổi da sang xanh ngọc lục bảo pha cyan (gai xin to gấp đôi nhưng Gemini giữ cỡ cũ):
+
+```
+Edit Image 1: PAINT THE CRAB GREEN in this finished 3x3 pose sheet of the ice crab boss of a cheerful bomb-dropping party game. Image 1 is the master. Give back the same sheet; only the crab's skin colour, its ice spikes and the paleness of its shell change.
+
+1. CRAB SKIN (cells 1 to 6 and 9): fresh cool EMERALD GREEN is the main colour, on 70 to 80 percent of the skin: the whole head and face, brows, eye stalks, arms, the body of both big claws, the upper legs. About #1FC46B in the light and #0B8A4E in the shade, vivid and saturated. A cold jewel green, not lime, not yellow-green, not olive. Towards the ends the green flows softly into a little CYAN (about #35D3EE): the front third of the big claws, the lowest part of the legs, the very top of the eye stalks. It is one long smooth airbrushed gradient, green to turquoise to cyan, with no edge, no stripe, no patch and no two-colour split. No blue or teal skin anywhere else.
+2. ICE SPIKES ON THE CRAB (cells 1 to 6 and 9): clearly bigger and bolder than in Image 1, about twice the size: chunky, sharp, faceted crystals of clear glassy pale-blue ice with white glints, along the outer edge of both big claws, on the shoulders and on the leg joints. Few and large, easy to see at a small size. They may not reach closer to the cell borders than the drawing does now: make the claws a touch smaller if needed.
+3. SHELL (cells 1 to 8): the ice a little paler, icy blue-white with light cyan facets, also low down near the rim, so that the green crab stands out in front of it. Its shape, the thick white snow, the crater and its own spikes stay as they are.
+
+KEEP EXACTLY AS IN IMAGE 1: the strict grid of 3 columns x 3 rows, the order of the nine poses, every pose, the position and size of the boss in every cell, the baseline, the camera, the faces and expressions, the icy white belly and chin, the pale claw tips, the golden yellow eyes, the fangs, the dark blue open mouths, the dizzy spiral eyes of cell 6, the glossy 3D cartoon rendering, the wide empty margins, the thick dark blue-black outline around the crab, around the shell and between the two. Cells 7 and 8: only the closed shell, no crab and nothing green at all. Cell 9: the shell stays dull dark grey with a dark empty crater, eyes closed as X shapes, the skin in the same green flowing into cyan.
+
+BACKGROUND: perfectly flat solid magenta #FF00FF everywhere, no gradient, no ground, no cast shadow, no glow or halo outside the boss. No magenta, pink or purple anywhere on the boss. Nothing orange or red.
+
+No smoke, no mist, no snowflakes, no stars, no sparkles, no motion lines, no grid lines, no frames, no text, no letters, no numbers, no logos, no watermark. Generate the image now, in the highest resolution you can.
+```
+
+## Boss: Tatu Cổ Miếu (3×3)
+
+Bản đầu xin con tê tê (PANGOLIN): gửi hai lần, mỗi lần đợi 6–7 phút Gemini vẫn nghĩ mà chưa ra ảnh nên dừng; đổi sang tatu thì 2 phút có ảnh.
+
+```
+Create an image: the pose sheet of the ARMADILLO BOSS of a cheerful bomb-dropping party game. Image 1 is the style reference (the heroes and icons of the same game: copy the rendering, not the characters). Image 2 is the finished pose sheet of another boss of the same game: use it only as the template for the layout. Match its grid, the size of the boss in each cell, the baseline, the camera, the nine poses in the same order and the level of finish, but do NOT copy the turtle: no turtle, no green skin, no hexagonal plates, no volcano, no lava. The new boss is a completely different creature.
+
+THE BOSS: a huge, stocky, grumpy stone armadillo that carries a ruined jungle temple on its back. The armadillo: warm cream-tan skin on the face, belly and paws, a long blunt snout with a dark nose and a big mouth, fierce glowing amber eyes under heavy brows, two tall rounded ears, thick stubby legs with big cream digging claws, a short thick armoured tail. Its back, forehead and tail are covered in wide smooth curved bands of slate blue-grey stone armour, forming one round dome, with bright green moss along a few of the band edges and a thick rim of pale stone around the lower edge of the dome. On top of the dome sits a small squat ruined step-pyramid temple of golden sandstone with one hanging vine, and in its flat roof a wide round open hole glowing bright turquoise-green inside. It is wide and heavy, about as wide as it is tall, with the glowing opening always the highest point of the closed shell. No smoke, no mist, no sparks, no flying rocks, no leaves in the air, no stars, no motion lines: the game animates those. The same face, colours and shell in every pose.
+
+LAYOUT: one square image, a strict grid of 3 columns x 3 rows, one pose centred in each cell, the boss at exactly the same scale and standing on the same baseline in every cell, about 75% of the cell wide, wide empty margins, nothing touching or crossing a cell border.
+Row 1: (1) standing on all fours, facing the camera, menacing grin. (2) full side view walking to the LEFT, head on the left, tail on the right, one front leg lifted. (3) back view, facing away from us, no face visible: the banded dome, the temple on top and the short armoured tail.
+Row 2: (4) roaring at the camera, mouth wide open with two fangs, head raised. (5) rearing up toward the camera on its hind legs, showing the cream belly, both front paws with their big claws raised high, about to stomp the ground. (6) dazed: sitting facing the camera, dizzy spiral eyes, tongue-less open mouth, head tilted.
+Row 3: (7) hiding: rolled up into one closed round armoured dome of stone bands with the temple standing upright on top, resting flat on the ground, head, legs and tail completely tucked in and not visible, seen from the front. (8) the same closed dome turned a third of the way round, so the bands, moss and the temple sit differently, again no head, legs or tail visible. (9) defeated: facing the camera, lying flat on its belly, legs spread out, eyes closed as X shapes, the stone armour and temple turned dull dark grey, the hole in the roof dark and empty, no glow.
 
 CAMERA: orthographic, looking slightly down from about 30 degrees above eye level in every cell. Not isometric.
 ```

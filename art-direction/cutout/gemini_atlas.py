@@ -70,14 +70,16 @@ def lone(img: np.ndarray) -> Image.Image:
     return shape.crop(shape.getbbox())
 
 
-def cut(path: Path, cell: int | None, cols: int, rows: int) -> Image.Image:
-    """One object cut out: the n-th of a sheet, or a transparent picture of its own."""
+def cut(path: Path, cell: int | None, cols: int, rows: int, spill: float = 0) -> Image.Image:
+    """One object cut out: the n-th of a sheet, or a transparent picture of its own.
+    It may reach over the border of its cell by `spill` of the cell's size."""
     img = Image.open(path)
     if cell is None:
         return lone(np.asarray(img.convert("RGBA")))
     w, h = img.width / cols, img.height / rows
     x, y = cell % cols, cell // cols
-    box = (round(x * w), round(y * h), round((x + 1) * w), round((y + 1) * h))
+    left, top, right, bottom = x - spill, y - spill, x + 1 + spill, y + 1 + spill
+    box = (max(round(left * w), 0), max(round(top * h), 0), min(round(right * w), img.width), min(round(bottom * h), img.height))
     return lone(key_out(np.asarray(img.convert("RGB").crop(box))))
 
 
@@ -163,10 +165,12 @@ pub const PLANES: [Plane; {len(PLANES)}] = [
 
 
 def boss() -> None:
-    """Nine poses, standing on the lower edge of their cells."""
-    poses = [cut(ART / "boss" / "gemini-boss.webp", n, 3, 3) for n in range(9)]
-    k = (320 - 4) / max(max(p.size) for p in poses)
-    pack("boss", [place(p, 320, k, True) for p in poses], ((255, 255, 255), 0.75))
+    """A sheet for each boss: nine poses, standing on the lower edge of their cells."""
+    # the armadillo is longer than its cell when seen from the side
+    for name, spill in (("boss", 0), ("crab", 0), ("armadillo", 0.1)):
+        poses = [cut(ART / "boss" / f"gemini-{name}.webp", n, 3, 3, spill) for n in range(9)]
+        k = (320 - 4) / max(max(p.size) for p in poses)
+        pack(name, [place(p, 320, k, True) for p in poses], ((255, 255, 255), 0.75))
 
 
 def bombs() -> None:

@@ -14,8 +14,11 @@ use crate::heroes;
 pub enum Sheet {
     /// Tinted: the silhouette in ink, for the shadow.
     Planes,
-    /// Tinted: white, for the flash after a hit.
+    /// The volcano turtle. Tinted, like the other bosses: white, for the flash
+    /// after a hit.
     Boss,
+    Crab,
+    Armadillo,
     /// Tinted: red, for the last moments of the fuse.
     Bombs,
     /// Has no tinted row.
@@ -25,7 +28,8 @@ pub enum Sheet {
 }
 
 /// File name and cell side in pixels, in the order of `Sheet`.
-const SHEETS: [(&str, f64); 5] = [("planes", 256.0), ("boss", 320.0), ("bombs", 128.0), ("jungle", 160.0), ("beasts", 256.0)];
+const SHEETS: [(&str, f64); 7] =
+    [("planes", 256.0), ("boss", 320.0), ("crab", 320.0), ("armadillo", 320.0), ("bombs", 128.0), ("jungle", 160.0), ("beasts", 256.0)];
 /// Pixels between cells and around the sheet.
 const GAP: f64 = 4.0;
 

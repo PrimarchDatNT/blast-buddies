@@ -1465,7 +1465,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
             Obj::Monster(k) => {
                 let m = &st.monsters[k];
                 let (x, y) = monster_feet(m);
-                monsters::draw_monster(ctx, m, x, y, v.time);
+                monsters::draw_monster(ctx, m, monsters::boss_of(st.theme), x, y, v.time);
             }
         }
     }
@@ -1619,6 +1619,7 @@ fn draw_boss_status(ctx: &CanvasRenderingContext2d, v: &View) {
     let cx = GAME_W as f64 / 2.0;
     let cy = HUD + MARGIN / 2.0;
     if let Some(b) = st.monsters.iter().find(|m| m.big()) {
+        let look = monsters::boss_of(st.theme);
         let (w, h) = (470.0, 24.0);
         let (x, y) = (cx - w / 2.0, cy - h / 2.0);
         card(ctx, (x, y, w, h), h / 2.0, PAPER, 2.0);
@@ -1627,13 +1628,13 @@ fn draw_boss_status(ctx: &CanvasRenderingContext2d, v: &View) {
         ctx.save();
         circle(ctx, x + 18.0, cy, 14.0);
         ctx.clip();
-        monsters::icon(ctx, Kind::Boss, x + 18.0, cy + 3.0, 34.0, v.time);
+        monsters::icon(ctx, Kind::Boss, look, x + 18.0, cy + 3.0, 34.0, v.time);
         ctx.restore();
         circle(ctx, x + 18.0, cy, 15.0);
         ctx.set_stroke_style_str(INK);
         ctx.set_line_width(2.0);
         ctx.stroke();
-        ink_text(ctx, monsters::BOSS_NAME, (x + 40.0, cy + 0.5), 11.0, 800, INK, "left");
+        ink_text(ctx, look.name, (x + 40.0, cy + 0.5), 11.0, 800, INK, "left");
         let (bx, bw) = (x + 160.0, w - 172.0);
         rrect(ctx, bx, cy - 6.0, bw, 12.0, 6.0);
         ctx.set_fill_style_str(LINE);
@@ -2091,7 +2092,7 @@ const BEAST_COLUMNS: [&str; 8] = ["trước", "bước", "nghiêng", "bước", 
 const BOSS_COLUMNS: [[&str; 8]; 2] =
     [["trước", "bước", "nghiêng", "sau", "dậm (gồng)", "phun bom", "xoay mai", "gầm"], ["đang rơi", "choáng", "trúng đòn", "giận", "chết 25%", "chết 55%", "chết 80%", ""]];
 /// Size of the monster sheet in CSS pixels.
-pub const MONSTER_SHEET: (f64, f64) = (BEAST_CELL.0 * 8.0 + 20.0, 30.0 + BEAST_CELL.1 * 4.0 + 2.0 * (BOSS_ROW + 20.0));
+pub const MONSTER_SHEET: (f64, f64) = (BEAST_CELL.0 * 8.0 + 20.0, 30.0 + BEAST_CELL.1 * 4.0 + (monsters::BOSSES.len() * BOSS_COLUMNS.len()) as f64 * (BOSS_ROW + 20.0));
 
 fn sample(kind: Kind, facing: Dir, act: Act) -> Monster {
     Monster { id: 3, kind, x: 0, y: 0, facing, moving: false, walk: 0, hp: 9, max_hp: 9, hurt: 0, act, step_left: 0, timer: 0, calls: 0 }
@@ -2134,18 +2135,20 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
                 _ => {}
             }
             blob(ctx, SHADOW, x, y, 14.0, 6.0);
-            monsters::draw_monster(ctx, &m, x, y, time);
+            monsters::draw_monster(ctx, &m, monsters::BOSSES[0], x, y, time);
         }
     }
     let top = 30.0 + ch * 4.0;
     let dying = bb_sim::monsters::BOSS_DYING_TICKS as f64;
-    for (row, labels) in BOSS_COLUMNS.iter().enumerate() {
-        let y0 = top + row as f64 * (BOSS_ROW + 20.0);
-        for (col, label) in labels.iter().enumerate() {
+    for n in 0..monsters::BOSSES.len() * BOSS_COLUMNS.len() {
+        let (look, row) = (monsters::BOSSES[n / BOSS_COLUMNS.len()], n % BOSS_COLUMNS.len());
+        let y0 = top + n as f64 * (BOSS_ROW + 20.0);
+        for (col, label) in BOSS_COLUMNS[row].iter().enumerate() {
+            let x = 20.0 + (col as f64 + 0.5) * cw;
             if label.is_empty() {
+                ink_text(ctx, look.name, (x, y0 + 20.0 + BOSS_ROW / 2.0), 13.0, 800, INK, "center");
                 continue;
             }
-            let x = 20.0 + (col as f64 + 0.5) * cw;
             ink_text(ctx, label, (x, y0 + 10.0), 10.0, 600, MUTED, "center");
             if (row + col) % 2 == 0 {
                 rect(ctx, GRID, x - cw / 2.0, y0 + 20.0, cw, BOSS_ROW);
@@ -2173,7 +2176,7 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
                 _ => {}
             }
             blob(ctx, SHADOW, x, y - 18.0, 54.0, 18.0);
-            monsters::draw_monster(ctx, &m, x, y, time);
+            monsters::draw_monster(ctx, &m, look, x, y, time);
         }
     }
 }
