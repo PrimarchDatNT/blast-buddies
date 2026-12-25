@@ -58,30 +58,105 @@ const newPage = async (init = cuttable) => {
 
 // ---- the picture behind the frame ----
 {
-  // stand-ins, so that the check does not hang on the pictures themselves
+  // stand-ins, so that the checks do not hang on the pictures themselves
   const dot = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-  const ctx = await browser.newContext({ viewport: { width: 1000, height: 820 } });
-  const page = await ctx.newPage();
-  const asked = [];
-  let missing = false;
-  await page.route('**/assets/bg/*', (route) => {
-    asked.push(route.request().url().split('/').pop());
-    return missing ? route.fulfill({ status: 404 }) : route.fulfill({ contentType: 'image/png', body: dot });
-  });
-  page.on('pageerror', (e) => errors.push(String(e)));
-  await page.goto(url);
-  await page.waitForFunction(() => window.blastBuddies);
-  const behind = () => page.$$eval('.backdrop.on', (all) => all.map((d) => d.style.backgroundImage.split('/').pop().replace('")', '')));
-  await page.waitForSelector('.backdrop.on');
-  check(asked.length === 1 && String(await behind()) === asked[0], `backdrop: only the picked map's picture is fetched (${asked})`);
-  await page.selectOption('#off-map', { index: 1 });
-  await page.waitForFunction(() => document.querySelector('.backdrop.on')?.style.backgroundImage.includes('/02-'));
-  check(asked.length === 2 && String(await behind()) === asked[1], `backdrop: it follows the map (${asked[1]})`);
-  missing = true;
-  await page.selectOption('#off-map', { index: 2 });
-  await page.waitForFunction(() => !document.querySelector('.backdrop.on'));
-  check(asked.length === 3, 'backdrop: a missing picture leaves the plain page');
-  await ctx.close();
+  /// A menu with `serve` deciding for each picture: { delay, broken }.
+  const menu = async (serve = () => ({}), options = {}) => {
+    const ctx = await browser.newContext({ viewport: { width: 1000, height: 820 }, ...options });
+    const page = await ctx.newPage();
+    const asked = [];
+    await page.route('**/assets/bg/*', async (route) => {
+      const file = route.request().url().split('/').pop();
+      asked.push(file);
+      const { delay = 0, broken = false } = serve(file);
+      await sleep(delay);
+      await (broken ? route.fulfill({ status: 404 }) : route.fulfill({ contentType: 'image/png', body: dot }));
+    });
+    page.on('pageerror', (e) => errors.push(String(e)));
+    // every frame: how much of the paper is covered, and whether a picture
+    // that could be seen was swapped for another
+    await page.addInitScript(() => {
+      window.seen = { least: 1, swaps: 0 };
+      const last = new Map();
+      const look = () => {
+        let paper = 1;
+        for (const d of document.querySelectorAll('.backdrop')) {
+          const opacity = +getComputedStyle(d).opacity;
+          const image = d.style.backgroundImage;
+          const [was, at] = last.get(d) ?? [image, 0];
+          if (was !== image && at > 0.05) window.seen.swaps++;
+          last.set(d, [image, opacity]);
+          if (image) paper *= 1 - opacity;
+        }
+        window.seen.least = Math.min(window.seen.least, 1 - paper);
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+    await page.goto(url);
+    await page.waitForFunction(() => window.blastBuddies);
+    const pick = (index) => page.selectOption('#off-map', { index });
+    /// The pictures in view, by file name, once all fading is over.
+    const behind = async () => {
+      await sleep(600);
+      return page.$$eval('.backdrop', (all) => all.filter((d) => +getComputedStyle(d).opacity > 0).map((d) => d.style.backgroundImage.split('/').pop().slice(0, 2)));
+    };
+    const watch = () => page.evaluate(() => (window.seen = { least: 1, swaps: 0 }));
+    const seen = () => page.evaluate(() => window.seen);
+    return { page, asked, pick, behind, watch, seen, close: () => ctx.close() };
+  };
+
+  let m = await menu();
+  check(String(await m.behind()) === '01' && m.asked.length === 1, `backdrop: only the picked map's picture is fetched (${m.asked})`);
+  await m.pick(1);
+  check(String(await m.behind()) === '02' && m.asked.length === 2, `backdrop: it follows the map (${m.asked})`);
+  await m.close();
+
+  // back to the picture on show while the next one is still on its way
+  m = await menu((file) => ({ delay: file.startsWith('02') ? 700 : 0 }));
+  await m.behind();
+  await m.watch();
+  await m.pick(1);
+  await sleep(100);
+  await m.pick(0);
+  await sleep(900);
+  const back = { ...(await m.seen()), view: String(await m.behind()), loads: m.asked.filter((f) => f.startsWith('01')).length };
+  check(back.view === '01' && back.loads === 1 && back.least > 0.99,
+    `backdrop: going back to the shown map neither reloads nor flashes (${JSON.stringify(back)})`);
+  await m.close();
+
+  // a picture that failed to load is asked for again the next time round
+  let broken = true;
+  m = await menu(() => ({ broken }));
+  check(String(await m.behind()) === '', 'backdrop: a missing picture leaves the plain page');
+  broken = false;
+  await m.page.dispatchEvent('#off-map', 'change');
+  check(String(await m.behind()) === '01', 'backdrop: a failed picture is tried again');
+  await m.close();
+
+  // one map after another, faster than the fade
+  m = await menu();
+  await m.behind();
+  await m.watch();
+  for (const i of [1, 2]) {
+    await m.pick(i);
+    await sleep(150);
+  }
+  const quick = { view: String(await m.behind()), ...(await m.seen()) };
+  check(quick.view === '03' && quick.swaps === 0 && quick.least > 0.99,
+    `backdrop: quick changes never swap a picture in view (${JSON.stringify(quick)})`);
+  for (let i = 0; i < 12; i++) await m.pick(i % 4);
+  await m.behind();
+  check((await m.page.locator('.backdrop').count()) === 1, 'backdrop: old layers are cleared away');
+  await m.close();
+
+  m = await menu(() => ({}), { reducedMotion: 'reduce' });
+  for (const i of [1, 2, 3]) {
+    await m.pick(i);
+    await sleep(100);
+  }
+  check(String(await m.behind()) === '06' && (await m.page.locator('.backdrop').count()) === 1, 'backdrop: without motion too');
+  await m.close();
 }
 
 // ---- offline ----

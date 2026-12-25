@@ -87,22 +87,44 @@ function show(id) {
 // The picture behind the frame: of the room's map online, else of the map
 // picked in the menu. Only that one is fetched; until it has arrived the old
 // one stays, and without it the page keeps its paper.
-let backdropUrl = '';
+let wanted = ''; // the picture to show
+let shown = ''; // the one laid down last
 function backdrop() {
   const map = welcomed && room ? room.map : +$('#off-map').value;
   const url = `assets/bg/${cat.mapSlugs[map]}.webp`;
-  if (url === backdropUrl) return;
-  backdropUrl = url;
+  if (url === wanted) return;
+  wanted = url;
+  if (url === shown) return;
   const img = new Image();
   img.src = url;
-  img.decode().then(() => true, () => false).then((ok) => {
-    if (backdropUrl !== url) return;
-    // two layers, so that one picture fades into the next
-    const [a, b] = document.querySelectorAll('.backdrop');
-    const [next, last] = a.classList.contains('on') ? [b, a] : [a, b];
-    if (ok) next.style.backgroundImage = `url("${url}")`;
-    next.classList.toggle('on', ok);
-    last.classList.remove('on');
+  img.decode().then(() => {
+    // another map since, or an earlier load of the same one got here first
+    if (wanted !== url || shown === url) return;
+    shown = url;
+    layBackdrop(url);
+  }, () => {
+    if (wanted !== url) return;
+    // forgotten, so that the next call tries again
+    wanted = shown = '';
+    for (const old of document.querySelectorAll('.backdrop')) fade(old, [1, 0]).then(() => old.remove());
+  });
+}
+
+/** Fades `layer` from the first opacity to the second, at once for those who
+ *  ask for less motion. */
+function fade(layer, [from, to]) {
+  const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 300;
+  return layer.animate([{ opacity: from }, { opacity: to }], { duration, fill: 'forwards' }).finished;
+}
+
+/** A new layer over the older ones, which stay opaque under it while it fades
+ *  in, so the paper never shows through, and go once it has. */
+function layBackdrop(url) {
+  const layer = el('div', { className: 'backdrop' });
+  layer.style.backgroundImage = `url("${url}")`;
+  $('#stage').before(layer);
+  fade(layer, [0, 1]).then(() => {
+    while (layer.previousElementSibling?.matches('.backdrop')) layer.previousElementSibling.remove();
   });
 }
 
