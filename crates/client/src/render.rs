@@ -45,6 +45,9 @@ const SHADOW: &str = "rgba(42,37,33,0.2)";
 /// How far below the cell's centre a bomb rests, so it sits in its cell.
 const BOMB_DROP: f64 = 4.0;
 
+/// A state at most this many ticks older than the last one drawn belongs to
+/// the same round; further back is a new one.
+const BEHIND: u32 = 12;
 const BREAK_MS: f64 = 420.0;
 const DEATH_MS: f64 = 2300.0;
 const PLACE_MS: f64 = 220.0;
@@ -195,6 +198,11 @@ pub struct Fx {
 
 impl Fx {
     pub fn update(&mut self, st: &State, now: f64) {
+        // A snapshot can put the page a few ticks back. That is still the same
+        // round: what it brings is picked up once the ticks have caught up.
+        if (1..=BEHIND).contains(&self.tick.saturating_sub(st.tick)) && self.alive.len() == st.players.len() {
+            return;
+        }
         let fresh = self.tiles.len() != st.tiles.len() || st.tick < self.tick || self.alive.len() != st.players.len();
         if fresh {
             self.breaks.clear();
@@ -2035,5 +2043,50 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
             blob(ctx, SHADOW, x, y - 18.0, 54.0, 18.0);
             monsters::draw_monster(ctx, &m, x, y, time);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bb_sim::{PlayerSpec, new_game, step};
+
+    /// Two states of one round, the second a tick further, as the page last
+    /// drew it and as it would have been a tick before.
+    fn round() -> (State, State) {
+        let mut st = new_game(0, 3, &[PlayerSpec { team: 0, hero: 0 }, PlayerSpec { team: 1, hero: 1 }]);
+        for _ in 0..300 {
+            step(&mut st, &[]);
+        }
+        let mut ahead = st.clone();
+        step(&mut ahead, &[]);
+        (st, ahead)
+    }
+
+    #[test]
+    fn a_snapshot_a_tick_behind_keeps_the_effects() {
+        let (mut st, ahead) = round();
+        let mut fx = Fx::default();
+        fx.update(&ahead, 0.0);
+        // the server's word on the tick before: a player is out, a crate broken
+        st.players[1].alive = false;
+        let c = st.tiles.iter().position(|t| *t == Tile::Crate).unwrap();
+        st.tiles[c] = Tile::Floor;
+        fx.update(&st, 16.0);
+        st.tick = ahead.tick;
+        fx.update(&st, 32.0);
+        assert_eq!((fx.deaths.len(), fx.breaks.len()), (1, 1));
+    }
+
+    #[test]
+    fn a_new_round_starts_without_the_last_ones_effects() {
+        let (_, mut st) = round();
+        let mut fx = Fx::default();
+        fx.update(&st, 0.0);
+        st.players[1].alive = false;
+        fx.update(&st, 16.0);
+        assert_eq!(fx.deaths.len(), 1);
+        fx.update(&new_game(0, 4, &[PlayerSpec { team: 0, hero: 0 }, PlayerSpec { team: 1, hero: 1 }]), 32.0);
+        assert!(fx.deaths.is_empty());
     }
 }

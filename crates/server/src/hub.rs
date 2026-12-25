@@ -25,6 +25,9 @@ const SNAPSHOT_EVERY: u32 = 2;
 const INPUT_BACKLOG: usize = 8;
 const INPUT_KEEP: usize = 3;
 const MAX_INPUTS_PER_MSG: usize = 32;
+/// A player not heard from for this many ticks stands still instead of
+/// repeating its last input.
+const SILENCE: u32 = TICK_HZ / 4;
 
 struct Client {
     tx: mpsc::Sender<Vec<u8>>,
@@ -43,6 +46,8 @@ struct Slot {
     queue: VecDeque<(u32, Input)>,
     last_seq: u32,
     last: Input,
+    /// Ticks since an input of this player was last played.
+    silent: u32,
     ack: u32,
     /// The player left during a round: a bot plays on, and the slot is
     /// removed when the round ends.
@@ -60,6 +65,7 @@ impl Slot {
             queue: VecDeque::new(),
             last_seq: 0,
             last: Input::default(),
+            silent: 0,
             ack: 0,
             left: false,
         }
@@ -252,7 +258,11 @@ impl Hub {
                 }
                 if slot.queue.len() > INPUT_BACKLOG {
                     let drop = slot.queue.len() - INPUT_KEEP;
-                    slot.queue.drain(..drop);
+                    // a press among the inputs dropped is still a press
+                    let (bomb, needle) = slot.queue.drain(..drop).fold((false, false), |(b, n), (_, i)| (b || i.bomb, n || i.needle));
+                    let first = &mut slot.queue[0].1;
+                    first.bomb |= bomb;
+                    first.needle |= needle;
                 }
             }
             other => self.on_room_message(id, room_id, other),
@@ -321,6 +331,7 @@ impl Hub {
                     s.last_seq = 0;
                     s.ack = 0;
                     s.last = Input::default();
+                    s.silent = 0;
                     s.brain = s.client.is_none().then(|| ai::Brain::new(seed ^ ((k as u64 + 1) * 0x9E37)));
                 }
                 for (k, s) in room.slots.iter().enumerate() {
@@ -381,6 +392,12 @@ impl Hub {
                         if let Some((seq, input)) = slot.queue.pop_front() {
                             slot.ack = seq;
                             slot.last = input;
+                            slot.silent = 0;
+                        } else {
+                            slot.silent += 1;
+                            if slot.silent > SILENCE {
+                                slot.last = Input::default();
+                            }
                         }
                         slot.last
                     }
@@ -567,5 +584,45 @@ mod tests {
         let slot = &hub.room_of(1).unwrap().slots[0];
         assert_eq!(slot.queue.len(), INPUT_KEEP);
         assert_eq!(slot.queue.back().unwrap().0, 20);
+    }
+    /// A room of one player and a bot, past the countdown.
+    fn playing(hub: &mut Hub) -> Fake {
+        let a = connect(hub, 1, "An", "");
+        say(hub, &a, C2S::CreateRoom { name: String::new() });
+        say(hub, &a, C2S::AddBot);
+        say(hub, &a, C2S::Start);
+        while !matches!(hub.room_of(1).unwrap().game.as_ref().unwrap().phase, bb_sim::Phase::Playing) {
+            hub.tick();
+        }
+        a
+    }
+
+    #[test]
+    fn a_bomb_pressed_during_a_stall_is_still_placed() {
+        let mut hub = Hub::new(None, 1);
+        let a = playing(&mut hub);
+        // half a second of input arrives at once, the bomb pressed early in it
+        let mut inputs = vec![0; 30];
+        inputs[3] = Input { bomb: true, ..Input::default() }.to_byte();
+        say(&mut hub, &a, C2S::Input { seq: 1, inputs });
+        for _ in 0..INPUT_KEEP {
+            hub.tick();
+        }
+        let game = hub.room_of(1).unwrap().game.as_ref().unwrap();
+        assert_eq!(game.bombs.iter().filter(|b| b.owner == 0).count(), 1);
+    }
+
+    #[test]
+    fn a_player_not_heard_from_stops_walking() {
+        let mut hub = Hub::new(None, 1);
+        let a = playing(&mut hub);
+        let right = Input { dir: Some(bb_sim::Dir::Right), ..Input::default() }.to_byte();
+        say(&mut hub, &a, C2S::Input { seq: 1, inputs: vec![right] });
+        for _ in 0..TICK_HZ {
+            hub.tick();
+        }
+        let player = &hub.room_of(1).unwrap().game.as_ref().unwrap().players[0];
+        assert_eq!(player.input, Input::default());
+        assert!(!player.moving);
     }
 }

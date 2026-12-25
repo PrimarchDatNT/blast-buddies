@@ -91,7 +91,7 @@ Mạng: server giữ trạng thái chuẩn và gửi toàn bộ trạng thái 30
 ## Kiểm thử
 
 ```sh
-cargo test --workspace --exclude bb-client
+cargo test --workspace
 # Thử trên trình duyệt (cần server đang chạy và playwright-core):
 BB_ADDR=127.0.0.1:8090 BB_PASSWORD=test target/release/bb-server &
 PLAYWRIGHT=/đường/dẫn/playwright-core node scripts/e2e.mjs http://127.0.0.1:8090 test
