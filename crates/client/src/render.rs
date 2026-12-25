@@ -958,7 +958,8 @@ fn draw_raft(ctx: &CanvasRenderingContext2d, th: &Theme) {
         let out = 10.0 + ((r >> 10) % 10) as f64;
         let h = H as f64 * T;
         let (x, y) = match k % 4 {
-            0 => (OX + along * w, OY - out),
+            // the halo ends nearer to the top edge, by the depth of the slab
+            0 => (OX + along * w, OY - out + 7.0),
             1 => (OX + along * w, OY + h + SLAB + out),
             2 => (OX - out - 6.0, OY + along * h),
             _ => (OX + w + out - 6.0, OY + along * h),

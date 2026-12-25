@@ -53,6 +53,8 @@ Mỗi bản đồ có một nhân vật bot riêng, mọi bot ở đó là nhân
 | Cảng Băng Trôi | Moóc (hải mã thuyền trưởng) |
 | Rừng Rậm | Hổ |
 | Đền Rừng Cổ | Báo |
+| Hồ Hoa Súng | Vịt |
+| Sa Mạc Xương Rồng | Chồn (meerkat) |
 
 Đối kháng (Đồng Cỏ Nắng, Hồ Băng, Xưởng Bánh Răng, Rừng Rậm, Hồ Hoa Súng, Sa Mạc Xương Rồng): mỗi người một phe hoặc chia đội. Còn một đội thì đội đó thắng; hết 4 phút là hoà.
 
