@@ -18,7 +18,9 @@ use axum::Router;
 use axum::extract::connect_info::{ConnectInfo, Connected};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
-use axum::response::IntoResponse;
+use axum::http::{HeaderValue, header};
+use axum::middleware::map_response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::serve::IncomingStream;
 use bb_proto::C2S;
@@ -72,6 +74,12 @@ async fn main() {
     let app = Router::new()
         .route("/ws", get(upgrade))
         .fallback_service(ServeDir::new(&web))
+        // ask again before using a saved file: new code with an old picture
+        // sheet, or the reverse, does not work
+        .layer(map_response(|mut r: Response| async {
+            r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+            r
+        }))
         .with_state(AppState { hub: tx });
     let listener = tokio::net::TcpListener::bind(addr).await.expect("cannot bind BB_ADDR");
     println!("Blast Buddies: http://{addr}  (web files from {web})");

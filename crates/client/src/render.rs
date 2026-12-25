@@ -1811,6 +1811,17 @@ fn draw_label(ctx: &CanvasRenderingContext2d, v: &View, i: usize, teams: bool, c
 
 // ---------------------------------------------------------------- HUD
 
+/// `name` in at most `max` letters. A number at its end stays: the bots of a
+/// map differ in nothing else.
+fn short_name(name: &str, max: usize) -> String {
+    if name.chars().count() <= max {
+        return name.to_string();
+    }
+    let number = name.rsplit(' ').next().filter(|n| n.len() + 2 <= max && n.bytes().all(|b| b.is_ascii_digit())).unwrap_or("");
+    let head: String = name.chars().take(max.saturating_sub(1 + number.len())).collect();
+    format!("{}…{number}", head.trim_end())
+}
+
 fn draw_hud(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
     let st = v.st;
     let gw = GAME_W as f64;
@@ -1861,13 +1872,12 @@ fn draw_hud(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
                 item_glyph(ctx, *item, hx, y + 13.0, 4.6);
             }
             let name = v.names.get(i).map(String::as_str).unwrap_or("?");
-            // a long name gets smaller letters (0.6 em wide each), then an ellipsis
+            // a long name gets smaller letters (0.6 em wide each), then is cut
             let left = room - 11.0 - has.len() as f64 * 15.0;
             let size = (left / (name.chars().count() as f64 * 0.6)).clamp(8.5, 11.0);
             let max = (left / (size * 0.6) + 0.01).max(3.0) as usize;
-            let shown: String = if name.chars().count() > max { name.chars().take(max.saturating_sub(1)).chain(['…']).collect() } else { name.to_string() };
             dot(ctx, sx + 4.0, y + 13.0, 3.5, player_color(st, i, teams));
-            ink_text(ctx, &shown, (sx + 11.0, y + 13.5), size, 800, INK, "left");
+            ink_text(ctx, &short_name(name, max), (sx + 11.0, y + 13.5), size, 800, INK, "left");
             let fit = ((room + 4.0) / 29.0).floor().min(4.0) as usize;
             for (k, (item, value)) in stats.iter().take(fit).enumerate() {
                 let ix = sx + k as f64 * 29.0;
@@ -2195,6 +2205,16 @@ pub fn draw_plane_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cut_names_still_tell_bots_apart() {
+        assert_eq!(short_name("Bot Chuột 2", 11), "Bot Chuột 2");
+        assert_eq!(short_name("Bot Chuột 2", 10), "Bot Chuộ…2");
+        assert_eq!(short_name("Bot Bò 3", 7), "Bot B…3");
+        assert_eq!(short_name("Bot Bò 3", 3), "B…3");
+        assert_eq!(short_name("Nguyễn Văn An", 7), "Nguyễn…");
+        assert_eq!(short_name("An 123456789", 7), "An 123…");
+    }
 
     /// A disc is left out only where the boxes cover it.
     #[test]

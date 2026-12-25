@@ -50,13 +50,21 @@ pub fn loaded(sheet: Sheet) -> bool {
 }
 
 /// A loaded sheet, and the left edge, top edge and side of its cell `n`,
-/// counted row by row.
+/// counted row by row. None too if the sheet has no such cell.
 pub fn cell(sheet: Sheet, n: usize, tinted: bool) -> Option<(HtmlImageElement, f64, f64, f64)> {
     let img = ART.with(|a| a.borrow()[sheet as usize].clone())?;
     let side = SHEETS[sheet as usize].1;
+    let (x, y) = place(n, tinted, side, (img.natural_width() as f64, img.natural_height() as f64))?;
+    Some((img, x, y, side))
+}
+
+/// Where cell `n` is on a sheet of size (w, h). A page can hold an older sheet
+/// than its code: a cell beyond the edge would draw as nothing at all.
+fn place(n: usize, tinted: bool, side: f64, (w, h): (f64, f64)) -> Option<(f64, f64)> {
     let at = |k: usize| GAP + k as f64 * (side + GAP);
-    let across = (img.natural_width() as f64 / (side + GAP)) as usize;
-    Some((img, at(n % across), at(n / across + tinted as usize), side))
+    let across = (w / (side + GAP)) as usize;
+    let (x, y) = (at(n.checked_rem(across)?), at(n / across + tinted as usize));
+    (y + side <= h).then_some((x, y))
 }
 
 /// Draws cell `n` of a sheet into the box (x, y, w, h), if it has loaded.
@@ -66,4 +74,21 @@ pub fn draw(ctx: &CanvasRenderingContext2d, sheet: Sheet, n: usize, tinted: bool
     let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
         &img, sx, sy, side, side, x, y, w, h,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bots' sheet was one row of 12 cells before it was 7 rows of 6.
+    #[test]
+    fn cells_beyond_an_older_sheet_are_not_drawn() {
+        let size = |across: f64, down: f64| (GAP + across * 260.0, GAP + down * 260.0);
+        assert_eq!(place(41, false, 256.0, size(6.0, 7.0)), Some((GAP + 5.0 * 260.0, GAP + 6.0 * 260.0)));
+        assert_eq!(place(42, false, 256.0, size(6.0, 7.0)), None);
+        assert_eq!(place(11, false, 256.0, size(12.0, 1.0)), Some((GAP + 11.0 * 260.0, GAP)));
+        assert_eq!(place(12, false, 256.0, size(12.0, 1.0)), None);
+        assert_eq!(place(3, true, 256.0, size(12.0, 1.0)), None);
+        assert_eq!(place(0, false, 256.0, (0.0, 0.0)), None);
+    }
 }
