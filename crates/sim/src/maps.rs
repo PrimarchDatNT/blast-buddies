@@ -1,5 +1,8 @@
 //! Map layouts. Every layout is original to Blast Buddies.
 //!
+//! They are the files in maps/ at the root of the repo, built in by build.rs
+//! so that the server and the browser always play the same ones.
+//!
 //! Legend: `#` wall, `X` crate, `.` crate or floor (random), ` ` floor,
 //! `1`–`8` spawn points (floor). Boss maps also have `m`, where the first
 //! monsters start, and `B`, the top-left cell of the 2×2 spot where the
@@ -7,18 +10,13 @@
 
 use crate::{CELLS, H, Mode, Tile, idx, rand_next};
 
-pub const THEME_MEADOW: u8 = 0;
-pub const THEME_FROST: u8 = 1;
-pub const THEME_WORKSHOP: u8 = 2;
-pub const THEME_LAVA: u8 = 3;
-pub const THEME_JUNGLE: u8 = 4;
-
 /// Spawn point used by the n-th player: opposite corners first.
 pub const SPAWN_ORDER: [usize; 8] = [0, 3, 1, 2, 4, 5, 6, 7];
 
 pub struct MapDef {
     pub name: &'static str,
     pub mode: Mode,
+    /// Index into the themes of build.rs and of the client's render.rs.
     pub theme: u8,
     /// Chance in percent that a `.` cell becomes a crate.
     pub crates: u32,
@@ -34,172 +32,16 @@ pub struct Built {
     pub lair: (i32, i32),
 }
 
-pub const MAPS: [MapDef; 7] = [
-    MapDef {
-        name: "Đồng Cỏ Nắng",
-        mode: Mode::Battle,
-        theme: THEME_MEADOW,
-        crates: 72,
-        rows: [
-            "1 ........ 5 ........ 2",
-            " #.#.#.#.# # #.#.#.#.# ",
-            ".......................",
-            ".#.#.#.#.#.#.#.#.#.#.#.",
-            ".......................",
-            ".#.#.#.#.#.#.#.#.#.#.#.",
-            "  ...................  ",
-            "7#.#.#.#.#.#.#.#.#.#.#8",
-            "  ...................  ",
-            ".#.#.#.#.#.#.#.#.#.#.#.",
-            ".......................",
-            ".#.#.#.#.#.#.#.#.#.#.#.",
-            ".......................",
-            " #.#.#.#.# # #.#.#.#.# ",
-            "3 ........ 6 ........ 4",
-        ],
-    },
-    MapDef {
-        name: "Hồ Băng",
-        mode: Mode::Battle,
-        theme: THEME_FROST,
-        crates: 72,
-        rows: [
-            "1  ....... 5 .......  2",
-            " ##.#.....   .....#.## ",
-            " #...XXXXXXXXXXXXX...# ",
-            "...#...............#...",
-            ".#..X..#########..X..#.",
-            " ..X...............X.. ",
-            " ..X...............X.. ",
-            "7 .X.#           #.X. 8",
-            " ..X...............X.. ",
-            " ..X...............X.. ",
-            ".#..X..#########..X..#.",
-            "...#...............#...",
-            " #...XXXXXXXXXXXXX...# ",
-            " ##.#.....   .....#.## ",
-            "3  ....... 6 .......  4",
-        ],
-    },
-    MapDef {
-        name: "Xưởng Bánh Răng",
-        mode: Mode::Battle,
-        theme: THEME_WORKSHOP,
-        crates: 72,
-        rows: [
-            "1 ....     5     .... 2",
-            " #.##.##.## ##.##.##.# ",
-            ".......................",
-            "##.#XX...........XX#.##",
-            ".......................",
-            " .#.#.#.#.#.#.#.#.#.#. ",
-            "  ...................  ",
-            "7 X.................X 8",
-            "  ...................  ",
-            " .#.#.#.#.#.#.#.#.#.#. ",
-            ".......................",
-            "##.#XX...........XX#.##",
-            ".......................",
-            " #.##.##.## ##.##.##.# ",
-            "3 ....     6     .... 4",
-        ],
-    },
-    MapDef {
-        name: "Hang Núi Lửa",
-        mode: Mode::Boss,
-        theme: THEME_LAVA,
-        crates: 45,
-        rows: [
-            "m...m...       ...m...m",
-            "........  B    ........",
-            "........       ........",
-            "..#..#..#..#..#..#..#..",
-            ".m...................m.",
-            "......m.........m......",
-            "..#..#..#..#..#..#..#..",
-            ".X......m.....m......X.",
-            "....X.............X....",
-            "..#..#..#..#..#..#..#..",
-            " ..................... ",
-            "7 ................... 8",
-            " .#..#..#..#..#..#..#. ",
-            " . ..             .. . ",
-            ". 5   2  1   4  3   6 .",
-        ],
-    },
-    MapDef {
-        name: "Cảng Băng Trôi",
-        mode: Mode::Boss,
-        theme: THEME_FROST,
-        crates: 45,
-        rows: [
-            "m...m....m...m....m...m",
-            ".......................",
-            "..##..##.......##..##..",
-            "..##..##...m...##..##..",
-            "m.......       .......m",
-            ".....X..  B    ..X.....",
-            "..##m...       ...m##..",
-            " ....X..       ..X.... ",
-            " ..................... ",
-            "7 ................... 8",
-            " .##..##.......##..##. ",
-            "..##..##.......##..##..",
-            ".......................",
-            " ... ..         .. ... ",
-            "5 . 2 . 1 . . 4 . 3 . 6",
-        ],
-    },
-    MapDef {
-        name: "Rừng Rậm",
-        mode: Mode::Battle,
-        theme: THEME_JUNGLE,
-        crates: 72,
-        rows: [
-            "1 ....#... 5 ...#.... 2",
-            " #.##.#.#.   .#.#.##.# ",
-            ".......................",
-            ".##.#X.##.#.#.##.X#.##.",
-            "....#......#......#....",
-            ".#.X..##.#...#.##..X.#.",
-            " .#.#....X.X.X....#.#. ",
-            "7 ....#.#..#..#.#.... 8",
-            " .#.#....X.X.X....#.#. ",
-            ".#.X..##.#...#.##..X.#.",
-            "....#......#......#....",
-            ".##.#X.##.#.#.##.X#.##.",
-            ".......................",
-            " #.##.#.#.   .#.#.##.# ",
-            "3 ....#... 6 ...#.... 4",
-        ],
-    },
-    MapDef {
-        name: "Đền Rừng Cổ",
-        mode: Mode::Boss,
-        theme: THEME_JUNGLE,
-        crates: 45,
-        rows: [
-            "m....m.....m.....m....m",
-            ".......................",
-            "..##...##.....##...##..",
-            "..##...##.....##...##..",
-            "m......         ......m",
-            "..X....    B    ....X..",
-            "..##.m.         .m.##..",
-            "..##...         ...##..",
-            " ...X..#.......#..X... ",
-            "7 ................... 8",
-            " .##..##.......##..##. ",
-            "..##..##.......##..##..",
-            ".......................",
-            " ... ..         .. ... ",
-            "5 . 2 . 1 . . 4 . 3 . 6",
-        ],
-    },
-];
+// `MAPS`, in file name order.
+include!(concat!(env!("OUT_DIR"), "/maps.rs"));
 
 pub fn get(map: u8) -> &'static MapDef {
     &MAPS[map as usize % MAPS.len()]
+}
+
+/// The first map of `mode`: which numbers maps get depends on their file names.
+pub fn first(mode: Mode) -> u8 {
+    MAPS.iter().position(|m| m.mode == mode).expect("build.rs wants a map of each mode") as u8
 }
 
 impl MapDef {
@@ -238,20 +80,11 @@ mod tests {
     use super::*;
     use crate::W;
 
+    /// build.rs checks the rest, against its own copy of the width.
     #[test]
-    fn layouts_are_well_formed() {
+    fn rows_are_as_wide_as_the_board() {
         for m in &MAPS {
-            let mut seen = [false; 8];
-            for row in m.rows {
-                assert_eq!(row.chars().count(), W as usize, "{}: {row:?}", m.name);
-                for ch in row.chars() {
-                    assert!("#X. 12345678mB".contains(ch), "{}: bad char {ch:?}", m.name);
-                    if let Some(d) = ch.to_digit(10) {
-                        seen[d as usize - 1] = true;
-                    }
-                }
-            }
-            assert!(seen.iter().all(|&s| s), "{}: missing spawn", m.name);
+            assert!(m.rows.iter().all(|r| r.chars().count() == W as usize), "{}", m.name);
         }
     }
 

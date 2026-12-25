@@ -1,0 +1,92 @@
+//! Turns maps/*.txt into the `MAPS` array of src/maps.rs, in file name order.
+//! A mistake in a map stops the build and names the file and line.
+
+use std::path::Path;
+use std::{env, fs};
+
+/// The board, as in src/lib.rs.
+const W: usize = 23;
+const H: usize = 15;
+/// In the order of `THEMES` in the client's render.rs.
+const THEMES: [&str; 5] = ["meadow", "frost", "workshop", "lava", "jungle"];
+
+fn main() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../maps");
+    println!("cargo::rerun-if-changed={}", dir.display());
+    let mut files: Vec<_> = fs::read_dir(&dir).expect("maps/").map(|f| f.unwrap().path()).collect();
+    files.retain(|f| f.extension().is_some_and(|e| e == "txt"));
+    files.sort();
+    let mut defs = String::new();
+    for f in &files {
+        match map_def(&fs::read_to_string(f).unwrap()) {
+            Ok(def) => defs += &def,
+            Err(e) => println!("cargo::error=maps/{}: {e}", f.file_name().unwrap().display()),
+        }
+    }
+    if !["Battle", "Boss"].iter().all(|m| defs.contains(&format!("Mode::{m}"))) {
+        println!("cargo::error=maps/ needs a battle map and a boss map");
+    }
+    let code = format!("pub const MAPS: [MapDef; {}] = [\n{defs}];\n", files.len());
+    fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("maps.rs"), code).unwrap();
+}
+
+/// One map as a `MapDef` literal, or what is wrong with it.
+fn map_def(text: &str) -> Result<String, String> {
+    let (mut name, mut mode, mut theme, mut crates) = (None, None, None, None);
+    let mut rows = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let at = |what: String| format!("line {}: {what}", n + 1);
+        let line = line.trim();
+        if let Some(row) = line.strip_prefix('|') {
+            let row = row.strip_suffix('|').ok_or_else(|| at("a row ends with |".into()))?;
+            let w = row.chars().count();
+            if w != W {
+                return Err(at(format!("{w} cells, a row has {W}")));
+            }
+            if let Some(c) = row.chars().find(|&c| !"#X. 12345678mB".contains(c)) {
+                return Err(at(format!("unknown cell {c:?}")));
+            }
+            rows.push(row);
+        } else if let Some((key, value)) = line.split_once(':') {
+            let value = value.trim();
+            match key {
+                "name" => name = Some(value),
+                "mode" if value == "battle" => mode = Some("Battle"),
+                "mode" if value == "boss" => mode = Some("Boss"),
+                "theme" if THEMES.contains(&value) => theme = THEMES.iter().position(|&t| t == value),
+                "crates" if value.parse().is_ok_and(|c: u8| c <= 100) => crates = Some(value),
+                "mode" => return Err(at("mode is battle or boss".into())),
+                "theme" => return Err(at(format!("theme is one of {THEMES:?}"))),
+                "crates" => return Err(at("crates is a percentage, 0 to 100".into())),
+                _ => return Err(at(format!("unknown key {key:?}"))),
+            }
+        } else if !line.is_empty() {
+            return Err(at(format!("expected `key: value` or a |row|, got {line:?}")));
+        }
+    }
+    let (Some(name), Some(mode), Some(theme), Some(crates)) = (name, mode, theme, crates) else {
+        return Err("needs name, mode, theme and crates".into());
+    };
+    if rows.len() != H {
+        return Err(format!("{} rows, a map has {H}", rows.len()));
+    }
+    let count = |cell: char| rows.iter().map(|r| r.matches(cell).count()).sum::<usize>();
+    if let Some(d) = ('1'..='8').find(|&d| count(d) != 1) {
+        return Err(format!("spawn {d} appears {} times, not once", count(d)));
+    }
+    let (lairs, monsters) = (count('B'), count('m'));
+    if mode == "Battle" && lairs + monsters > 0 {
+        return Err("B and m are for boss maps only".into());
+    }
+    if mode == "Boss" && (lairs != 1 || monsters < 6) {
+        return Err(format!("a boss map has one B and at least 6 m, not {lairs} and {monsters}"));
+    }
+    // the boss lands on 2×2 cells, of which B is the top left
+    let open = |x: usize, y: usize| rows.get(y).and_then(|r| r.chars().nth(x)).is_some_and(|c| c != '#');
+    if let Some((x, y)) = rows.iter().enumerate().find_map(|(y, r)| Some((r.find('B')?, y)))
+        && !(open(x + 1, y) && open(x, y + 1) && open(x + 1, y + 1))
+    {
+        return Err("no room for the boss: B needs open cells to its right and below".into());
+    }
+    Ok(format!("    MapDef {{ name: {name:?}, mode: Mode::{mode}, theme: {theme}, crates: {crates}, rows: {rows:?} }},\n"))
+}

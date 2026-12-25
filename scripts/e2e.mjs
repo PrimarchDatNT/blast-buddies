@@ -78,7 +78,9 @@ const newPage = async () => {
 {
   const page = await newPage();
   await page.selectOption('#off-mode', 'boss');
-  const bossMap = await page.$eval('#off-map', (s) => s.value);
+  await page.selectOption('#off-map', { index: 1 });
+  const picked = () => page.$eval('#off-map', (s) => s.selectedOptions[0].textContent);
+  const bossMap = await picked();
   await page.selectOption('#bots', '1');
   await page.click('#play-offline');
   await waitPlaying(page);
@@ -88,6 +90,9 @@ const newPage = async () => {
   await sleep(1500);
   await shot(page, '2b-boss');
   await page.keyboard.press('Escape');
+  await page.reload();
+  await page.waitForFunction(() => window.blastBuddies);
+  check((await picked()) === bossMap, `menu: ${bossMap} is still picked after a reload`);
   await page.context().close();
 }
 

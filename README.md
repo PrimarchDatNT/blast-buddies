@@ -58,7 +58,8 @@ Mỗi người chọn một kiểu bom ở menu hoặc trong sảnh: cổ điể
 ## Cấu trúc
 
 ```
-crates/sim     luật chơi: tất định, chỉ dùng số nguyên; bản đồ; quái và boss (monsters.rs); bot AI
+maps/          mỗi bản đồ một file
+crates/sim     luật chơi: tất định, chỉ dùng số nguyên; đọc bản đồ (build.rs, maps.rs); quái và boss (monsters.rs); bot AI
 crates/proto   gói tin client ↔ server (postcard, WebSocket nhị phân)
 crates/server  axum: phục vụ web/, /ws, phòng chơi, bot, 60 tick/giây
 crates/client  WASM: vòng lặp game, vẽ Canvas, dự đoán phía client
@@ -66,6 +67,27 @@ web/           index.html, main.js (menu, sảnh, WebSocket), style.css
 web/assets/    font JetBrains Mono (SIL OFL)
 art-direction/ PROMPTS-3D.md: prompt Gemini cho nhân vật, quái, boss kiểu 3D; PROMPTS-PLANES.md, PROMPTS-BOSS.md, planes/, boss/, bombs/, jungle/: prompt và ảnh gốc của máy bay, boss, bom, gạch rừng; cutout/: tạo trạng thái bằng mô hình trên máy và cắt ảnh nhân vật thành sprite; heroes/: ảnh trạng thái đã chọn; PROMPTS.md, ref/, build_atlas.py: bộ pixel cũ, game không còn dùng
 ```
+
+## Bản đồ
+
+Mỗi bản đồ là một file `maps/NN-ten.txt`, xếp trong menu theo tên file. Muốn thêm bản đồ thì thêm file, không phải sửa code:
+
+```
+name: Rừng Rậm
+mode: battle
+theme: jungle
+crates: 72
+
+|1 ....#... 5 ...#.... 2|
+| #.##.#.#.   .#.#.##.# |
+… (đủ 15 hàng, mỗi hàng 23 ô giữa hai dấu |)
+```
+
+- `mode`: `battle` (đối kháng) hoặc `boss`. `theme`: `meadow`, `frost`, `workshop`, `lava`, `jungle`. `crates`: phần trăm ô `.` thành thùng.
+- `#` tường, `X` thùng, `.` thùng hoặc sàn (ngẫu nhiên mỗi ván), dấu cách là sàn, `1`–`8` chỗ xuất phát (đủ cả tám).
+- Bản đồ boss có thêm `m` là chỗ quái đợt đầu đứng (ít nhất 6) và một `B` là ô trên trái của chỗ 2×2 boss rơi xuống.
+
+Viết sai thì build dừng và chỉ ra file, dòng. `cargo test -p bb-sim` kiểm thêm chỗ xuất phát nào cũng né được quả bom đầu và cho bot chơi thử từng bản đồ. File được nhúng vào cả server lẫn client lúc build, nên sửa xong phải build lại cả hai.
 
 ## Đồ hoạ
 

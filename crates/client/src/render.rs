@@ -268,7 +268,7 @@ struct Theme {
     decor: &'static str,
 }
 
-/// In `bb_sim::maps` theme order: meadow, frost, workshop, lava, jungle.
+/// In the order of `THEMES` in crates/sim/build.rs: meadow, frost, workshop, lava, jungle.
 const THEMES: [Theme; 5] = [
     Theme {
         floor: ["#c0ea8c", "#b1e077"],

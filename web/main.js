@@ -69,8 +69,9 @@ const allMaps = cat.maps.map((name, i) => [name, i]);
 const battleMaps = allMaps.filter(([, i]) => !cat.bossMaps[i]);
 const bossMaps = allMaps.filter(([, i]) => cat.bossMaps[i]);
 
+// maps are saved by name: their numbers change when one is added
 const saved = JSON.parse(localStorage.getItem('blast-buddies') || '{}');
-const prefs = { name: '', password: '', hero: 0, skin: 0, bots: 3, map: 0, mode: 'ffa', bossMap: bossMaps[0][1], bossBots: 1, ...saved };
+const prefs = { name: '', password: '', hero: 0, skin: 0, bots: 3, map: '', mode: 'ffa', bossMap: '', bossBots: 1, ...saved };
 const save = () => localStorage.setItem('blast-buddies', JSON.stringify(prefs));
 
 function show(id) {
@@ -100,7 +101,7 @@ function refreshOffline() {
   const list = boss ? bossMaps : battleMaps;
   const map = boss ? prefs.bossMap : prefs.map;
   $('#off-map').replaceChildren(...mapOptions(list));
-  $('#off-map').value = list.some(([, i]) => i === map) ? map : list[0][1];
+  $('#off-map').value = (list.find(([name]) => name === map) ?? list[0])[1];
   const counts = boss ? [0, 1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5, 6, 7];
   const bots = boss ? prefs.bossBots : prefs.bots;
   $('#bots').replaceChildren(...counts.map((n) => el('option', { value: n, textContent: n === 0 ? '0 (một mình)' : n })));
@@ -140,10 +141,10 @@ $('#play-offline').onclick = () => {
   prefs.mode = $('#off-mode').value;
   if (prefs.mode === 'boss') {
     prefs.bossBots = bots;
-    prefs.bossMap = map;
+    prefs.bossMap = cat.maps[map];
   } else {
     prefs.bots = bots;
-    prefs.map = map;
+    prefs.map = cat.maps[map];
   }
   save();
   app.start_offline(readName(), prefs.hero, prefs.skin, bots, map, prefs.mode === 'teams');

@@ -3,7 +3,7 @@ use super::*;
 /// An open board with players on the given cells, already playing.
 fn board(players: &[(i32, i32, u8)]) -> State {
     let specs: Vec<PlayerSpec> = players.iter().map(|&(_, _, team)| PlayerSpec { team, hero: 0, skin: 0 }).collect();
-    let mut st = new_game(0, 7, &specs);
+    let mut st = new_game(maps::first(Mode::Battle), 7, &specs);
     st.tiles.iter_mut().for_each(|t| *t = Tile::Floor);
     for (p, &(x, y, _)) in st.players.iter_mut().zip(players) {
         p.x = center(x);
@@ -201,12 +201,10 @@ fn bots_finish_rounds_on_every_map() {
 
 // ---------------------------------------------------------------- boss mode
 
-const BOSS_MAP: u8 = 3;
-
 /// An open boss-mode board without monsters or waves, already playing.
 fn arena(players: &[(i32, i32)]) -> State {
     let specs: Vec<PlayerSpec> = players.iter().map(|_| PlayerSpec { team: 0, hero: 0, skin: 0 }).collect();
-    let mut st = new_game(BOSS_MAP, 7, &specs);
+    let mut st = new_game(maps::first(Mode::Boss), 7, &specs);
     assert_eq!(st.mode, Mode::Boss);
     st.tiles.iter_mut().for_each(|t| *t = Tile::Floor);
     st.monsters.clear();
@@ -229,7 +227,7 @@ fn walls_around(st: &mut State, x: i32, y: i32) {
 #[test]
 fn boss_mode_puts_everyone_on_one_team_against_a_first_wave() {
     let specs: Vec<PlayerSpec> = (0..4).map(|i| PlayerSpec { team: i, hero: i, skin: 0 }).collect();
-    let st = new_game(BOSS_MAP, 3, &specs);
+    let st = new_game(maps::first(Mode::Boss), 3, &specs);
     assert!(st.players.iter().all(|p| p.team == 0 && p.lives == BOSS_LIVES));
     assert_eq!(st.wave, 1);
     assert!(st.monsters.len() >= 6 && st.monsters.iter().all(|m| m.kind != Kind::Boss));
@@ -292,7 +290,7 @@ fn beating_the_boss_wins_the_round() {
 #[test]
 fn the_boss_lands_once_the_first_wave_is_gone() {
     let specs = [PlayerSpec { team: 0, hero: 0, skin: 0 }];
-    let mut st = new_game(BOSS_MAP, 5, &specs);
+    let mut st = new_game(maps::first(Mode::Boss), 5, &specs);
     st.phase = Phase::Playing;
     st.monsters.clear();
     hold(&mut st, 0, IDLE, 1);

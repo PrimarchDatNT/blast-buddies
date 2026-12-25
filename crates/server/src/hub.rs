@@ -208,7 +208,7 @@ impl Hub {
                 let player = self.clients[&id].name.clone();
                 let name = clean(&name, MAX_ROOM_NAME);
                 let name = if name.is_empty() { format!("Phòng của {player}") } else { name };
-                let room = Room { id: rid, name, host: id, map: 0, slots: vec![Slot::new(Some(id), player, 0, 0)], game: None };
+                let room = Room { id: rid, name, host: id, map: maps::first(Mode::Battle), slots: vec![Slot::new(Some(id), player, 0, 0)], game: None };
                 self.rooms.insert(rid, room);
                 self.clients.get_mut(&id).unwrap().room = Some(rid);
                 self.broadcast_room(rid);
@@ -548,8 +548,7 @@ mod tests {
         say(&mut hub, &a, C2S::CreateRoom { name: String::new() });
         say(&mut hub, &a, C2S::Start);
         assert!(hub.room_of(1).unwrap().game.is_none(), "a battle needs two players");
-        let boss = maps::MAPS.iter().position(|m| m.mode == Mode::Boss).unwrap() as u8;
-        say(&mut hub, &a, C2S::SetMap { map: boss });
+        say(&mut hub, &a, C2S::SetMap { map: maps::first(Mode::Boss) });
         say(&mut hub, &a, C2S::Start);
         let game = hub.room_of(1).unwrap().game.as_ref().expect("the boss round started");
         assert_eq!(game.mode, Mode::Boss);
