@@ -6,7 +6,7 @@ Needs numpy and Pillow, any OS. Reads art-direction/<planes|boss|bombs|jungle|be
 sheets drawn by Gemini (prompts in PROMPTS-PLANES.md and PROMPTS-BOSS.md), a grid
 of objects on flat magenta, which is keyed out, and the transparent pictures
 render_planes.py makes. Writes web/assets/<name>.webp: square cells in a row and,
-under each, the same picture tinted. Cell sizes must match crates/client/src/sprites.rs.
+under each, the same picture tinted, or more rows of cells. Cell sizes must match crates/client/src/sprites.rs.
 Also writes crates/client/src/plane_art.rs.
 """
 
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT / "art-direction"
@@ -118,13 +118,15 @@ def tint(img: Image.Image, colour: tuple[int, int, int], amount: float) -> Image
     return Image.merge("RGBA", [*Image.blend(img.convert("RGB"), flat, amount).split(), img.getchannel("A")])
 
 
-def pack(name: str, cells: list[Image.Image], tinted: tuple[tuple[int, int, int], float] | None) -> None:
+def pack(name: str, cells: list[Image.Image], tinted: tuple[tuple[int, int, int], float] | None, across: int = 0) -> None:
+    """All cells in one row, or `across` in each of several rows, none tinted."""
     side = cells[0].width
-    rows = 2 if tinted else 1
-    atlas = Image.new("RGBA", (GAP + len(cells) * (side + GAP), GAP + rows * (side + GAP)))
+    across = across or len(cells)
+    rows = 2 if tinted else -(-len(cells) // across)
+    atlas = Image.new("RGBA", (GAP + across * (side + GAP), GAP + rows * (side + GAP)))
     for i, c in enumerate(cells):
-        x = GAP + i * (side + GAP)
-        atlas.paste(c, (x, GAP))
+        x = GAP + i % across * (side + GAP)
+        atlas.paste(c, (x, GAP + i // across * (side + GAP)))
         if tinted:
             atlas.paste(tint(c, *tinted), (x, 2 * GAP + side))
     out = ROOT / "web" / "assets" / f"{name}.webp"
@@ -179,17 +181,21 @@ def jungle() -> None:
 
 
 def beasts() -> None:
-    """The tiger's six poses, then the leopard's, as tall as the other heroes and
-    standing with their feet in the middle, wherever the tail is."""
+    """The maps' bot heroes from HEROES[8] on, a row of six poses each, as tall as
+    the other heroes and standing with their feet in the middle, wherever the
+    tail is."""
     side, tall = 256, 200
     cells = []
-    for name in ("tiger", "leopard"):
+    for name in ("tiger", "leopard", "cow", "bear", "mouse", "dragon", "walrus"):
         poses = [cut(ART / "beasts" / f"gemini-{name}.webp", n, 3, 2) for n in range(6)]
         k = tall / poses[0].height
         tops = []
         for p in poses:
             p = resize(p, (round(p.width * k), round(p.height * k)))
-            feet = np.flatnonzero((np.asarray(p.getchannel("A"))[-tall // 16 :] > 127).any(0))
+            # without what is thinner than a foot: a tail lying on the floor
+            firm = np.asarray(p.getchannel("A").filter(ImageFilter.MinFilter(9))) > 127
+            low = np.flatnonzero(firm.any(1))[-1]
+            feet = np.flatnonzero(firm[low - tall // 16 : low + 1].any(0))
             cell = Image.new("RGBA", (side, side))
             cell.paste(p, (side // 2 - int(feet[0] + feet[-1]) // 2, side - 2 - p.height))
             box = cell.getbbox()
@@ -197,7 +203,7 @@ def beasts() -> None:
             tops.append(box[1])
             cells.append(cell)
         print(f"{name}: BEAST_TOPS in heroes.rs {tops}")
-    pack("beasts", cells, None)
+    pack("beasts", cells, None, across=6)
 
 
 if __name__ == "__main__":

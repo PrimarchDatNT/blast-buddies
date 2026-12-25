@@ -199,24 +199,23 @@ fn bots_finish_rounds_on_every_map() {
 }
 
 
-/// Bots get the heroes of the map, each about as often, under names of
+/// Every map has a bot hero of its own, and the bots there have names of
 /// their own.
 #[test]
-fn bots_are_cast_to_fit_the_map() {
+fn each_map_has_its_own_bot() {
+    let mut cast = Vec::new();
     for map in 0..maps::MAPS.len() as u8 {
-        let jungle = maps::get(map).theme == maps::JUNGLE;
-        for seed in 0..20 {
-            let (mut heroes, mut names) = (vec![0], vec!["Bot Hổ".to_string()]);
-            for i in 0..7 {
-                let (hero, name) = cast_bot(map, &heroes, &names, splitmix(seed * 7 + i));
-                assert_eq!(["Hổ", "Báo"].contains(&HEROES[hero as usize]), jungle, "{} on {}", HEROES[hero as usize], maps::get(map).name);
-                assert!(!names.contains(&name), "{name} twice");
-                heroes.push(hero);
-                names.push(name);
-            }
-            let most = heroes.iter().map(|h| heroes.iter().filter(|&x| x == h).count()).max().unwrap();
-            assert_eq!(most, if jungle { 4 } else { 1 });
+        let mut names = vec!["Bot Hổ 2".to_string()];
+        for _ in 0..7 {
+            let (hero, name) = cast_bot(map, &names);
+            assert_eq!(hero, maps::get(map).bot);
+            assert!(name.starts_with(&format!("Bot {}", HEROES[hero as usize])), "{name}");
+            assert!(!names.contains(&name), "{name} twice");
+            names.push(name);
         }
+        let hero = maps::get(map).bot;
+        assert!(!cast.contains(&hero), "{} is the bot of two maps", HEROES[hero as usize]);
+        cast.push(hero);
     }
 }
 

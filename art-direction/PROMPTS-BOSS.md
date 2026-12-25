@@ -1,6 +1,6 @@
-# Prompt Gemini (Nano Banana): boss, bom, gạch rừng, hổ và báo
+# Prompt Gemini (Nano Banana): boss, bom, gạch rừng, nhân vật bot
 
-Năm bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-boss.webp`, `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`, `beasts/gemini-tiger.webp`, `beasts/gemini-leopard.webp`.
+Mười bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-boss.webp`, `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`, `beasts/gemini-<tiger|leopard|cow|bear|mouse|dragon|walrus>.webp`.
 
 Đính kèm:
 
@@ -52,7 +52,7 @@ Row 3: (7) one big orange-red tropical hibiscus flower with a yellow centre and 
 
 ## Hổ (3×2)
 
-Image 1 của hổ và báo: hai hàng Lửa và Sao cắt từ `web/assets/heroes.webp`, đặt trên nền kem, để Gemini theo đúng kiểu vẽ, tỉ lệ và sáu tư thế.
+Image 1 của bảy nhân vật bot: hai hàng Lửa và Sao cắt từ `web/assets/heroes.webp`, đặt trên nền kem, để Gemini theo đúng kiểu vẽ, tỉ lệ và sáu tư thế.
 
 ```
 Create an image: the pose sheet of the TIGER, a new hero of a cheerful bomb-dropping party game. Image 1 shows two heroes of the same game, each in the six poses wanted here: match their rendering, chibi proportions, head size, eye style, camera and poses exactly, but do not copy the characters.
@@ -72,6 +72,61 @@ Như hổ, thay TIGER bằng LEOPARD và đoạn THE HERO:
 
 ```
 THE HERO: a sly, fast little leopard, the tiger's partner. Golden-yellow fur with big dark-brown rosette spots on the forehead, arms, back, legs and tail, cream muzzle and belly, round ears with cream insides, a dark-brown nose, dark tear lines beside the nose, a long spotted tail. He wears a bright red bandana tied around the forehead like a headband, its two short ends hanging at the back, and a dark-green sleeveless shirt. Chibi proportions: a big round head about half of the total height, a small soft body, short limbs, small rounded paws. Huge glossy dark-brown eyes with big white catchlights, strong slanted brows. The same face, markings and outfit in every pose.
+```
+
+## Bò (3×2)
+
+Như hổ, thay TIGER bằng COW, đoạn THE HERO và hai dòng Row:
+
+```
+THE HERO: a cheerful, stubborn little dairy cow from a sunny meadow. Clean white fur with a few big, simple black patches (one over the left eye and ear, others on the back, one arm and one leg), a wide cream-peach muzzle with two nostrils, two short cream horns, ears sticking out sideways with cream insides, a tuft of black hair between the horns, a thin tail with a black tuft. It wears a bright red kerchief around the neck with one big round golden cowbell, and a white daisy with a yellow centre tucked beside one ear. No udder. Chibi proportions: a big round head about half of the total height, a small soft body, short limbs, small rounded dark-brown hooves. Huge glossy dark-brown eyes with big white catchlights. The same face, markings and outfit in every pose.
+
+Row 1: (1) standing, facing the camera, hooves on the hips, a big friendly grin. (2) full side view walking to the LEFT, head on the left, a thin tail on the right, mid-stride. (3) back view, standing, facing away from us, no face visible, the thin tail hanging down the middle.
+Row 2: (4) trapped: facing the camera, both hooves raised beside the head, worried open mouth, wide eyes. (5) victory: facing the camera, both arms thrown up high, eyes squeezed shut in a huge open laugh. (6) dizzy: sitting flat on the floor facing the camera, legs forward, spiral eyes, wobbly open mouth.
+```
+
+## Gấu trắng (3×2)
+
+Như hổ, thay TIGER bằng POLAR BEAR, đoạn THE HERO và hai dòng Row:
+
+```
+THE HERO: a big-hearted, chubby little polar bear from a frozen lake. Snow-white fur with soft pale-blue shading, small round ears, a cream-white muzzle, a big black nose, a tiny round tail. It wears a bright orange knitted beanie with a white pom-pom on top, its ears poking out at the sides, and a puffy, sleeveless royal-blue winter vest with one yellow zip. Chibi proportions: a big round head about half of the total height, a small soft body, short limbs, small rounded paws. Huge glossy dark-brown eyes with big white catchlights. The same face, markings and outfit in every pose.
+
+Row 1: (1) standing, facing the camera, paws on the hips, a wide, confident grin. (2) full side view walking to the LEFT, head on the left, the tiny tail on the right, mid-stride. (3) back view, standing, facing away from us, no face visible, the tiny round tail in the middle.
+Row 2: (4) trapped: facing the camera, both paws raised beside the head, worried open mouth, wide eyes. (5) victory: facing the camera, both arms thrown up high, eyes squeezed shut in a huge open laugh. (6) dizzy: sitting flat on the floor facing the camera, legs forward, spiral eyes, wobbly open mouth.
+```
+
+## Chuột thợ máy (3×2)
+
+Như hổ, thay TIGER bằng MOUSE, đoạn THE HERO và hai dòng Row:
+
+```
+THE HERO: a clever little mechanic mouse from a clockwork factory. Light-grey fur, very big round ears with peach-cream insides, a cream muzzle and belly, a small dark-brown nose, two little front teeth, a few whiskers, a long thin peach-coloured tail. It wears round brass goggles with teal glass pushed up on the forehead, a dark-green short-sleeved mechanic's shirt, and a wide brown leather tool belt with a brass gear for a buckle and one small wrench in it. No helmet, no overalls. Chibi proportions: a big round head about half of the total height, a small soft body, short limbs, small rounded paws. Huge glossy dark-brown eyes with big white catchlights. The same face, markings and outfit in every pose.
+
+Row 1: (1) standing, facing the camera, paws on the hips, a cheeky grin showing the two front teeth. (2) full side view walking to the LEFT, head on the left, a long thin tail on the right, mid-stride. (3) back view, standing, facing away from us, no face visible, the long thin tail hanging down the middle.
+Row 2: (4) trapped: facing the camera, both paws raised beside the head, worried open mouth, wide eyes. (5) victory: facing the camera, both arms thrown up high, eyes squeezed shut in a huge open laugh. (6) dizzy: sitting flat on the floor facing the camera, legs forward, spiral eyes, wobbly open mouth.
+```
+
+## Rồng con (3×2)
+
+Như hổ, thay TIGER bằng BABY DRAGON, đoạn THE HERO và hai dòng Row:
+
+```
+THE HERO: a hot-headed baby dragon from inside a volcano. Smooth warm scarlet-red skin (towards orange, never crimson), a big round head with a short rounded snout, two short curved golden horns, small ear fins, a row of soft golden-yellow triangle spikes from the top of the head down the back and tail, a ribbed golden-cream belly, two tiny orange bat wings on the back, a short thick tail with a golden spade tip. It wears one black leather wristband with gold studs on each wrist and nothing else. Chibi proportions: a big round head about half of the total height, a small soft body, short limbs, small rounded feet with three cream claws. Huge glossy dark-brown eyes with big white catchlights. The same face, markings and outfit in every pose.
+
+Row 1: (1) standing, facing the camera, claws on the hips, a cocky grin with two small fangs, strong slanted brows. (2) full side view walking to the LEFT, head on the left, the thick tail on the right, mid-stride. (3) back view, standing, facing away from us, no face visible, the two tiny wings open, the thick tail hanging down the middle.
+Row 2: (4) trapped: facing the camera, both claws raised beside the head, worried open mouth, wide eyes. (5) victory: facing the camera, both arms thrown up high, eyes squeezed shut in a huge open laugh. (6) dizzy: sitting flat on the floor facing the camera, legs forward, spiral eyes, wobbly open mouth.
+```
+
+## Hải mã thuyền trưởng (3×2)
+
+Như hổ, thay TIGER bằng WALRUS CAPTAIN, đoạn THE HERO và hai dòng Row:
+
+```
+THE HERO: a proud, jolly little walrus, captain of an icebreaker ship. Smooth slate blue-grey skin, a huge puffy cream moustache muzzle with a few whisker dots, two thick white tusks pointing down, a wide dark nose, no ears. It wears a white ship captain's cap with a dark-navy band, a black peak and a small gold anchor, and a bright red double-breasted captain's coat with gold buttons and gold cuffs. It stands upright on two short stubby legs with wide flipper feet, and its arms end in rounded mitten flippers. Chibi proportions: a big round head about half of the total height, a small soft body, short limbs, small rounded flippers. Huge glossy dark-brown eyes with big white catchlights. The same face, markings and outfit in every pose.
+
+Row 1: (1) standing, facing the camera, flippers on the hips, a proud, jolly smile between the tusks. (2) full side view walking to the LEFT, head on the left, mid-stride on its short legs, the short tail on the right. (3) back view, standing, facing away from us, no face visible, the back of the cap and of the red coat.
+Row 2: (4) trapped: facing the camera, both flippers raised beside the head, worried open mouth, wide eyes. (5) victory: facing the camera, both arms thrown up high, eyes squeezed shut in a huge open laugh. (6) dizzy: sitting flat on the floor facing the camera, legs forward, spiral eyes, wobbly open mouth.
 ```
 
 ## Phần chung

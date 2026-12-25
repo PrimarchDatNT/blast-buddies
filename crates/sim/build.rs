@@ -4,6 +4,10 @@
 use std::path::Path;
 use std::{env, fs};
 
+#[path = "src/heroes.rs"]
+mod heroes;
+use heroes::HEROES;
+
 /// The board, as in src/lib.rs.
 const W: usize = 23;
 const H: usize = 15;
@@ -32,7 +36,7 @@ fn main() {
 
 /// One map as a `MapDef` literal, or what is wrong with it.
 fn map_def(text: &str) -> Result<String, String> {
-    let (mut name, mut mode, mut theme, mut crates) = (None, None, None, None);
+    let (mut name, mut mode, mut theme, mut bot, mut crates) = (None, None, None, None, None);
     let mut rows = Vec::new();
     for (n, line) in text.lines().enumerate() {
         let at = |what: String| format!("line {}: {what}", n + 1);
@@ -54,9 +58,11 @@ fn map_def(text: &str) -> Result<String, String> {
                 "mode" if value == "battle" => mode = Some("Battle"),
                 "mode" if value == "boss" => mode = Some("Boss"),
                 "theme" if THEMES.contains(&value) => theme = THEMES.iter().position(|&t| t == value),
+                "bot" if HEROES.contains(&value) => bot = HEROES.iter().position(|&h| h == value),
                 "crates" if value.parse().is_ok_and(|c: u8| c <= 100) => crates = Some(value),
                 "mode" => return Err(at("mode is battle or boss".into())),
                 "theme" => return Err(at(format!("theme is one of {THEMES:?}"))),
+                "bot" => return Err(at(format!("bot is one of {HEROES:?}"))),
                 "crates" => return Err(at("crates is a percentage, 0 to 100".into())),
                 _ => return Err(at(format!("unknown key {key:?}"))),
             }
@@ -64,8 +70,8 @@ fn map_def(text: &str) -> Result<String, String> {
             return Err(at(format!("expected `key: value` or a |row|, got {line:?}")));
         }
     }
-    let (Some(name), Some(mode), Some(theme), Some(crates)) = (name, mode, theme, crates) else {
-        return Err("needs name, mode, theme and crates".into());
+    let (Some(name), Some(mode), Some(theme), Some(bot), Some(crates)) = (name, mode, theme, bot, crates) else {
+        return Err("needs name, mode, theme, bot and crates".into());
     };
     if rows.len() != H {
         return Err(format!("{} rows, a map has {H}", rows.len()));
@@ -88,5 +94,5 @@ fn map_def(text: &str) -> Result<String, String> {
     {
         return Err("no room for the boss: B needs open cells to its right and below".into());
     }
-    Ok(format!("    MapDef {{ name: {name:?}, mode: Mode::{mode}, theme: {theme}, crates: {crates}, rows: {rows:?} }},\n"))
+    Ok(format!("    MapDef {{ name: {name:?}, mode: Mode::{mode}, theme: {theme}, bot: {bot}, crates: {crates}, rows: {rows:?} }},\n"))
 }

@@ -8,10 +8,12 @@
 use serde::{Deserialize, Serialize};
 
 pub mod ai;
+mod heroes;
 pub mod maps;
 pub mod monsters;
 pub mod raid;
 
+pub use heroes::HEROES;
 pub use monsters::{Act, Kind, Monster};
 pub use raid::Raid;
 
@@ -52,8 +54,6 @@ pub const THROW_CELLS: i32 = 3;
 /// `Bomb::owner` of the bombs the boss rains down.
 pub const BOSS_OWNER: u8 = u8::MAX;
 
-/// Hero names, indexed by `Player::hero`.
-pub const HEROES: [&str; 10] = ["Ộp", "Lửa", "Bông", "Bíp", "Sao", "Đào", "Mochi", "Cam", "Hổ", "Báo"];
 /// Bomb skins, indexed by `Player::skin`. Only the look differs.
 pub const BOMB_SKINS: [&str; 4] = ["Cổ điển", "Cầu năng lượng", "Cầu sét", "Bom C4"];
 pub const TEAMS: u8 = 4;
@@ -283,21 +283,10 @@ pub struct PlayerSpec {
     pub skin: u8,
 }
 
-/// Heroes that bots play on a map: the tiger and the leopard rule the jungle
-/// and stay there.
-pub fn bot_heroes(map: u8) -> std::ops::Range<u8> {
-    if maps::get(map).theme == maps::JUNGLE { 8..10 } else { 0..8 }
-}
-
-/// Hero and name for one more bot on a map, next to players with `heroes`
-/// and `names`: the hero used least so far, by chance among equals.
-pub fn cast_bot(map: u8, heroes: &[u8], names: &[String], seed: u64) -> (u8, String) {
-    let pool = bot_heroes(map);
-    let n = pool.len() as u64;
-    let hero = (0..n)
-        .map(|i| pool.start + ((seed % n + i) % n) as u8)
-        .min_by_key(|h| heroes.iter().filter(|&x| x == h).count())
-        .expect("every map has bot heroes");
+/// Hero and name for one more bot on a map, next to players called `names`:
+/// all bots of a map are the same hero, told apart by a number.
+pub fn cast_bot(map: u8, names: &[String]) -> (u8, String) {
+    let hero = maps::get(map).bot;
     let base = format!("Bot {}", HEROES[hero as usize]);
     let mut name = base.clone();
     let mut k = 2;

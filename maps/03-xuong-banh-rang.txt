@@ -1,6 +1,7 @@
 name: Xưởng Bánh Răng
 mode: battle
 theme: workshop
+bot: Chuột
 crates: 72
 
 |1 ....     5     .... 2|

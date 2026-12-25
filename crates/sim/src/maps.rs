@@ -21,6 +21,8 @@ pub struct MapDef {
     pub mode: Mode,
     /// Index into the themes of build.rs and of the client's render.rs.
     pub theme: u8,
+    /// The hero every bot plays here, an index into `HEROES`.
+    pub bot: u8,
     /// Chance in percent that a `.` cell becomes a crate.
     pub crates: u32,
     pub rows: [&'static str; H as usize],

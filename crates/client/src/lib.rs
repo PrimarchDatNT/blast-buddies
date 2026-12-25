@@ -236,8 +236,7 @@ impl App {
         let mut specs = vec![PlayerSpec { team: team_of(0), hero, skin }];
         let mut names = vec![if name.trim().is_empty() { "Bạn".to_string() } else { name.trim().to_string() }];
         for b in 0..bots {
-            let heroes: Vec<u8> = specs.iter().map(|s| s.hero).collect();
-            let (h, bot) = bb_sim::cast_bot(map, &heroes, &names, bb_sim::rand_next(&mut rng).into());
+            let (h, bot) = bb_sim::cast_bot(map, &names);
             let skin = (bb_sim::rand_next(&mut rng) as usize % BOMB_SKINS.len()) as u8;
             specs.push(PlayerSpec { team: team_of(b + 1), hero: h, skin });
             names.push(bot);

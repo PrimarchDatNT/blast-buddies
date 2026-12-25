@@ -1,6 +1,7 @@
 name: Đồng Cỏ Nắng
 mode: battle
 theme: meadow
+bot: Bò
 crates: 72
 
 |1 ........ 5 ........ 2|

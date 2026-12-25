@@ -34,9 +34,17 @@ pub fn set_art(img: HtmlImageElement) {
     ART.with(|a| *a.borrow_mut() = Some(img));
 }
 
-/// Top of the head in each picture of the tiger and the leopard, whose cells
-/// are drawn standing on their lower edge. gemini_atlas.py prints it.
-const BEAST_TOPS: [[f64; 6]; 2] = [[54.0, 54.0, 55.0, 54.0, 49.0, 70.0], [54.0, 53.0, 54.0, 57.0, 54.0, 70.0]];
+/// Top of the head in each picture of the maps' bot heroes, whose cells are
+/// drawn standing on their lower edge. gemini_atlas.py prints it.
+const BEAST_TOPS: [[f64; 6]; 7] = [
+    [54.0, 54.0, 55.0, 54.0, 49.0, 70.0],
+    [54.0, 53.0, 54.0, 57.0, 54.0, 70.0],
+    [54.0, 55.0, 54.0, 54.0, 52.0, 67.0],
+    [54.0, 57.0, 55.0, 54.0, 53.0, 68.0],
+    [54.0, 56.0, 51.0, 55.0, 51.0, 65.0],
+    [54.0, 56.0, 56.0, 56.0, 55.0, 70.0],
+    [54.0, 55.0, 56.0, 55.0, 54.0, 68.0],
+];
 
 /// The generated picture of a hero in `state`: its sheet and its place there.
 fn picture(hero: usize, state: usize) -> Option<(HtmlImageElement, Art)> {
@@ -100,7 +108,9 @@ impl Default for Pose {
 }
 
 /// Main outfit colour of each hero, for the menus and the HUD.
-pub const HERO_COLORS: [&str; HEROES.len()] = ["#f6c433", "#ec7726", "#3a4670", "#5f8fd6", "#b89cf0", "#6c9fe8", "#7fd0aa", "#bf8a4c", "#ff9d2e", "#e6b32e"];
+pub const HERO_COLORS: [&str; HEROES.len()] = [
+    "#f6c433", "#ec7726", "#3a4670", "#5f8fd6", "#b89cf0", "#6c9fe8", "#7fd0aa", "#bf8a4c", "#ff9d2e", "#e6b32e", "#e0473a", "#3f7fc9", "#4b8a5a", "#e84a26", "#7d8ea3",
+];
 
 /// A teardrop: a circle drawn out to a point (flames, sweat).
 pub fn teardrop(ctx: &CanvasRenderingContext2d, (cx, cy): (f64, f64), r: f64, (ax, ay): (f64, f64)) {
@@ -520,8 +530,8 @@ pub fn draw_hero(ctx: &Ctx, hero: usize, x: f64, y: f64, k: f64, pose: &Pose) {
         1 => fox(&ink, facing, &m, pose.arms, eyes),
         2 => penguin(&ink, facing, &m, pose.arms, eyes),
         3 => robot(&ink, facing, &m, pose.arms, eyes),
-        // the tiger and the leopard have no vectors of their own
-        4 | 8 | 9 => cat(&ink, facing, &m, pose.arms, eyes),
+        // the maps' bot heroes have no vectors of their own
+        4 | 8.. => cat(&ink, facing, &m, pose.arms, eyes),
         5 => mole(&ink, facing, &m, pose.arms, eyes),
         6 => bunny(&ink, facing, &m, pose.arms, eyes),
         _ => capybara(&ink, facing, &m, pose.arms, eyes),

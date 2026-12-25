@@ -1,6 +1,7 @@
 name: Cảng Băng Trôi
 mode: boss
 theme: frost
+bot: Moóc
 crates: 45
 
 |m...m....m...m....m...m|

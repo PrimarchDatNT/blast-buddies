@@ -2,7 +2,7 @@
 
 Game đặt bom theo lưới, chơi nội bộ team: chơi offline với bot ngay trên trình duyệt, hoặc chơi online qua server. Có hai chế độ: đối kháng, và đánh boss cùng phe. Toàn bộ viết bằng Rust: luật chơi dùng chung cho server (native) và client (WebAssembly).
 
-Tên game, nhân vật (Ộp, Lửa, Bông, Bíp, Sao, Đào, Mochi, Cam, Hổ, Báo), quái vật, boss, bản đồ và hình ảnh đều là bản gốc. Nhân vật dùng ảnh vẽ bằng Gemini theo kiểu 3D hoạt hình (`web/assets/heroes.webp`), icon vật phẩm là ảnh 3D cùng kiểu tạo trên máy (`web/assets/items.webp`), máy bay dội bom là ảnh vẽ bằng Gemini và dựng 3D bằng code (`web/assets/planes.webp`), boss, bom, gạch map rừng, Hổ và Báo là ảnh vẽ bằng Gemini (`boss.webp`, `bombs.webp`, `jungle.webp`, `beasts.webp`); mọi thứ khác được vẽ bằng code (vector phẳng có viền mực, xem mục Đồ hoạ).
+Tên game, nhân vật (Ộp, Lửa, Bông, Bíp, Sao, Đào, Mochi, Cam, Hổ, Báo, Bò, Gấu, Chuột, Rồng, Moóc), quái vật, boss, bản đồ và hình ảnh đều là bản gốc. Nhân vật dùng ảnh vẽ bằng Gemini theo kiểu 3D hoạt hình (`web/assets/heroes.webp`), icon vật phẩm là ảnh 3D cùng kiểu tạo trên máy (`web/assets/items.webp`), máy bay dội bom là ảnh vẽ bằng Gemini và dựng 3D bằng code (`web/assets/planes.webp`), boss, bom, gạch map rừng và bảy nhân vật bot của các bản đồ là ảnh vẽ bằng Gemini (`boss.webp`, `bombs.webp`, `jungle.webp`, `beasts.webp`); mọi thứ khác được vẽ bằng code (vector phẳng có viền mực, xem mục Đồ hoạ).
 
 ## Chạy
 
@@ -42,7 +42,17 @@ Di chuyển: mũi tên hoặc WASD. Đặt bom: Space hoặc J (có găng thì b
 
 Mỗi người chọn một kiểu bom ở menu hoặc trong sảnh: cổ điển, cầu năng lượng, cầu sét, bom C4. Cả phòng thấy đúng kiểu bom của từng người; các kiểu chỉ khác hình, ngòi và tầm lửa như nhau. Bot dùng kiểu ngẫu nhiên.
 
-Bot trên bản đồ rừng luôn là Hổ và Báo, bản đồ khác là tám nhân vật còn lại; đổi bản đồ trong sảnh thì bot đổi theo. Người chơi chọn Hổ, Báo ở bản đồ nào cũng được.
+Mỗi bản đồ có một nhân vật bot riêng, mọi bot ở đó là nhân vật ấy, phân biệt bằng số trên bảng tên ("Bot Hổ", "Bot Hổ 2"), ván đối kháng thêm vòng màu; đổi bản đồ trong sảnh thì bot đổi theo. Người chơi chọn nhân vật nào ở bản đồ nào cũng được.
+
+| Bản đồ | Bot |
+|---|---|
+| Đồng Cỏ Nắng | Bò |
+| Hồ Băng | Gấu (gấu trắng) |
+| Xưởng Bánh Răng | Chuột (thợ máy) |
+| Hang Núi Lửa | Rồng (rồng con) |
+| Cảng Băng Trôi | Moóc (hải mã thuyền trưởng) |
+| Rừng Rậm | Hổ |
+| Đền Rừng Cổ | Báo |
 
 Đối kháng (Đồng Cỏ Nắng, Hồ Băng, Xưởng Bánh Răng, Rừng Rậm): mỗi người một phe hoặc chia đội. Còn một đội thì đội đó thắng; hết 4 phút là hoà.
 
@@ -70,7 +80,7 @@ crates/client  WASM: vòng lặp game, vẽ Canvas, dự đoán phía client
 web/           index.html, main.js (menu, sảnh, WebSocket, data channel), style.css
 vendor/        sctp-proto 0.10.9 (MIT/Apache-2.0), chỉ đổi ba hằng số RTO trong src/config.rs
 web/assets/    font JetBrains Mono (SIL OFL)
-art-direction/ PROMPTS-3D.md: prompt Gemini cho nhân vật, quái, boss kiểu 3D; PROMPTS-PLANES.md, PROMPTS-BOSS.md, planes/, boss/, bombs/, jungle/, beasts/: prompt và ảnh gốc của máy bay, boss, bom, gạch rừng, Hổ và Báo; cutout/: tạo trạng thái bằng mô hình trên máy và cắt ảnh nhân vật thành sprite; heroes/: ảnh trạng thái đã chọn; PROMPTS.md, ref/, build_atlas.py: bộ pixel cũ, game không còn dùng
+art-direction/ PROMPTS-3D.md: prompt Gemini cho nhân vật, quái, boss kiểu 3D; PROMPTS-PLANES.md, PROMPTS-BOSS.md, planes/, boss/, bombs/, jungle/, beasts/: prompt và ảnh gốc của máy bay, boss, bom, gạch rừng, bảy nhân vật bot; cutout/: tạo trạng thái bằng mô hình trên máy và cắt ảnh nhân vật thành sprite; heroes/: ảnh trạng thái đã chọn; PROMPTS.md, ref/, build_atlas.py: bộ pixel cũ, game không còn dùng
 ```
 
 ## Bản đồ
@@ -81,6 +91,7 @@ Mỗi bản đồ là một file `maps/NN-ten.txt`, xếp trong menu theo tên f
 name: Rừng Rậm
 mode: battle
 theme: jungle
+bot: Hổ
 crates: 72
 
 |1 ....#... 5 ...#.... 2|
@@ -88,7 +99,7 @@ crates: 72
 … (đủ 15 hàng, mỗi hàng 23 ô giữa hai dấu |)
 ```
 
-- `mode`: `battle` (đối kháng) hoặc `boss`. `theme`: `meadow`, `frost`, `workshop`, `lava`, `jungle`. `crates`: phần trăm ô `.` thành thùng.
+- `mode`: `battle` (đối kháng) hoặc `boss`. `theme`: `meadow`, `frost`, `workshop`, `lava`, `jungle`. `bot`: nhân vật của mọi bot ở bản đồ này, một tên trong `crates/sim/src/heroes.rs`; mỗi bản đồ một nhân vật khác nhau. `crates`: phần trăm ô `.` thành thùng.
 - `#` tường, `X` thùng, `.` thùng hoặc sàn (ngẫu nhiên mỗi ván), dấu cách là sàn, `1`–`8` chỗ xuất phát (đủ cả tám).
 - Bản đồ boss có thêm `m` là chỗ quái đợt đầu đứng (ít nhất 6) và một `B` là ô trên trái của chỗ 2×2 boss rơi xuống.
 
@@ -99,12 +110,12 @@ Viết sai thì build dừng và chỉ ra file, dòng. `cargo test -p bb-sim` ki
 Mọi thứ được vẽ bằng path trên Canvas 2D từ Rust, theo kiểu minh hoạ phẳng: màu phẳng, viền mực đậm, bóng cứng, nền giấy kem có lưới ô. Góc nhìn từ trên xuống hơi nghiêng như các game đặt bom cổ điển: sân là lưới ô vuông, khối, bom và nhân vật đứng lên khỏi sàn và lộ mặt trên lẫn mặt trước. Vì là vector nên nét luôn mịn ở mọi độ phân giải. Code nằm trong `crates/client/src/`:
 
 - `style.rs`: bảng màu, font và các mảnh UI (thẻ, viên thuốc, chấm màu, ngôi sao).
-- `heroes.rs`: 10 nhân vật chibi (Hổ và Báo chỉ có ảnh, thiếu ảnh thì vẽ như Sao), mỗi con có dáng nhìn trước, nhìn nghiêng thật (lật ngang cho hướng phải) và nhìn sau. Tay chân tách rời và vung theo bước, người co giãn mỗi bước chân, đầu, đuôi, tai, khăn đung đưa trễ nhịp, mắt to có đốm sáng, mỗi bộ phận có mảng tối tạo khối. Vài con có dáng đi riêng: cánh cụt lạch bạch, robot đi cứng, thỏ nảy, chuột lang thong thả và mắt lim dim. Các trạng thái: đứng thở, đi bộ, đặt bom, bị nhốt (mắt tròn, giơ tay, giọt mồ hôi), ăn mừng, choáng, bẹp, hồn ma. Trong console, `document.body.append(blastBuddies.heroSheet())` hiện một bảng mọi nhân vật ở mọi tư thế, tiện soát hình.
+- `heroes.rs`: 15 nhân vật chibi (bảy con từ Hổ tới Moóc chỉ có ảnh, thiếu ảnh thì vẽ như Sao), mỗi con có dáng nhìn trước, nhìn nghiêng thật (lật ngang cho hướng phải) và nhìn sau. Tay chân tách rời và vung theo bước, người co giãn mỗi bước chân, đầu, đuôi, tai, khăn đung đưa trễ nhịp, mắt to có đốm sáng, mỗi bộ phận có mảng tối tạo khối. Vài con có dáng đi riêng: cánh cụt lạch bạch, robot đi cứng, thỏ nảy, chuột lang thong thả và mắt lim dim. Các trạng thái: đứng thở, đi bộ, đặt bom, bị nhốt (mắt tròn, giơ tay, giọt mồ hôi), ăn mừng, choáng, bẹp, hồn ma. Trong console, `document.body.append(blastBuddies.heroSheet())` hiện một bảng mọi nhân vật ở mọi tư thế, tiện soát hình.
 - Ảnh nhân vật: khi trang nạp được `web/assets/heroes.webp`, nhân vật được vẽ từ ảnh thay cho bản vector (bản vector vẫn là dự phòng). Mỗi con có 6 ảnh: nhìn trước, nghiêng (quay trái, lật ngang khi đi sang phải), quay lưng, bị nhốt, ăn mừng, choáng; đi bộ được diễn bằng nhún, co giãn và lắc lư. Vị trí từng ảnh trong sheet nằm ở `hero_art.rs`, do script sinh ra. Ảnh nhìn trước lấy từ ảnh 4×2 vẽ bằng Gemini (bước 0 của `art-direction/PROMPTS-3D.md`, thứ tự Ộp, Lửa, Bông, Bíp / Sao, Đào, Mochi, Cam); 5 trạng thái còn lại tạo ngay trên máy bằng FLUX.2 Klein 4B (bản 8-bit ở `~/models/flux2-klein-4b-q8`), sửa từ ảnh nhìn trước, khoảng 1 phút một ảnh; ảnh đã chọn nằm ở `art-direction/heroes/`. Làm lại: `cvpy art-direction/cutout/hero_atlas.py refs ẢNH.png` (ảnh tham khảo), `~/.local/share/uv/tools/mflux/bin/python art-direction/cutout/gen_states.py` (tạo ảnh vào `art-direction/build/gen/out/`), chép ảnh ưng ý thành `art-direction/heroes/<số>_<trạng thái>.png`, rồi `cvpy art-direction/cutout/hero_atlas.py build ẢNH.png` và `scripts/build-web.sh`. Script dùng Vision của macOS để tách nhân vật và tự xoá nền caro mà Gemini vẽ thay cho nền trong suốt.
 - Icon vật phẩm: khi trang nạp được `web/assets/items.webp`, huy hiệu vật phẩm trên sân và các chỉ số trên HUD dùng ảnh này thay cho icon vector (bom có dấu cộng, cầu vồng, tia sét, kim chỉ, cầu vồng có sao, giày, khiên bong bóng, găng, nút kích nổ). Ảnh tạo bằng FLUX.2 Klein 4B từ chữ: `~/.local/share/uv/tools/mflux/bin/python art-direction/cutout/gen_items.py` (3 ảnh mỗi loại vào `art-direction/build/gen/items/`), chép ảnh ưng ý thành `art-direction/items/<bomb|range|speed|needle|max|kick|shield|glove|remote>.png`, rồi `cvpy art-direction/cutout/item_atlas.py` (ghi `items.webp` và `item_art.rs`) và `scripts/build-web.sh`.
 - Máy bay dội bom: khi trang nạp được `web/assets/planes.webp`, mỗi đợt dội bom dùng một trong 15 ảnh máy bay nhìn từ trên xuống, xoay theo hướng bay; cánh quạt quay, lửa phụt và nhịp vỗ cánh do `planes.rs` vẽ thêm (bản vector vẫn là dự phòng). 12 chiếc vẽ bằng Gemini (`art-direction/PROMPTS-PLANES.md`); Cà Rốt, Bọ Rùa, Dưa Hấu dựng 3D bằng code trong `art-direction/cutout/render_planes.py`. Làm lại: `python3 art-direction/cutout/render_planes.py` (chỉ khi sửa ba chiếc đó), `python3 art-direction/cutout/gemini_atlas.py planes` (ghi `planes.webp` và `plane_art.rs`; cần numpy, Pillow, chạy được trên mọi máy), rồi `scripts/build-web.sh`. Bỏ một chiếc: xoá dòng của nó trong `PLANES` ở `gemini_atlas.py planes`. Trong console, `document.body.append(blastBuddies.planeSheet())` hiện bảng mọi máy bay.
 - `monsters.rs`: quái và boss cùng phong cách với nhân vật, có dáng đi, nhìn nghiêng, nhìn sau, nháy trắng khi trúng đòn và tan thành khói khi chết. Boss là con rùa cõng núi lửa đang bốc khói, có tư thế riêng cho từng chiêu: gồng dậm, núi lửa phun, rụt mai xoay, gầm, choáng, rơi xuống. `document.body.append(blastBuddies.monsterSheet())` hiện bảng mọi quái ở mọi tư thế.
-- Boss, bom, gạch rừng, Hổ và Báo: ảnh vẽ bằng Gemini (`art-direction/PROMPTS-BOSS.md`), cắt bằng `python3 art-direction/cutout/gemini_atlas.py boss bombs jungle beasts`. `sprites.rs` giữ các sheet, trang nạp chúng theo danh sách `sheets` trong catalog; thiếu sheet nào thì phần đó vẽ bằng vector như cũ. Boss có 9 tư thế (trước, nghiêng, sau, gầm, dậm, choáng, hai góc mai đóng, gục); khói, dung nham bắn, sao choáng và nhịp đi do `monsters.rs` vẽ thêm. Tia lửa, quầng sáng, tia sét và đèn nháy của bom do `bombs.rs` vẽ thêm.
+- Boss, bom, gạch rừng, bảy nhân vật bot: ảnh vẽ bằng Gemini (`art-direction/PROMPTS-BOSS.md`), cắt bằng `python3 art-direction/cutout/gemini_atlas.py boss bombs jungle beasts`. `sprites.rs` giữ các sheet, trang nạp chúng theo danh sách `sheets` trong catalog; thiếu sheet nào thì phần đó vẽ bằng vector như cũ. Boss có 9 tư thế (trước, nghiêng, sau, gầm, dậm, choáng, hai góc mai đóng, gục); khói, dung nham bắn, sao choáng và nhịp đi do `monsters.rs` vẽ thêm. Tia lửa, quầng sáng, tia sét và đèn nháy của bom do `bombs.rs` vẽ thêm.
 - `render.rs`: sân 23×15 ô (mỗi ô 48 px) đặt trên bệ. Có 5 theme:
   - đồng cỏ: bụi cây và thùng gỗ;
   - băng: khối băng và hộp quà;

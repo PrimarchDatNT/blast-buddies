@@ -1,6 +1,7 @@
 name: Hang Núi Lửa
 mode: boss
 theme: lava
+bot: Rồng
 crates: 45
 
 |m...m...       ...m...m|

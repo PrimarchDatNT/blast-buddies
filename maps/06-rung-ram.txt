@@ -1,6 +1,7 @@
 name: Rừng Rậm
 mode: battle
 theme: jungle
+bot: Hổ
 crates: 72
 
 |1 ....#... 5 ...#.... 2|

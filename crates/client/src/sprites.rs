@@ -1,7 +1,8 @@
 //! The generated art sheets (web/assets/<name>.webp, packed by
 //! art-direction/cutout/gemini_atlas.py): square cells in a row, and under
-//! each the same picture in one colour or tinted. The page hands them over as
-//! they load; until then, or without them, callers draw vectors.
+//! each the same picture in one colour or tinted, or more rows of cells. The
+//! page hands them over as they load; until then, or without them, callers
+//! draw vectors.
 
 use std::cell::RefCell;
 
@@ -19,7 +20,7 @@ pub enum Sheet {
     Bombs,
     /// Has no tinted row.
     Jungle,
-    /// The tiger and the leopard, six poses each. Has no tinted row.
+    /// The maps' bot heroes, a row of six poses each. Has no tinted rows.
     Beasts,
 }
 
@@ -48,12 +49,14 @@ pub fn loaded(sheet: Sheet) -> bool {
     ART.with(|a| a.borrow()[sheet as usize].is_some())
 }
 
-/// A loaded sheet, and the left edge, top edge and side of its cell `n`.
+/// A loaded sheet, and the left edge, top edge and side of its cell `n`,
+/// counted row by row.
 pub fn cell(sheet: Sheet, n: usize, tinted: bool) -> Option<(HtmlImageElement, f64, f64, f64)> {
     let img = ART.with(|a| a.borrow()[sheet as usize].clone())?;
     let side = SHEETS[sheet as usize].1;
     let at = |k: usize| GAP + k as f64 * (side + GAP);
-    Some((img, at(n), at(tinted as usize), side))
+    let across = (img.natural_width() as f64 / (side + GAP)) as usize;
+    Some((img, at(n % across), at(n / across + tinted as usize), side))
 }
 
 /// Draws cell `n` of a sheet into the box (x, y, w, h), if it has loaded.

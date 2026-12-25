@@ -1,6 +1,7 @@
 name: Đền Rừng Cổ
 mode: boss
 theme: jungle
+bot: Báo
 crates: 45
 
 |m....m.....m.....m....m|
