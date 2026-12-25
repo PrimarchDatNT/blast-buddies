@@ -30,6 +30,12 @@ Not in the picture: people, heroes, animals, monsters, faces, bombs, explosions,
 
 ## Từng bản đồ
 
+### 08 Hồ Hoa Súng
+
+- TÊN: `WATER LILY LAKE`
+- CẢNH: `a wide quiet lake: groups of lily pads with creamy white and coral-red water lilies, reed beds and cattails along the shore, narrow wooden footbridges and a small jetty at the edges, a strip of grassy bank in the corners`
+- PHẦN GIỮA: `calm turquoise-teal water with soft ripples`
+
 ### 09 Sa Mạc Xương Rồng
 
 - TÊN: `BONES AND CACTI DESERT`
