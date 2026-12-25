@@ -1,6 +1,6 @@
 # Prompt Gemini (Nano Banana): boss, bom, gạch rừng, nhân vật bot
 
-Mười bốn bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-<boss|crab|leopard>.webp`, `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`, `lake/gemini-lake.webp`, `desert/gemini-desert.webp`, `beasts/gemini-<tiger|leopard|cow|bear|mouse|dragon|walrus>.webp`.
+Mười sáu bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-<boss|crab|leopard>.webp`, `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`, `lake/gemini-lake.webp`, `desert/gemini-desert.webp`, `beasts/gemini-<tiger|leopard|cow|bear|mouse|dragon|walrus|duck|meerkat>.webp`.
 
 Đính kèm:
 
@@ -172,7 +172,7 @@ Row 3: (7) a cute cartoon cow skull with two short curved horns, friendly round 
 
 ## Hổ (3×2)
 
-Image 1 của bảy nhân vật bot: hai hàng Lửa và Sao cắt từ `web/assets/heroes.webp`, đặt trên nền kem, để Gemini theo đúng kiểu vẽ, tỉ lệ và sáu tư thế.
+Image 1 của chín nhân vật bot: hai hàng Lửa và Sao cắt từ `web/assets/heroes.webp`, đặt trên nền kem, để Gemini theo đúng kiểu vẽ, tỉ lệ và sáu tư thế.
 
 ```
 Create an image: the pose sheet of the TIGER, a new hero of a cheerful bomb-dropping party game. Image 1 shows two heroes of the same game, each in the six poses wanted here: match their rendering, chibi proportions, head size, eye style, camera and poses exactly, but do not copy the characters.
@@ -247,6 +247,36 @@ THE HERO: a proud, jolly little walrus, captain of an icebreaker ship. Smooth sl
 
 Row 1: (1) standing, facing the camera, flippers on the hips, a proud, jolly smile between the tusks. (2) full side view walking to the LEFT, head on the left, mid-stride on its short legs, the short tail on the right. (3) back view, standing, facing away from us, no face visible, the back of the cap and of the red coat.
 Row 2: (4) trapped: facing the camera, both flippers raised beside the head, worried open mouth, wide eyes. (5) victory: facing the camera, both arms thrown up high, eyes squeezed shut in a huge open laugh. (6) dizzy: sitting flat on the floor facing the camera, legs forward, spiral eyes, wobbly open mouth.
+```
+
+## Vịt trời (3×2)
+
+Gemini vẽ con này không có viền sẫm như các con khác; `gemini_atlas.py` thêm viền khi cắt (`inked`). Trong ảnh gốc, phần dấu mờ của Gemini nằm trên nền ở góc dưới phải đã được tô lại màu nền.
+
+```
+Create an image: the pose sheet of the WILD MALLARD DRAKE, a new hero of a cheerful bomb-dropping party game. Image 1 shows two heroes of the same game, each in the six poses wanted here: match their rendering, chibi proportions, head size, eye style, camera and poses exactly, but do not copy the characters.
+
+THE HERO: a clever, quick-witted, slightly cool wild duck from a lake full of water lilies: a male MALLARD, a grown-up bird and not a fluffy yellow duckling. Head and neck: glossy emerald green with bright jade highlights, clearly lighter and fresher than leaf green. A bright sunny yellow short wide beak. A clear, clean WHITE RING all around the neck. Chest: warm chestnut brown. Belly and sides: pale silver grey. Wings: grey-brown, with one bright cobalt-blue patch edged in white. A short white tail with a little tuft of black feathers curling up. Short orange legs with big flat webbed orange feet. Its two wings work as arms, with rounded feather tips as hands. Big round eyes with large clean WHITES and glossy dark-brown pupils, so that they stand out on the green head, and sharp confident dark brows. Bare head: NO hat. Bare neck: NO scarf, NO collar, nothing that hides the white ring. The only thing it wears is a thin brown leather strap across the chest with one small round wicker fishing basket at the hip. Chibi proportions: a big round head about half of the total height, a small soft body, short limbs. A clear dark outline around the whole bird and around the head. The same face, markings, strap and basket in every pose.
+
+LAYOUT: one landscape image, aspect ratio 3:2, a strict grid of 3 columns x 2 rows, one pose centred in each cell, the hero at exactly the same scale and standing on the same baseline in every cell, about 75% of the cell high, wide empty margins, nothing touching or crossing a cell border.
+Row 1: (1) standing, facing the camera, wing tips on the hips, a cool, cheeky one-sided grin. (2) full side view walking to the LEFT, beak on the left, the short tail with its black curl on the right, mid-stride. (3) back view, standing, facing away from us, no face visible: the green back of the head, the white ring, the grey-brown wings, the short tail with its black curl in the middle.
+Row 2: (4) trapped: facing the camera, both wings raised beside the head, worried open beak, wide eyes. (5) victory: facing the camera, both wings thrown up high, eyes squeezed shut in a huge open laugh. (6) dizzy: sitting flat on the floor facing the camera, legs forward with the webbed soles towards us, spiral eyes on white, wobbly open beak.
+
+CAMERA: orthographic, looking slightly down from about 30 degrees above eye level in every cell. Not isometric. Mouths and tongues are orange-red, never pink. No motion lines, no stars, no sweat drops: the game draws those.
+```
+
+## Chồn đất (3×2)
+
+```
+Create an image: the pose sheet of the MEERKAT, a new hero of a cheerful bomb-dropping party game. Image 1 shows two heroes of the same game, each in the six poses wanted here: match their rendering, chibi proportions, head size, eye style, camera and poses exactly, but do not copy the characters.
+
+THE HERO: a cheerful, watchful little meerkat from a sandy desert canyon. Short sand-gold fur, a cream face, belly and muzzle, clear dark-brown patches around the eyes, small round dark ears low on the sides of the head, a small dark-brown nose on a short pointed snout, a thin sandy tail with a dark-brown tip. It wears a brown leather cowboy hat with a curled brim and a cream band, and a short brick-red poncho with a simple zigzag pattern in cream and turquoise along its edge, open enough to show the arms. Chibi proportions: a big round head about half of the total height, a small soft body, short limbs, small rounded paws. Huge glossy dark-brown eyes with big white catchlights. The hat is no wider than one and a half times the head. The same face, hat and poncho in every pose.
+
+LAYOUT: one landscape image, aspect ratio 3:2, a strict grid of 3 columns x 2 rows, one pose centred in each cell, the hero at exactly the same scale and standing on the same baseline in every cell, about 75% of the cell high, wide empty margins, nothing touching or crossing a cell border.
+Row 1: (1) standing, facing the camera, paws on the hips, a big friendly grin. (2) full side view walking to the LEFT, head on the left, the thin tail on the right, mid-stride. (3) back view, standing, facing away from us, no face visible, the thin tail hanging down the middle.
+Row 2: (4) trapped: facing the camera, both paws raised beside the head, worried open mouth, wide eyes. (5) victory: facing the camera, both arms thrown up high, eyes squeezed shut in a huge open laugh. (6) dizzy: sitting flat on the floor facing the camera, legs forward, spiral eyes, wobbly open mouth, the hat a little askew.
+
+CAMERA: orthographic, looking slightly down from about 30 degrees above eye level in every cell. Not isometric. Mouths and tongues are orange-red, never pink. No motion lines, no stars, no sweat drops: the game draws those.
 ```
 
 ## Phần chung

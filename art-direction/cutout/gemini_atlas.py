@@ -10,12 +10,13 @@ under each, the same picture tinted, or more rows of cells. Cell sizes must matc
 Also writes crates/client/src/plane_art.rs.
 """
 
+import math
 import sys
 from functools import partial
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT / "art-direction"
@@ -186,6 +187,20 @@ def tiles(theme: str, body: float = 0.8, spill: float = 0) -> None:
     pack(theme, [block(b, 160, body) for b in things[:5]] + [fit(p, 160) for p in things[5:]], None)
 
 
+def inked(img: Image.Image, width: int) -> Image.Image:
+    """With a dark brown line, `width` px, round its outside."""
+    img = ImageOps.expand(img, width + 1)
+    shape = img.getchannel("A")
+    line = shape
+    for turn in range(24):
+        a = turn * math.tau / 24
+        line = ImageChops.lighter(line, ImageChops.offset(shape, round(math.cos(a) * width), round(math.sin(a) * width)))
+    out = Image.new("RGBA", img.size, (62, 34, 26))
+    out.putalpha(line)
+    out.alpha_composite(img)
+    return out.crop(out.getbbox())
+
+
 def beasts() -> None:
     """The maps' bot heroes from HEROES[8] on, a row of six poses each, as tall as
     the other heroes and standing with their feet in the middle, wherever the
@@ -194,6 +209,8 @@ def beasts() -> None:
     cells = []
     for name in ("tiger", "leopard", "cow", "bear", "mouse", "dragon", "walrus", "duck", "meerkat"):
         poses = [cut(ART / "beasts" / f"gemini-{name}.webp", n, 3, 2) for n in range(6)]
+        if name == "duck":  # Gemini drew it without the others' outline
+            poses = [inked(p, 7) for p in poses]
         k = tall / poses[0].height
         tops = []
         for p in poses:
