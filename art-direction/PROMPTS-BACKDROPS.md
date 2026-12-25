@@ -36,6 +36,42 @@ Not in the picture: people, heroes, animals, monsters, faces, bombs, explosions,
 - CẢNH: `soft green grassy hills with gentle mown stripes, a winding low wooden fence, rounded hedges and small leafy trees seen from above, patches of tiny white and yellow flowers, a narrow dirt path, a few flat stones`
 - PHẦN GIỮA: `plain soft green grass`
 
+### 02 Hồ Băng
+
+- TÊN: `FROZEN LAKE`
+- CẢNH: `the snowy shore of a frozen mountain lake: snow banks, clusters of snow-covered fir trees, two small canvas tents with a wooden sled, a few snowy rocks, thin cracks in the pale ice near the shore`
+- PHẦN GIỮA: `smooth pale blue ice with a light dusting of snow`
+
+### 03 Xưởng Bánh Răng
+
+- TÊN: `GEAR WORKSHOP`
+- CẢNH: `the floor of an old toy workshop: big flat brass gears lying half under the floor edge, copper pipes with bends and valves along the walls, wooden workbenches with a tool box, wrenches and planks, rivets, coils of cable`
+- PHẦN GIỮA: `plain warm grey-beige floor plates with faint seams`
+
+### 04 Hang Núi Lửa
+
+- TÊN: `VOLCANO CAVE`
+- CẢNH: `the inside of a volcanic cave: dark basalt rock walls and ledges, slow narrow rivers of dim orange lava only along the outermost edges, cooled lava crust, a few pointed rocks, faint warm light on the stone`
+- PHẦN GIỮA: `plain dark grey-brown basalt with a few hairline cracks`
+
+### 05 Cảng Băng Trôi
+
+- TÊN: `ICEBERG HARBOUR`
+- CẢNH: `an arctic sea harbour: open cold deep-blue water with drifting flat ice floes and small icebergs, wooden piers and jetties reaching in from the edges, two small moored fishing boats, mooring posts, coiled ropes, fish crates. Open water and a harbour, not a frozen lake: no fir trees, no tents`
+- PHẦN GIỮA: `calm open steel-blue water with soft ripples`
+
+### 06 Rừng Rậm
+
+- TÊN: `DEEP JUNGLE`
+- CẢNH: `a dense green rainforest seen from above: overlapping tree crowns, big ferns and broad leaves, hanging vines, a narrow clear stream with stepping stones, roots, a few small orange flowers. Living forest only: no ruins, no statues, no carved stone`
+- PHẦN GIỮA: `a plain clearing of soft dark-green moss and grass`
+
+### 07 Đền Rừng Cổ
+
+- TÊN: `ANCIENT TEMPLE RUINS`
+- CẢNH: `the courtyard of a ruined jungle temple: broken walls and steps of grey-beige stone, fallen columns, weathered stone statues without faces, carved slabs, moss and a few vines, thin veils of morning mist. Mostly stone and mist, not a forest`
+- PHẦN GIỮA: `plain worn stone paving with moss in the joints, half hidden in light mist`
+
 ### 08 Hồ Hoa Súng
 
 - TÊN: `WATER LILY LAKE`
