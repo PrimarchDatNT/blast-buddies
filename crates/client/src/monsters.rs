@@ -528,7 +528,7 @@ fn boss_pose(m: &Monster, time: f64) -> BossPose {
             p.glow = 0.5 + k * 0.5;
             p.shake = (time / 30.0).sin() * 1.5 * k;
         }
-        Act::Frost(t) => {
+        Act::Frost { t, .. } => {
             let k = (t as f64 / FROST_CHARGE as f64).min(1.0);
             p.glow = 0.5 + k * 0.5;
             if t < FROST_CHARGE {
@@ -605,9 +605,9 @@ fn boss_art(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, p: &BossPose, pale: bo
         if quarter % 2 == 0 { SHUT } else { SHUT_TURNED }
     } else if matches!(m.act, Act::Pounce { .. }) {
         if m.airborne() { LEAP } else { CROUCH }
-    } else if matches!(m.act, Act::Stomp(_)) || matches!(m.act, Act::Frost(t) if t < FROST_ROAR) {
+    } else if matches!(m.act, Act::Stomp(_)) || matches!(m.act, Act::Frost { t, .. } if t < FROST_ROAR) {
         REAR
-    } else if matches!(m.act, Act::Roar(_) | Act::Frost(_)) {
+    } else if matches!(m.act, Act::Roar(_) | Act::Frost { .. }) {
         ROAR
     } else if f.back {
         BACK

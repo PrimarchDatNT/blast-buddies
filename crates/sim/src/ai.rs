@@ -122,7 +122,7 @@ pub fn danger_map(st: &State, extra: Option<(i32, i32, u8)>) -> Vec<u16> {
                     d[c] = d[c].min(t);
                 }
             }
-            Act::Frost(t) => {
+            Act::Frost { t, .. } => {
                 for (c, r) in monsters::frost_cells(st, m) {
                     let at = monsters::spike_at(r);
                     if t + 1 < at + monsters::SPIKE_TICKS {

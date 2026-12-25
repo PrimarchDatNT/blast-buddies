@@ -1424,7 +1424,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     }
     for (k, m) in st.monsters.iter().enumerate() {
         objs.push((monster_feet(m).1, 5, Obj::Monster(k)));
-        if let Act::Frost(t) = m.act {
+        if let Act::Frost { t, .. } = m.act {
             for (c, r) in frost_cells(st, m) {
                 if let Some(age) = t.checked_sub(spike_at(r)).filter(|&age| age < SPIKE_TICKS) {
                     objs.push((cell_center(c).1, 3, Obj::Spike(c, age)));
@@ -1578,7 +1578,7 @@ fn draw_warnings(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
             }
             Act::Land(_) => land_mark(ctx, m.anchor(), pulse),
             Act::Pounce { to: (x, y), .. } => land_mark(ctx, (x as i32, y as i32), pulse),
-            Act::Frost(t) => {
+            Act::Frost { t, .. } => {
                 // the cells the wave has yet to reach
                 let k = (t as f64 / FROST_CHARGE as f64).min(1.0);
                 ctx.begin_path();
@@ -1587,10 +1587,11 @@ fn draw_warnings(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
                         add_cell(ctx, c, 0.1);
                     }
                 }
-                ctx.set_fill_style_str(&format!("rgba(64,170,232,{:.3})", 0.16 + 0.3 * k * (0.6 + 0.4 * pulse)));
+                // deep blue: it has to show on the icy floor
+                ctx.set_fill_style_str(&format!("rgba(38,84,196,{:.3})", 0.22 + 0.34 * k * (0.6 + 0.4 * pulse)));
                 ctx.fill();
-                ctx.set_stroke_style_str("#1f6f9f");
-                ctx.set_line_width(2.0);
+                ctx.set_stroke_style_str("#1c3f8f");
+                ctx.set_line_width(2.5);
                 ctx.stroke();
             }
             _ => {}
@@ -2247,7 +2248,7 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
                 (0, 4) => m.act = Act::Stomp(6),
                 (0, 5) => m.act = Act::Erupt(4),
                 // the leopard has no shell to slide in
-                (0, 6) if !std::ptr::eq(look, monsters::boss_of(bb_sim::maps::JUNGLE)) => m.act = Act::Slide,
+                (0, 6) if look.name != monsters::boss_of(bb_sim::maps::JUNGLE).name => m.act = Act::Slide,
                 (0, 7) => m.act = Act::Roar(10),
                 (1, 0) => m.act = Act::Land(bb_sim::monsters::LAND_TICKS / 5),
                 (1, 1) => m.act = Act::Dazed(30),
@@ -2256,8 +2257,8 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
                 (1, 4) => m.act = Act::Dying((dying * 0.75) as u16),
                 (1, 5) => m.act = Act::Dying((dying * 0.45) as u16),
                 (1, 6) => m.act = Act::Dying((dying * 0.2) as u16),
-                (2, 0) => m.act = Act::Frost(FROST_CHARGE / 2),
-                (2, 1) => m.act = Act::Frost(FROST_CHARGE),
+                (2, 0) => m.act = Act::Frost { t: FROST_CHARGE / 2, range: 6 },
+                (2, 1) => m.act = Act::Frost { t: FROST_CHARGE, range: 6 },
                 (2, 2..) => {
                     let t = [60, 60, 29, 20, 20, 3][col - 2];
                     m.facing = if col == 3 || col == 6 { Dir::Right } else { Dir::Left };

@@ -522,7 +522,7 @@ fn each_boss_has_its_own_move() {
                 Act::Stomp(_) => "stomp",
                 Act::Spin(_) => "spin",
                 Act::Erupt(_) => "erupt",
-                Act::Frost(_) => "frost",
+                Act::Frost { .. } => "frost",
                 Act::Pounce { .. } => "pounce",
                 act => panic!("{act:?}"),
             });
@@ -550,7 +550,7 @@ fn ice_spikes_run_out_to_walls_through_crates_and_freeze() {
     st.tiles[idx(11, 6)] = Tile::Wall;
     st.tiles[idx(10, 7)] = Tile::Crate;
     boss_at(&mut st, 8, 6);
-    st.monsters[0].act = Act::Frost(0);
+    st.monsters[0].act = Act::Frost { t: 0, range: 6 };
     hold(&mut st, 0, IDLE, monsters::spike_at(3) as u32 - 1);
     assert_eq!(frozen(&st), [false, false, false, true, false, false], "only as far as the wave got");
     assert_eq!(st.tiles[idx(10, 7)], Tile::Floor, "a spike breaks the crate");
@@ -568,8 +568,26 @@ fn a_crab_down_to_a_third_reaches_one_cell_further() {
     boss_at(&mut st, 8, 6);
     let far = |st: &State| monsters::frost_cells(st, &st.monsters[0]).iter().any(|&(c, _)| c == idx(1, 6));
     assert!(!far(&st));
+    st.monsters[0].act = Act::Frost { t: 0, range: 6 };
     st.monsters[0].hp = 1;
+    assert!(!far(&st), "a wave under way keeps the reach it warned of");
+    st.monsters[0].act = Act::Roam;
     assert!(far(&st));
+    // and so does the next wave it starts
+    let mut reach = 0;
+    for seed in 0..100 {
+        let mut next = st.clone();
+        next.theme = maps::FROST;
+        next.monsters[0].calls = 2;
+        next.monsters[0].timer = 0;
+        next.rng = splitmix(seed);
+        hold(&mut next, 0, IDLE, 1);
+        if let Act::Frost { range, .. } = next.monsters[0].act {
+            reach = range;
+            break;
+        }
+    }
+    assert_eq!(reach, 7);
 }
 
 #[test]
@@ -579,7 +597,7 @@ fn spikes_spare_bubbles_and_the_safe_and_break_a_shield() {
     st.players[1].invuln = 200;
     st.players[2].trapped = 200;
     boss_at(&mut st, 8, 6);
-    st.monsters[0].act = Act::Frost(0);
+    st.monsters[0].act = Act::Frost { t: 0, range: 6 };
     hold(&mut st, 0, IDLE, monsters::spike_at(1) as u32);
     assert_eq!(frozen(&st), [false, false, false]);
     let p = &st.players[0];
@@ -717,11 +735,22 @@ fn bots_dodge(theme: u8, at: (i32, i32), act: Act, ticks: u16) {
 }
 
 #[test]
+fn a_coming_pounce_is_danger_to_bots() {
+    let mut st = arena(&[(1, 1)]);
+    st.theme = maps::JUNGLE;
+    boss_at(&mut st, 8, 6);
+    st.monsters[0].act = Act::Pounce { t: 30, to: (3, 4), left: 0 };
+    let d = ai::danger_map(&st, None);
+    assert!([(3, 4), (4, 4), (3, 5), (4, 5)].iter().all(|&(x, y)| d[idx(x, y)] == 30));
+    assert_eq!(d[idx(5, 4)], ai::SAFE);
+}
+
+#[test]
 fn bots_step_out_of_the_way_of_ice_and_pounces() {
     let wave = monsters::spike_at(6) + monsters::SPIKE_TICKS;
     // on a lane, on the other side, on a diagonal
     for at in [(6, 6), (12, 7), (6, 4)] {
-        bots_dodge(maps::FROST, at, Act::Frost(0), wave);
+        bots_dodge(maps::FROST, at, Act::Frost { t: 0, range: 6 }, wave);
     }
     // in the middle of where it will land
     for to in [(2u8, 2u8), (13, 9)] {

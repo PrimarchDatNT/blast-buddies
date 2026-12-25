@@ -61,9 +61,10 @@ pub enum Act {
     Stomp(u16),
     /// The volcano rumbling before bombs rain down near the players.
     Erupt(u16),
-    /// The crab's ice wave, ticks since it started: it gathers itself, then
-    /// spikes come out of `frost_cells` ring by ring.
-    Frost(u16),
+    /// The crab's ice wave: it gathers itself, then spikes come out of
+    /// `frost_cells` ring by ring. `t` counts up from the start; `range` is
+    /// set then, so a wave never grows past what it warned of.
+    Frost { t: u16, range: u8 },
     /// The leopard crouching, then in the air (the last LEAP_TICKS) toward
     /// `to`, the top-left cell it will land on; `left` more pounces follow.
     Pounce { t: u16, to: (u8, u8), left: u8 },
@@ -87,7 +88,7 @@ pub const FROST_CHARGE: u16 = 48;
 pub const FROST_STEP: u16 = 6;
 /// Ticks each spike stays up.
 pub const SPIKE_TICKS: u16 = 12;
-const FROST_RANGE: i32 = 6;
+const FROST_RANGE: u8 = 6;
 pub const CROUCH_TICKS: u16 = 40;
 pub const LEAP_TICKS: u16 = 28;
 /// Pounces in a row, and once the leopard is down to a third.
@@ -380,9 +381,9 @@ fn update(st: &mut State, k: usize, danger: &[u16], targets: &[(i32, i32)]) {
             }
             return;
         }
-        Act::Frost(t) => {
-            m.act = Act::Frost(t + 1);
-            frost(st, k, t + 1);
+        Act::Frost { t, range } => {
+            m.act = Act::Frost { t: t + 1, range };
+            frost(st, k, t + 1, range);
             return;
         }
         Act::Pounce { t, to, left } => {
@@ -618,7 +619,7 @@ fn start_attack(st: &mut State, k: usize, targets: &[(i32, i32)]) {
     } else {
         match boss {
             Boss::Turtle => Act::Erupt(ERUPT_TICKS),
-            Boss::Crab => Act::Frost(0),
+            Boss::Crab => Act::Frost { t: 0, range: frost_range(&m) },
             Boss::Leopard => {
                 let jumps = if m.angry() { ANGRY_POUNCES } else { POUNCES };
                 if pounce(st, k, targets, jumps - 1) {
@@ -668,12 +669,20 @@ pub fn spike_at(r: u16) -> u16 {
     FROST_CHARGE + (r - 1) * FROST_STEP
 }
 
+/// How far a wave started now runs.
+fn frost_range(m: &Monster) -> u8 {
+    FROST_RANGE + m.angry() as u8
+}
+
 /// Cells the crab's wave runs through, each with its ring: two lanes leaving
 /// each side and one off each corner, up to the first wall. Crates do not
 /// stop it, so the cells stay the same through the whole wave.
 pub fn frost_cells(st: &State, m: &Monster) -> Vec<(usize, u16)> {
     let (ax, ay) = m.anchor();
-    let range = FROST_RANGE + m.angry() as i32;
+    let range = match m.act {
+        Act::Frost { range, .. } => range,
+        _ => frost_range(m),
+    } as i32;
     // (first cell, direction)
     let rays = [
         ((ax, ay - 1), (0, -1)),
@@ -704,10 +713,9 @@ pub fn frost_cells(st: &State, m: &Monster) -> Vec<(usize, u16)> {
 
 /// Tick `t` of the ice wave: spikes break the crates they come out under
 /// and catch the players standing on them.
-fn frost(st: &mut State, k: usize, t: u16) {
+fn frost(st: &mut State, k: usize, t: u16, range: u8) {
     let m = st.monsters[k].clone();
-    let range = FROST_RANGE as u16 + m.angry() as u16;
-    if t >= spike_at(range) + SPIKE_TICKS {
+    if t >= spike_at(range as u16) + SPIKE_TICKS {
         calm(&mut st.monsters[k]);
         return;
     }
