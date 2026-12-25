@@ -30,6 +30,12 @@ Not in the picture: people, heroes, animals, monsters, faces, bombs, explosions,
 
 ## Từng bản đồ
 
+### 01 Đồng Cỏ Nắng
+
+- TÊN: `SUNNY MEADOW`
+- CẢNH: `soft green grassy hills with gentle mown stripes, a winding low wooden fence, rounded hedges and small leafy trees seen from above, patches of tiny white and yellow flowers, a narrow dirt path, a few flat stones`
+- PHẦN GIỮA: `plain soft green grass`
+
 ### 08 Hồ Hoa Súng
 
 - TÊN: `WATER LILY LAKE`

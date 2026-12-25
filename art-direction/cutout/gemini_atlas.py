@@ -1,13 +1,14 @@
 """Cuts Gemini's sheets out and packs them for the game.
 
-    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle lake desert beasts]
+    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle lake desert beasts backdrops]
 
 Needs numpy and Pillow, any OS. Reads art-direction/<planes|boss|bombs|jungle|lake|desert|beasts>/:
 sheets drawn by Gemini (prompts in PROMPTS-PLANES.md and PROMPTS-BOSS.md), a grid
 of objects on flat magenta, which is keyed out, and the transparent pictures
 render_planes.py makes. Writes web/assets/<name>.webp: square cells in a row and,
 under each, the same picture tinted, or more rows of cells. Cell sizes must match crates/client/src/sprites.rs.
-Also writes crates/client/src/plane_art.rs.
+Also writes crates/client/src/plane_art.rs, and art-direction/backdrops/ to web/assets/bg/
+(PROMPTS-BACKDROPS.md).
 """
 
 import math
@@ -16,7 +17,7 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps, ImageStat
 
 ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT / "art-direction"
@@ -235,6 +236,9 @@ def backdrops() -> None:
     out.mkdir(exist_ok=True)
     for path in sorted((ART / "backdrops").glob("*.webp")):
         img = ImageOps.fit(Image.open(path).convert("RGB"), (1920, 1080), Image.Resampling.LANCZOS)
+        vivid = ImageStat.Stat(img.convert("HSV")).mean[1]
+        if vivid > 95:  # never livelier than the board in front of it
+            img = ImageEnhance.Color(img).enhance(95 / vivid)
         for quality in range(86, 40, -4):
             img.save(out / path.name, quality=quality, method=6)
             size = (out / path.name).stat().st_size
