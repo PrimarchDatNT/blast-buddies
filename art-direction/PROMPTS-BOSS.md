@@ -1,6 +1,6 @@
 # Prompt Gemini (Nano Banana): boss, bom, gạch rừng, nhân vật bot
 
-Mười hai bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-<boss|crab|armadillo>.webp`, `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`, `beasts/gemini-<tiger|leopard|cow|bear|mouse|dragon|walrus>.webp`.
+Mười hai bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-<boss|crab|leopard>.webp`, `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`, `beasts/gemini-<tiger|leopard|cow|bear|mouse|dragon|walrus>.webp`.
 
 Đính kèm:
 
@@ -83,21 +83,35 @@ BACKGROUND: perfectly flat solid magenta #FF00FF everywhere, no gradient, no gro
 No smoke, no mist, no snowflakes, no stars, no sparkles, no motion lines, no grid lines, no frames, no text, no letters, no numbers, no logos, no watermark. Generate the image now, in the highest resolution you can.
 ```
 
-## Boss: Tatu Cổ Miếu (3×3)
+## Boss: Báo Hoa Mai (3×3)
 
-Bản đầu xin con tê tê (PANGOLIN): gửi hai lần, mỗi lần đợi 6–7 phút Gemini vẫn nghĩ mà chưa ra ảnh nên dừng; đổi sang tatu thì 2 phút có ảnh.
+Thứ tự ô khác hai con kia ở hàng cuối: ô 7 rình mồi, ô 8 đang vồ, ô 9 gục. Câu cuối của BACKGROUND trong phần chung thêm: `the nose is dark brown, the tongue and the inside of the mouth are dark red-brown.`
 
 ```
-Create an image: the pose sheet of the ARMADILLO BOSS of a cheerful bomb-dropping party game. Image 1 is the style reference (the heroes and icons of the same game: copy the rendering, not the characters). Image 2 is the finished pose sheet of another boss of the same game: use it only as the template for the layout. Match its grid, the size of the boss in each cell, the baseline, the camera, the nine poses in the same order and the level of finish, but do NOT copy the turtle: no turtle, no green skin, no hexagonal plates, no volcano, no lava. The new boss is a completely different creature.
+Create an image: the pose sheet of the JUNGLE LEOPARD BOSS of a cheerful bomb-dropping party game. Image 1 is the style reference (the heroes and icons of the same game: copy the rendering, not the characters). Image 2 is the finished pose sheet of another boss of the same game: use it only as the template for the layout: its grid, the size of the boss in each cell, the baseline, the camera and the level of finish. Do NOT copy the turtle: no turtle, no shell, no green skin, no volcano, no lava, nothing carried on the back.
 
-THE BOSS: a huge, stocky, grumpy stone armadillo that carries a ruined jungle temple on its back. The armadillo: warm cream-tan skin on the face, belly and paws, a long blunt snout with a dark nose and a big mouth, fierce glowing amber eyes under heavy brows, two tall rounded ears, thick stubby legs with big cream digging claws, a short thick armoured tail. Its back, forehead and tail are covered in wide smooth curved bands of slate blue-grey stone armour, forming one round dome, with bright green moss along a few of the band edges and a thick rim of pale stone around the lower edge of the dome. On top of the dome sits a small squat ruined step-pyramid temple of golden sandstone with one hanging vine, and in its flat roof a wide round open hole glowing bright turquoise-green inside. It is wide and heavy, about as wide as it is tall, with the glowing opening always the highest point of the closed shell. No smoke, no mist, no sparks, no flying rocks, no leaves in the air, no stars, no motion lines: the game animates those. The same face, colours and shell in every pose.
+THE BOSS: a giant, heavy, muscular, fierce LEOPARD, a real big cat on FOUR legs, never standing on two legs like a person, no clothes, no headband. Broad deep chest, massive shoulders, thick strong forelegs with huge paws and big cream claws, a large broad head with a strong jaw, long white fangs, small rounded ears, heavy angry brows, a long thick spotted tail. Fur: rich golden yellow with bold, clear, dark brown rosettes (rings with a darker golden middle) on the back, sides, legs and tail, small solid spots on the face, a cream muzzle, chest and belly. Bright jade-green eyes with small pupils, vivid as if lit from inside, but with no glow or halo outside the eyes. It wears the ancient stone armour of a ruined jungle temple: a chunky collar of carved grey stone blocks with one big round jade gem in front, and one thick rounded grey stone plate on each shoulder with a small jade inlay, with cracks and bright green moss on the edges. Its back is bare fur, with no saddle, no temple, no opening, nothing on it.
 
-LAYOUT: one square image, a strict grid of 3 columns x 3 rows, one pose centred in each cell, the boss at exactly the same scale and standing on the same baseline in every cell, about 75% of the cell wide, wide empty margins, nothing touching or crossing a cell border.
-Row 1: (1) standing on all fours, facing the camera, menacing grin. (2) full side view walking to the LEFT, head on the left, tail on the right, one front leg lifted. (3) back view, facing away from us, no face visible: the banded dome, the temple on top and the short armoured tail.
-Row 2: (4) roaring at the camera, mouth wide open with two fangs, head raised. (5) rearing up toward the camera on its hind legs, showing the cream belly, both front paws with their big claws raised high, about to stomp the ground. (6) dazed: sitting facing the camera, dizzy spiral eyes, tongue-less open mouth, head tilted.
-Row 3: (7) hiding: rolled up into one closed round armoured dome of stone bands with the temple standing upright on top, resting flat on the ground, head, legs and tail completely tucked in and not visible, seen from the front. (8) the same closed dome turned a third of the way round, so the bands, moss and the temple sit differently, again no head, legs or tail visible. (9) defeated: facing the camera, lying flat on its belly, legs spread out, eyes closed as X shapes, the stone armour and temple turned dull dark grey, the hole in the roof dark and empty, no glow.
+LAYOUT: one square image, a strict grid of 3 columns x 3 rows, one pose centred in each cell, the boss at exactly the same scale in every cell and standing on the same baseline, about 75% of the cell wide, wide empty margins, nothing touching or crossing a cell border, not even the tail, which stays curled close to the body.
+Row 1: (1) standing on all four legs, facing the camera, head low between the shoulders, menacing grin. (2) full side view walking to the LEFT, head on the left, tail on the right curved up and forward over its back, one front leg lifted. (3) back view on all fours, facing away from us, no face visible: the back of the head and ears, the spotted back and the thick tail hanging in an S shape.
+Row 2: (4) roaring at the camera on all fours, mouth wide open with long fangs, brows down. (5) rearing up toward the camera on its hind legs like an attacking big cat, both front paws raised high with the claws spread, showing the cream belly, mouth open, about to slam the ground. (6) dazed: sitting on its haunches facing the camera, dizzy spiral eyes, mouth open and drooping, ears sagging, front paws limp.
+Row 3: (7) stalking its prey: pressed flat to the ground, facing the camera, chin almost on the ground, both shoulder blades raised high behind the low head, front paws forward, eyes narrowed, about to spring: this pose is only half as tall as pose 1. (8) in the middle of a great pouncing leap, full side view to the LEFT, head on the left: the whole body stretched out long and level in the air, both front legs reaching forward with the claws spread, hind legs stretched out behind, mouth open, none of its paws touches the ground; the same body size as in pose 2, still completely inside its cell. (9) defeated: facing the camera, lying flat on its belly, legs spread out, chin on the ground, eyes closed as X shapes, the jade gems dull and dark grey.
 
 CAMERA: orthographic, looking slightly down from about 30 degrees above eye level in every cell. Not isometric.
+```
+
+Bước 2, chỉ đính kèm bảng của bước 1 làm Image 1, không thêm phần chung; vẽ lại ô nhìn sau lưng (bước 1 vẽ nó đứng hai chân). Ảnh trong repo là kết quả bước này:
+
+```
+Edit Image 1: REDRAW THE BACK VIEW of the leopard boss in this finished 3x3 pose sheet of a cheerful bomb-dropping party game. Image 1 is the master and right everywhere except in ONE cell: row 1, column 3 (top right). Give back the same sheet with only that cell redrawn.
+
+THE NEW TOP RIGHT CELL: the same leopard walking away from us on ALL FOUR LEGS, seen straight from behind, camera slightly above. What is nearest to us and biggest is its wide round spotted rump, in the lower middle of the cell; two thick hind legs stand side by side under it, both hind paws flat on the ground on the baseline, seen from behind, no paw pads. Behind the rump the back rises towards the stone collar and the back of the head with its two small rounded ears at the top; no face. The two grey stone shoulder plates with jade show on the left and right of the back. The two front legs stand on the ground further away, mostly hidden: only their outer sides show left and right beyond the hind legs. The thick spotted tail grows from the top of the rump and hangs down in an S shape, its dark tip curling to the right. All four paws carry its weight on the ground: it is a real cat on all fours, not standing upright, no arms, no raised paws. The same height, width and baseline as the front view in the top left cell.
+
+KEEP EXACTLY AS IN IMAGE 1: the other eight cells, unchanged in every detail, position and size; the strict grid of 3 columns x 3 rows; the fur, rosettes, collar, shoulder plates, moss and jade; the glossy 3D cartoon rendering, the outlines, the light.
+
+BACKGROUND: perfectly flat solid magenta #FF00FF everywhere, no gradient, no ground, no cast shadow, no glow or halo outside the boss. No magenta, pink or purple anywhere on the boss.
+
+No smoke, no stars, no sparkles, no motion lines, no grid lines, no frames, no text, no letters, no numbers, no logos, no watermark. Generate the image now, in the highest resolution you can.
 ```
 
 ## Bom (3×2)

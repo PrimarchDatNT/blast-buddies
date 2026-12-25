@@ -166,8 +166,8 @@ pub const PLANES: [Plane; {len(PLANES)}] = [
 
 def boss() -> None:
     """A sheet for each boss: nine poses, standing on the lower edge of their cells."""
-    # the armadillo is longer than its cell when seen from the side
-    for name, spill in (("boss", 0), ("crab", 0), ("armadillo", 0.1)):
+    # the leopard is longer than its cell when seen from the side
+    for name, spill in (("boss", 0), ("crab", 0), ("leopard", 0.1)):
         poses = [cut(ART / "boss" / f"gemini-{name}.webp", n, 3, 3, spill) for n in range(9)]
         k = (320 - 4) / max(max(p.size) for p in poses)
         pack(name, [place(p, 320, k, True) for p in poses], ((255, 255, 255), 0.75))

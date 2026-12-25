@@ -458,21 +458,21 @@ const CRAB: Boss = Boss {
     spatter: "#8fe6ff",
     smoke: "#e2f5ff",
 };
-const ARMADILLO: Boss = Boss {
-    name: "TATU CỔ MIẾU",
-    sheet: Sheet::Armadillo,
-    vents: [Some((0.0, 105.0)), Some((12.0, 104.0)), Some((0.0, 104.0)), Some((0.0, 107.0)), None, None, Some((0.0, 72.0)), Some((-1.0, 78.0)), None],
+const LEOPARD: Boss = Boss {
+    name: "BÁO HOA MAI",
+    sheet: Sheet::Leopard,
+    vents: [None; 9],
     spatter: "#4fe3c1",
     smoke: "#d5f0de",
 };
 
-pub const BOSSES: [&Boss; 3] = [&TURTLE, &CRAB, &ARMADILLO];
+pub const BOSSES: [&Boss; 3] = [&TURTLE, &CRAB, &LEOPARD];
 
 /// The boss of the maps with this theme.
 pub fn boss_of(theme: u8) -> &'static Boss {
     match theme {
         FROST => &CRAB,
-        maps::JUNGLE => &ARMADILLO,
+        maps::JUNGLE => &LEOPARD,
         _ => &TURTLE,
     }
 }
@@ -879,6 +879,6 @@ mod tests {
         let boss_on = |map: &str| boss_of(maps::MAPS.iter().find(|m| m.name == map).unwrap().theme).name;
         assert_eq!(boss_on("Hang Núi Lửa"), "RÙA HOẢ SƠN");
         assert_eq!(boss_on("Cảng Băng Trôi"), "CUA BĂNG SƠN");
-        assert_eq!(boss_on("Đền Rừng Cổ"), "TATU CỔ MIẾU");
+        assert_eq!(boss_on("Đền Rừng Cổ"), "BÁO HOA MAI");
     }
 }
