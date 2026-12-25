@@ -1012,26 +1012,33 @@ fn draw_raft(ctx: &CanvasRenderingContext2d, th: &Theme) {
 
 /// The desert's sand: faint ripples and a few pebbles.
 fn draw_sand(ctx: &CanvasRenderingContext2d, th: &Theme) {
-    ctx.begin_path();
-    for c in 0..CELLS {
+    let spot = |c: usize| {
         let r = cell_hash(c, 41);
         let (tx, ty) = cell_grid(c);
-        let (x, y) = pos(tx as f64 + 0.1 + (r % 25) as f64 / 100.0, ty as f64 + 0.25 + ((r >> 8) % 50) as f64 / 100.0);
+        let at = pos(tx as f64 + 0.1 + (r % 25) as f64 / 100.0, ty as f64 + 0.25 + ((r >> 8) % 50) as f64 / 100.0);
+        (r, at)
+    };
+    // one path for all the ripples: nothing in this loop may begin another
+    ctx.begin_path();
+    for (r, (x, y)) in (0..CELLS).map(spot) {
         if r.is_multiple_of(3) {
             for (dx, dy) in [(0.0, 0.0), (7.0, 6.0)] {
                 ctx.move_to(x + dx, y + dy);
                 ctx.quadratic_curve_to(x + dx + 7.0, y + dy - 4.0, x + dx + 14.0, y + dy);
                 ctx.quadratic_curve_to(x + dx + 21.0, y + dy + 4.0, x + dx + 27.0, y + dy);
             }
-        } else if r % 17 == 1 {
-            for (dx, dy, s) in [(6.0, 0.0, 2.4), (12.0, 3.0, 1.6)] {
-                blob(ctx, th.decor, x + dx, y + dy, s, s * 0.75);
-            }
         }
     }
     ctx.set_stroke_style_str(th.seam);
     ctx.set_line_width(1.3);
     ctx.stroke();
+    for (r, (x, y)) in (0..CELLS).map(spot) {
+        if !r.is_multiple_of(3) && r % 17 == 1 {
+            for (dx, dy, s) in [(6.0, 0.0, 2.4), (12.0, 3.0, 1.6)] {
+                blob(ctx, th.decor, x + dx, y + dy, s, s * 0.75);
+            }
+        }
+    }
 }
 
 /// Grass tufts, snow glints or nail heads on some floor cells.
