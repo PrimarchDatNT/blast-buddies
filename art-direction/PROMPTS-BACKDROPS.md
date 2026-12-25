@@ -1,0 +1,37 @@
+# Prompt Gemini (Nano Banana): nền ngoài sân đấu
+
+Mỗi bản đồ một ảnh phủ trang phía sau khung game: `web/assets/bg/<tên file bản đồ>.webp`, 1920×1080, tối đa 250 KB. Ảnh gốc ở `backdrops/`, nén webp tối đa 600 KB. Làm lại: `python3 art-direction/cutout/gemini_atlas.py backdrops`.
+
+Khung game che phần giữa nên chi tiết nằm ở bốn phía và góc, giữa để trống; ảnh phải chịu được `background-size: cover` ở màn 4:3, 21:9 và dọc.
+
+Vẽ Sa Mạc Xương Rồng trước, Image 1 là ảnh mẫu phong cách của `PROMPTS-BOSS.md`. Các ảnh sau dùng ảnh Sa Mạc làm Image 1, và câu cuối của đoạn đầu đổi thành:
+
+```
+Image 1 is the finished backdrop of another map of the same game: it is the style reference. Match its rendering, its camera, its softness, its calm low contrast and the way details sit along the edges around an empty middle, but paint a completely different place, with nothing copied from it.
+```
+
+## Khung prompt
+
+```
+Create an image: the <TÊN> BACKDROP, a wide landscape picture, aspect ratio 16:9, for a cheerful bomb-dropping party game. It fills the page BEHIND the game: a big rectangular game board covers the middle of it, 60 to 75 percent of the picture, so that only the four sides and the corners are seen. Image 1 is the style reference: heroes and icons of the same game. Copy only its rendering (rounded, glossy 3D cartoon), not the characters and not the objects.
+
+SCENE: <CẢNH>.
+
+COMPOSITION, most important: a natural frame around an empty middle. All details sit along the four edges and in the corners, also in the middle of the top edge and in the middle of the bottom edge, spread evenly, each side about as busy as the others. The middle two thirds are empty and simple: only <PHẦN GIỮA>, with no objects at all. Details fade out softly towards the middle, with no visible line where it starts. There is no main object: any part of the picture may be cut off on narrow, very wide or tall screens and the rest must still look complete.
+
+CAMERA: from high above, tilted a little, about 60 degrees down, the same for the whole picture, orthographic. The ground fills the whole image up to all four edges: no horizon, no sky.
+
+TONE, important: a quiet background that stays behind. Soft, slightly hazy light, low contrast, gently muted colours, no strong highlights, no deep black, no thick dark outlines, thin soft edges only. The board in front is bright and colourful and must stand out from it.
+
+LOOK: polished 3D cartoon scenery of a premium casual mobile game: soft rounded shapes, smooth clay-like materials, soft gradient shading, light from the upper left.
+
+Not in the picture: people, heroes, animals, monsters, faces, bombs, explosions, coins, gems, hearts, balls or anything that looks like an item to pick up, tiles or a board grid, a painted border, frames, windows, buttons, text, letters, numbers, logos, watermark. Original design, not based on any existing game, film or brand. Generate the image now, in the highest resolution you can.
+```
+
+## Từng bản đồ
+
+### 09 Sa Mạc Xương Rồng
+
+- TÊN: `BONES AND CACTI DESERT`
+- CẢNH: `a pale sandy desert whose main things are sun-bleached WHITE BONES and CACTI. Bones: the giant curved white ribs of a long-gone beast rising out of the sand in rows, partly buried, a few cute rounded cartoon cow skulls with short horns, some loose white bones lying in the sand. Cacti, mixed in between them: many tall green saguaro cacti with upturned arms, and low round barrel cactus bushes with a few yellow flowers. Low dunes and layered orange mesa rocks only faintly behind them at the outer edges. Friendly and cute, a sunny adventure, not creepy: no human skulls, no blood, no dead bodies`
+- PHẦN GIỮA: `plain pale sand with soft wind ripples`
