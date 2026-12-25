@@ -501,9 +501,14 @@ const ART_CRATES: usize = 3;
 const ART_FLOOR: usize = 5;
 
 /// Which of the four floor things are strewn about. Not the lake's red and
-/// white float, which at a glance passes for a bomb or a power-up.
+/// white float, which at a glance passes for a bomb or a power-up, nor the
+/// desert's little cactus, which looks like the walls' and yet is walked over.
 fn floor_things(kind: usize) -> &'static [usize] {
-    if kind == LAKE { &[0, 1, 3] } else { &[0, 1, 2, 3] }
+    match kind {
+        LAKE => &[0, 1, 3],
+        DESERT => &[1, 2, 3],
+        _ => &[0, 1, 2, 3],
+    }
 }
 
 /// A generated block over cells x0..x1 × y0..y1, `h` tall, like `block`.
