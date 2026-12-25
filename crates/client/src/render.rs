@@ -468,7 +468,7 @@ const THEMES: [Theme; 7] = [
     },
     Theme {
         floor: ["#ecd49c", "#e6cc92"],
-        seam: "#d3b375",
+        seam: "#cca96a",
         side: "#b07a45",
         halo: "#d9a860",
         wall: ["#d99a62", "#b4713f", "#86502c"],
@@ -499,6 +499,12 @@ fn art(kind: usize) -> Option<Sheet> {
 
 const ART_CRATES: usize = 3;
 const ART_FLOOR: usize = 5;
+
+/// Which of the four floor things are strewn about. Not the lake's red and
+/// white float, which at a glance passes for a bomb or a power-up.
+fn floor_things(kind: usize) -> &'static [usize] {
+    if kind == LAKE { &[0, 1, 3] } else { &[0, 1, 2, 3] }
+}
 
 /// A generated block over cells x0..x1 × y0..y1, `h` tall, like `block`.
 fn art_block(ctx: &CanvasRenderingContext2d, sheet: Sheet, n: usize, (x0, y0, x1, y1): (f64, f64, f64, f64), h: f64) {
@@ -969,7 +975,7 @@ fn draw_raft(ctx: &CanvasRenderingContext2d, th: &Theme) {
         // two planks to a cell, faintly apart
         rect(ctx, "rgba(120,85,45,0.22)", OX, y + T / 2.0, w, 1.0);
         if ty > 0 {
-            rect(ctx, th.side, OX, y - 1.5, w, 3.0);
+            rect(ctx, "rgba(63,142,166,0.75)", OX, y - 1.0, w, 2.0);
         }
         // where one plank ends and the next begins, with its nails
         for half in 0..2 {
@@ -1039,7 +1045,8 @@ fn draw_decor(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
             let every = if kind == JUNGLE { 7 } else { 13 };
             if r.is_multiple_of(every) {
                 let side = 24.0;
-                sprites::draw(ctx, sheet, ART_FLOOR + (r / every) as usize % 4, false, (x - side / 2.0, y - side / 2.0, side, side));
+                let things = floor_things(kind);
+                sprites::draw(ctx, sheet, ART_FLOOR + things[(r / every) as usize % things.len()], false, (x - side / 2.0, y - side / 2.0, side, side));
             }
             continue;
         }
