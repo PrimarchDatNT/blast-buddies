@@ -149,6 +149,19 @@ BACKDROP = ("A wide 16:9 background for a cute casual 3D party game, seen from h
             "the upper left, rich but gentle colours. A few large things, mostly along the left and right edges and in the "
             "corners: {scene}. The whole middle is calm and open: only {middle} with a soft subtle texture. No people, "
             "animals, faces, bombs, coins, items, board grid, frames, text or logos.")
+# The raft map's own: the middle of a lake of water lilies, no shore, painted after two
+# concept pictures the user picked (an anime film background: mirror-still emerald
+# water, beams of light, fireflies), described in words, not fed to klein: they are
+# another artist's work.
+LAGOON = ("A wide 16:9 background painting for a cute casual game, seen from high above, looking straight down at the "
+          "middle of a wide lake of water lilies: no shore, no land, no trees, the water fills the whole picture edge to "
+          "edge. Deep clear emerald green water as still as a mirror, glowing softly from below, with soft reflections of "
+          "a pale sky; many groups of round lily pads with pink and white water lilies floating all round the edges and "
+          "corners, a few lily pads further in; soft beams of light falling diagonally from the upper left; many tiny "
+          "glowing fireflies, cyan and warm yellow, over the water. The whole middle is open, calm, mirror-like water. A "
+          "lush hand-painted anime film background, rich deep emerald and teal colours, darker toward the corners, gentle "
+          "glow, soft light. No people, animals, boats, land, text, frames or logos.")
+OWN_PROMPT = {"08-ho-hoa-sung": LAGOON}
 # {map file: (what is round the edges, what fills the middle)}
 SCENES = {
     "01-dong-co-nang": (("a few round green bushes and small round trees, a low wooden fence along part of the edge, "
@@ -191,7 +204,7 @@ def backdrops(only: list[str] | None, seed: int) -> None:
         if dest.exists():
             continue
         t = time.time()
-        klein_wide([], BACKDROP.format(scene=scene, middle=middle), dest, seed)
+        klein_wide([], OWN_PROMPT.get(stem) or BACKDROP.format(scene=scene, middle=middle), dest, seed)
         print(f"backdrop {stem} s{seed}: {time.time() - t:.0f}s", flush=True)
 
 
@@ -229,8 +242,8 @@ PICKS: dict[str, dict] = {
     "lake": {0: 8, 1: 8, 2: 8, 3: 7, 4: 8, 5: 7, 6: 7, 7: 8, 8: 8},
     # the crate with its wooden lid showing
     "meadow": {3: 12},
-    # bright emerald water, like the holes in the board's raft
-    "backdrops": {"08-ho-hoa-sung": 25},
+    # open water with lilies all round, fireflies over the dark water on the right
+    "backdrops": {"08-ho-hoa-sung": 40},
 }
 
 

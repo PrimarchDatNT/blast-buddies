@@ -6,6 +6,7 @@
 //! When a snapshot arrives it restarts from the server's state and replays
 //! the inputs the server has not applied yet (`ack` says which).
 
+mod ambient;
 mod bombs;
 mod hero_art;
 mod item_art;

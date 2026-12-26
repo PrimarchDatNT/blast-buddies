@@ -23,6 +23,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement};
 
+use crate::ambient;
 use crate::bombs::{Look, draw_bomb};
 use crate::heroes::{self, Arms, Eyes, Moment, Pose};
 use crate::item_art;
@@ -33,13 +34,13 @@ use crate::sprites::{self, Sheet};
 use crate::style::*;
 
 /// Size of a floor tile.
-const T: f64 = 48.0;
+pub(crate) const T: f64 = 48.0;
 pub const HUD: f64 = 72.0;
 /// Space between the board and the edges of the picture.
 const MARGIN: f64 = 30.0;
 /// Screen position of the board's top-left corner.
-const OX: f64 = MARGIN;
-const OY: f64 = HUD + MARGIN;
+pub(crate) const OX: f64 = MARGIN;
+pub(crate) const OY: f64 = HUD + MARGIN;
 pub const GAME_W: u32 = (2.0 * MARGIN) as u32 + W as u32 * T as u32;
 pub const GAME_H: u32 = (HUD + 2.0 * MARGIN) as u32 + H as u32 * T as u32;
 /// Thickness of the slab the board sits on.
@@ -315,7 +316,7 @@ fn cell_center(c: usize) -> (f64, f64) {
 }
 
 /// A stable pseudo-random number per cell, for variations.
-fn cell_hash(c: usize, salt: u32) -> u32 {
+pub(crate) fn cell_hash(c: usize, salt: u32) -> u32 {
     let mut h = (c as u32).wrapping_mul(0x9E37_79B1) ^ salt.wrapping_mul(0x85EB_CA77);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
@@ -499,10 +500,10 @@ const THEMES: [Theme; 7] = [
     // a raft of bamboo poles on a lake: the slab's front is water, and the walls
     // are holes in the raft down to it, emerald from light to deep
     Theme {
-        floor: ["#dcd58e", "#d2ca80"],
-        seam: "#9e9748",
+        floor: ["#8f8648", "#857c42"],
+        seam: "#5e5629",
         side: "#168f77",
-        wall: ["#66ddb6", "#22ab8b", "#0e7766"],
+        wall: ["#a4f6de", "#52d8b8", "#1ca58c"],
         crate_: ["#e0a458", "#bd7f38", "#8a5a26"],
         trim: "#6e4519",
         decor: "#7a6038",
@@ -986,8 +987,8 @@ fn draw_raft(ctx: &CanvasRenderingContext2d, th: &Theme) {
     let half = T / 2.0;
     for k in 0..2 * H {
         let y = OY + k as f64 * half;
-        rect(ctx, "rgba(255,255,235,0.38)", OX, y + 3.0, w, 3.0);
-        rect(ctx, "rgba(80,78,20,0.32)", OX, y + half - 3.0, w, 3.0);
+        rect(ctx, "rgba(255,250,215,0.22)", OX, y + 3.0, w, 3.0);
+        rect(ctx, "rgba(36,32,8,0.38)", OX, y + half - 3.0, w, 3.0);
         let mut x = 30.0 + (cell_hash(k as usize, 29) % 90) as f64;
         while x < w - 20.0 {
             rect(ctx, th.seam, OX + x, y + 2.5, 2.0, half - 5.0);
@@ -997,10 +998,12 @@ fn draw_raft(ctx: &CanvasRenderingContext2d, th: &Theme) {
 }
 
 /// The lake's walls: holes in the raft down to the water, one pool where holes
-/// meet. The water is one lake under the whole board, light at its top left and
-/// deep at its bottom right (`th.wall`); along a hole's far edge shows the side of
-/// the raft's last pole, under every edge the raft's shadow, and on the water,
-/// in most holes, a water lily (the theme's wall pictures).
+/// meet. The water is one clear lake under the whole board, light at its top left
+/// and deeper at its bottom right (`th.wall`), and a mirror: two broad bands of
+/// sky lie across it, and a crate standing at a hole's far edge shows upside
+/// down in it, as does the side of the raft's last pole. Under every edge the
+/// raft's shadow, and on the water, in most holes, a water lily (the theme's wall
+/// pictures).
 fn draw_holes(ctx: &CanvasRenderingContext2d, th: &Theme, tiles: &[Tile]) {
     let hole = |tx: i32, ty: i32| (0..W).contains(&tx) && (0..H).contains(&ty) && tiles[(ty * W + tx) as usize] == Tile::Wall;
     let cells: Vec<(usize, i32, i32)> = (0..tiles.len())
@@ -1026,6 +1029,30 @@ fn draw_holes(ctx: &CanvasRenderingContext2d, th: &Theme, tiles: &[Tile]) {
     }
     ctx.set_fill_style_canvas_gradient(&water);
     ctx.fill_rect(OX, OY, w, h);
+    let sky = ctx.create_linear_gradient(OX, OY, OX + h, OY + h);
+    for (at, a) in [(0.14, 0.0), (0.22, 0.2), (0.3, 0.0), (0.55, 0.0), (0.63, 0.15), (0.71, 0.0)] {
+        let _ = sky.add_color_stop(at, &format!("rgba(255,255,255,{a})"));
+    }
+    ctx.set_fill_style_canvas_gradient(&sky);
+    ctx.fill_rect(OX, OY, w, h);
+    // the mirror: what stands at a pool's far edge, upside down under the water line
+    const POLE: f64 = 6.0;
+    ctx.set_global_alpha(0.34);
+    for &(c, tx, ty) in &cells {
+        if hole(tx, ty - 1) {
+            continue;
+        }
+        let line = OY + ty as f64 * T + POLE;
+        ctx.save();
+        let _ = ctx.translate(0.0, 2.0 * line);
+        let _ = ctx.scale(1.0, -1.0);
+        rect(ctx, th.seam, OX + tx as f64 * T, line - POLE, T, POLE);
+        if ty > 0 && tiles[c - W as usize] == Tile::Crate {
+            draw_crate(ctx, th, LAKE, c - W as usize, 0.0);
+        }
+        ctx.restore();
+    }
+    ctx.set_global_alpha(1.0);
     // a glint or two on the water
     ctx.begin_path();
     for &(c, tx, ty) in &cells {
@@ -1050,12 +1077,11 @@ fn draw_holes(ctx: &CanvasRenderingContext2d, th: &Theme, tiles: &[Tile]) {
     }
     // the side of the raft's last pole along the far edge, its shadow on the water,
     // and a thinner shadow under the side edges
-    const POLE: f64 = 6.0;
     for &(_, tx, ty) in &cells {
         let (x0, y0) = (OX + tx as f64 * T, OY + ty as f64 * T);
         if !hole(tx, ty - 1) {
             let shade = ctx.create_linear_gradient(0.0, y0 + POLE, 0.0, y0 + POLE + 11.0);
-            let _ = shade.add_color_stop(0.0, "rgba(4,46,38,0.5)");
+            let _ = shade.add_color_stop(0.0, "rgba(4,46,38,0.36)");
             let _ = shade.add_color_stop(1.0, "rgba(4,46,38,0)");
             ctx.set_fill_style_canvas_gradient(&shade);
             ctx.fill_rect(x0, y0 + POLE, T, 11.0);
@@ -1592,6 +1618,9 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     let teams = is_team_game(st);
     floor(ctx, layers.as_deref_mut(), kind, &st.tiles, zoom);
     begin(ctx, zoom);
+    if kind == LAKE {
+        ambient::water(ctx, &st.tiles, v.time);
+    }
 
     for b in &st.bombs {
         let (gx, gy, z) = bomb_spot(b);
@@ -1737,6 +1766,11 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
             star(ctx, x + a.cos() * r, y + a.sin() * r * 0.8, 3.5, 4, if k % 2 == 0 { GOLD } else { PAPER }, 1.0);
         }
         ctx.set_global_alpha(1.0);
+    }
+    if kind == LAKE {
+        ambient::shade(ctx);
+        ambient::rays(ctx, v.time);
+        ambient::fireflies(ctx, &st.tiles, v.time);
     }
     // the HUD goes over bubbles and ghosts that rise past the top row
     draw_hud(ctx, v, teams);
