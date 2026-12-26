@@ -10,7 +10,10 @@ use std::cell::{Cell, RefCell};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::rc::Rc;
 
-use bb_sim::monsters::{FROST_CHARGE, SPIKE_TICKS, STOMP_TICKS, frost_cells, spike_at, stomp_cells};
+use bb_sim::monsters::{
+    FROST_CHARGE, SPIKE_TICKS, SPRAY_CHARGE, STOMP_TICKS, ZAP_CHARGE, ZAP_SHOW, frost_cells, spike_at, spray_cells, spray_lanes, stomp_cells,
+    zap_cells, zap_lanes,
+};
 use bb_sim::raid::{RAID_FALL, RAID_WARN};
 use bb_sim::{
     Act, BOSS_LIVES, BOSS_OWNER, BOSS_ROUND_TICKS, CELLS, COUNTDOWN_TICKS, Dir, FLAME_CENTER, FLAME_H, FLAME_TICKS, FLAME_V, H, Item, Kind, Mode, Monster, Phase,
@@ -1623,6 +1626,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
         }
     }
     draw_flame_floor(ctx, layers.as_deref(), st, v.time, zoom, true);
+    draw_boss_moves(ctx, st, v.time);
     draw_raid(ctx, st, v.time);
     for s in &fx.sparkles {
         let t = (v.time - s.2) / SPARKLE_MS;
@@ -1716,7 +1720,31 @@ fn draw_warnings(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
                 }
             }
             Act::Land(_) => land_mark(ctx, m.anchor(), pulse),
-            Act::Pounce { to: (x, y), .. } => land_mark(ctx, (x as i32, y as i32), pulse),
+            Act::Pounce { to: (x, y), .. } | Act::Rise { to: (x, y), .. } => land_mark(ctx, (x as i32, y as i32), pulse),
+            Act::Zap { t, .. } if t < ZAP_CHARGE => {
+                let k = t as f64 / ZAP_CHARGE as f64;
+                ctx.begin_path();
+                for (c, _) in zap_cells(st, m) {
+                    add_cell(ctx, c, 0.1);
+                }
+                ctx.set_fill_style_str(&format!("rgba(255,196,32,{:.3})", 0.2 + 0.36 * k * (0.6 + 0.4 * pulse)));
+                ctx.fill();
+                ctx.set_stroke_style_str("#7a4f00");
+                ctx.set_line_width(2.5);
+                ctx.stroke();
+            }
+            Act::Spray { t, .. } if t < SPRAY_CHARGE => {
+                let k = t as f64 / SPRAY_CHARGE as f64;
+                ctx.begin_path();
+                for c in spray_cells(st, m) {
+                    add_cell(ctx, c, 0.1);
+                }
+                ctx.set_fill_style_str(&format!("rgba(32,128,236,{:.3})", 0.2 + 0.34 * k * (0.6 + 0.4 * pulse)));
+                ctx.fill();
+                ctx.set_stroke_style_str("#123f86");
+                ctx.set_line_width(2.5);
+                ctx.stroke();
+            }
             Act::Frost { t, .. } => {
                 // the cells the wave has yet to reach
                 let k = (t as f64 / FROST_CHARGE as f64).min(1.0);
@@ -1738,6 +1766,111 @@ fn draw_warnings(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
     }
     if st.wave_in > 0 {
         land_mark(ctx, (st.lair.0 as i32, st.lair.1 as i32), pulse);
+    }
+}
+
+/// The beetle's lightning just after it strikes and the hippo's jet, over the
+/// board.
+fn draw_boss_moves(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
+    for m in st.monsters.iter().filter(|m| m.big()) {
+        match m.act {
+            Act::Zap { t, .. } if t >= ZAP_CHARGE => {
+                let fade = 1.0 - (t - ZAP_CHARGE) as f64 / ZAP_SHOW as f64;
+                ctx.set_global_alpha(fade.clamp(0.0, 1.0));
+                // a new zigzag every few frames: it flickers
+                let seed = (time / 60.0) as u32;
+                let lanes = zap_lanes(st, m);
+                // thick and bright: it has to show over the rainbow fire it leaves
+                for (color, width) in [(INK, 11.0), ("#ffd23a", 7.0), ("#fffbe0", 2.8)] {
+                    for (k, &lane) in lanes.iter().enumerate() {
+                        bolt(ctx, lane, seed.wrapping_add(k as u32 * 977), color, width);
+                    }
+                }
+                ctx.set_global_alpha(1.0);
+            }
+            Act::Spray { t, dir } if t >= SPRAY_CHARGE => {
+                let reach = ((t - SPRAY_CHARGE) as f64 / 8.0).min(1.0);
+                let ends: Vec<Span> = spray_lanes(st, m)
+                    .into_iter()
+                    .map(|((x0, y0), (x1, y1))| {
+                        let (dx, dy) = dir.delta();
+                        let a = (x0 as f64 + 0.5 - dx as f64 * 0.5, y0 as f64 + 0.5 - dy as f64 * 0.5);
+                        let b = (x1 as f64 + 0.5 + dx as f64 * 0.45, y1 as f64 + 0.5 + dy as f64 * 0.45);
+                        (pos3(a.0, a.1, 12.0), pos3(a.0 + (b.0 - a.0) * reach, a.1 + (b.1 - a.1) * reach, 12.0))
+                    })
+                    .collect();
+                jet(ctx, &ends, time);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A lightning bolt along a lane, its first and last cells.
+fn bolt(ctx: &CanvasRenderingContext2d, ((x0, y0), (x1, y1)): ((i32, i32), (i32, i32)), seed: u32, color: &str, width: f64) {
+    let along_x = y0 == y1 && x0 != x1;
+    let (a, b) = if along_x {
+        (pos3(x0 as f64, y0 as f64 + 0.5, 10.0), pos3(x1 as f64 + 1.0, y1 as f64 + 0.5, 10.0))
+    } else {
+        (pos3(x0 as f64 + 0.5, y0 as f64, 10.0), pos3(x1 as f64 + 0.5, y1 as f64 + 1.0, 10.0))
+    };
+    let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+    let n = ((len / (T * 0.45)) as usize).max(2);
+    ctx.begin_path();
+    ctx.move_to(a.0, a.1);
+    for k in 1..n {
+        let f = k as f64 / n as f64;
+        let off = (cell_hash(k, seed) % 17) as f64 - 8.0;
+        let (x, y) = (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f);
+        if along_x { ctx.line_to(x, y + off) } else { ctx.line_to(x + off, y) }
+    }
+    ctx.line_to(b.0, b.1);
+    ctx.set_line_join("miter");
+    ctx.set_stroke_style_str(color);
+    ctx.set_line_width(width);
+    ctx.stroke();
+    ctx.set_line_join("round");
+}
+
+/// A line on screen, from its first point to its last.
+type Span = ((f64, f64), (f64, f64));
+
+/// The hippo's jet along lanes from their start to their end on screen; side
+/// by side lanes run together into one wide jet.
+fn jet(ctx: &CanvasRenderingContext2d, lanes: &[Span], time: f64) {
+    ctx.set_line_cap("round");
+    for (color, width) in [(INK, T * 0.66 + 5.0), ("#6cc8f5", T * 0.66), ("#bdeeff", T * 0.36)] {
+        for &(a, b) in lanes {
+            ctx.begin_path();
+            ctx.move_to(a.0, a.1);
+            ctx.line_to(b.0, b.1);
+            ctx.set_stroke_style_str(color);
+            ctx.set_line_width(width);
+            ctx.stroke();
+        }
+    }
+    // foam rushing along it
+    let _ = ctx.set_line_dash(&js_sys::Array::of2(&10.0.into(), &16.0.into()));
+    ctx.set_line_dash_offset(-time / 6.0);
+    for &(a, b) in lanes {
+        ctx.begin_path();
+        ctx.move_to(a.0, a.1);
+        ctx.line_to(b.0, b.1);
+        ctx.set_stroke_style_str("#ffffff");
+        ctx.set_line_width(3.0);
+        ctx.stroke();
+    }
+    let _ = ctx.set_line_dash(&js_sys::Array::new());
+    ctx.set_line_dash_offset(0.0);
+    ctx.set_line_cap("butt");
+    // a splash where it ends
+    for &(_, b) in lanes {
+        for k in 0..5 {
+            let p = (time / 400.0 + k as f64 / 5.0).fract();
+            let a = k as f64 * 1.3;
+            circle(ctx, b.0 + a.cos() * (6.0 + p * 18.0), b.1 + a.sin() * 6.0 - p * (1.0 - p) * 40.0, 4.5 - p * 2.5);
+            inked(ctx, "#bdeeff", 1.4);
+        }
     }
 }
 
@@ -2308,13 +2441,18 @@ pub fn draw_bomb_portrait(ctx: &CanvasRenderingContext2d, skin: usize, size: f64
 const BEAST_CELL: (f64, f64) = (135.0, 80.0);
 const BOSS_ROW: f64 = 165.0;
 const BEAST_COLUMNS: [&str; 8] = ["trước", "bước", "nghiêng", "bước", "sau", "trúng đòn", "tan 30%", "tan 70%"];
-const BOSS_COLUMNS: [[&str; 8]; 3] = [
+const BOSS_COLUMNS: [[&str; 8]; 4] = [
     ["trước", "bước", "nghiêng", "sau", "dậm (gồng)", "phun bom", "xoay mai", "gầm"],
     ["đang rơi", "choáng", "trúng đòn", "giận", "chết 25%", "chết 55%", "chết 80%", ""],
     ["gồng băng", "phóng băng", "rình", "rình phải", "lấy đà", "bay", "bay phải", "sắp đáp"],
+    ["đào xuống", "dưới đất", "trồi lên", "vừa trồi", "tích điện", "phồng má", "phun nước", "quẫy cát"],
 ];
+const BEAST_KINDS: [Kind; 5] = [Kind::Slime, Kind::Shroom, Kind::Bee, Kind::Beetle, Kind::Twister];
 /// Size of the monster sheet in CSS pixels.
-pub const MONSTER_SHEET: (f64, f64) = (BEAST_CELL.0 * 8.0 + 20.0, 30.0 + BEAST_CELL.1 * 4.0 + (monsters::BOSSES.len() * BOSS_COLUMNS.len()) as f64 * (BOSS_ROW + 20.0));
+pub const MONSTER_SHEET: (f64, f64) = (
+    BEAST_CELL.0 * 8.0 + 20.0,
+    30.0 + BEAST_CELL.1 * BEAST_KINDS.len() as f64 + (monsters::BOSSES.len() * BOSS_COLUMNS.len()) as f64 * (BOSS_ROW + 20.0),
+);
 
 fn sample(kind: Kind, facing: Dir, act: Act) -> Monster {
     Monster { id: 3, kind, x: 0, y: 0, facing, moving: false, walk: 0, hp: 9, max_hp: 9, hurt: 0, act, step_left: 0, timer: 0, calls: 0 }
@@ -2329,8 +2467,7 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
     for (col, label) in BEAST_COLUMNS.iter().enumerate() {
         ink_text(ctx, label, (20.0 + (col as f64 + 0.5) * cw, 14.0), 10.0, 600, MUTED, "center");
     }
-    let kinds = [Kind::Slime, Kind::Shroom, Kind::Bee, Kind::Beetle];
-    for (row, &kind) in kinds.iter().enumerate() {
+    for (row, &kind) in BEAST_KINDS.iter().enumerate() {
         for col in 0..8 {
             let (x, y) = (20.0 + (col as f64 + 0.5) * cw, 30.0 + (row as f64 + 1.0) * ch - 12.0);
             if (row + col) % 2 == 0 {
@@ -2360,7 +2497,7 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
             monsters::draw_monster(ctx, &m, monsters::BOSSES[0], x, y, time);
         }
     }
-    let top = 30.0 + ch * 4.0;
+    let top = 30.0 + ch * BEAST_KINDS.len() as f64;
     let dying = bb_sim::monsters::BOSS_DYING_TICKS as f64;
     for n in 0..monsters::BOSSES.len() * BOSS_COLUMNS.len() {
         let (look, row) = (monsters::BOSSES[n / BOSS_COLUMNS.len()], n % BOSS_COLUMNS.len());
@@ -2403,6 +2540,20 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
                     m.facing = if col == 3 || col == 6 { Dir::Right } else { Dir::Left };
                     m.act = Act::Pounce { t, to: (0, 0), left: 0 };
                 }
+                (3, 0) => m.act = Act::Dig(bb_sim::monsters::DIG_TICKS / 3),
+                (3, 1) => {
+                    m.act = Act::Tunnel(100);
+                    m.moving = true;
+                }
+                (3, 2) => m.act = Act::Rise { t: 4, to: (0, 0) },
+                (3, 3) => m.act = Act::Dazed(bb_sim::monsters::DAZED_TICKS - 4),
+                (3, 4) => m.act = Act::Zap { t: ZAP_CHARGE - 4, at: [None; 4] },
+                (3, 5) => m.act = Act::Spray { t: 10, dir: Dir::Down },
+                (3, 6) => {
+                    m.facing = Dir::Left;
+                    m.act = Act::Spray { t: SPRAY_CHARGE + 4, dir: Dir::Left };
+                }
+                (3, 7) => m.act = Act::Swirl(30),
                 _ => {}
             }
             blob(ctx, SHADOW, x, y - 18.0, 54.0, 18.0);

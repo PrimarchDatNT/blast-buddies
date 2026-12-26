@@ -10,9 +10,15 @@
 
 use crate::{CELLS, H, Mode, Tile, idx, rand_next};
 
-/// The frosty maps' `theme`.
+/// The sunny meadow's `theme`.
+pub const MEADOW: u8 = 0;
+/// The frosty maps'.
 pub const FROST: u8 = 1;
-/// The jungle's `theme`.
+/// The gear workshop's.
+pub const WORKSHOP: u8 = 2;
+/// The volcano's.
+pub const LAVA: u8 = 3;
+/// The jungle's.
 pub const JUNGLE: u8 = 4;
 /// The lily lake's.
 pub const LAKE: u8 = 5;

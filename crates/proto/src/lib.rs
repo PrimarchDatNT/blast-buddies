@@ -6,7 +6,7 @@ use bb_sim::State;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL: u16 = 12;
+pub const PROTOCOL: u16 = 13;
 pub const MAX_NAME: usize = 16;
 pub const MAX_ROOM_NAME: usize = 24;
 

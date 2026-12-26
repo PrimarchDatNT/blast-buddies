@@ -1,13 +1,17 @@
 //! The monsters and the bosses of the boss mode, drawn like the heroes: flat
 //! vector shapes with thick ink outlines and a shade on the lower right,
 //! around their feet at (x, y). All of them are original designs: a jelly,
-//! a grumpy mushroom, a bee, an armoured beetle and the bosses: the volcano
-//! turtle and, only as generated art, the iceberg crab and the jungle leopard.
+//! a grumpy mushroom, a bee, an armoured beetle, the scorpion's sand twister
+//! and the bosses: the volcano turtle and, only as generated art, the iceberg
+//! crab, the jungle leopard, the meadow mole, the clockwork beetle, the lily
+//! hippo and the sand scorpion. Each of the last four has two cells of its
+//! own for its own move, where the turtle and the crab have their shell.
 
 use std::f64::consts::{PI, TAU};
 
 use bb_sim::monsters::{
-    BOSS_DYING_TICKS, CROUCH_TICKS, DYING_TICKS, ERUPT_TICKS, FROST_CHARGE, LAND_TICKS, LEAP_TICKS, ROAR_TICKS, SPIN_TICKS, STOMP_TICKS,
+    BOSS_DYING_TICKS, CROUCH_TICKS, DAZED_TICKS, DIG_TICKS, DYING_TICKS, ERUPT_TICKS, FROST_CHARGE, LAND_TICKS, LEAP_TICKS, RISE_TICKS,
+    ROAR_TICKS, SPIN_TICKS, SPRAY_CHARGE, STOMP_TICKS, SWIRL_TICKS, ZAP_CHARGE,
 };
 use bb_sim::{Act, Dir, Kind, Monster};
 use web_sys::CanvasRenderingContext2d;
@@ -200,7 +204,42 @@ fn small(c: &Ctx, m: &Monster, f: &Frame, x: f64, y: f64) {
         Kind::Shroom => shroom(c, f, x, y),
         Kind::Bee => bee(c, f, x, y),
         Kind::Beetle => beetle(c, f, x, y, m.hp < m.max_hp),
+        Kind::Twister => twister(c, f, m, x, y),
         Kind::Boss => {}
+    }
+}
+
+/// A sand twister: a spinning funnel of sand, its tip on (x, y), leaning
+/// the way it goes.
+fn twister(c: &Ctx, f: &Frame, m: &Monster, x: f64, y: f64) {
+    let t = f.t;
+    let lean = f.look.0 * 5.0;
+    // dust round its foot
+    for k in 0..5 {
+        let a = t * 7.0 + k as f64 / 5.0 * TAU;
+        circle(c, x + a.cos() * 13.0, y - 2.0 + a.sin() * 4.0, 2.6);
+        inked(c, f.color("#e9cf9c"), 1.2);
+    }
+    // stacked rings, widest at the top
+    for k in 0..5 {
+        let up = k as f64 * 8.5;
+        let wob = (t * 6.0 + k as f64 * 0.9).sin() * (2.0 + k as f64);
+        let (cx, cy) = (x + wob + lean * k as f64 / 4.0, y - 6.0 - up);
+        let (rx, ry) = (6.0 + k as f64 * 3.6, 3.4 + k as f64 * 0.9);
+        oval(c, cx, cy, rx, ry, 0.0);
+        inked(c, f.color(if k % 2 == 0 { "#e2b56a" } else { "#f0cf8e" }), 2.0);
+        // a streak going round
+        let a = t * 11.0 + k as f64 * 1.3;
+        c.begin_path();
+        let _ = c.ellipse(cx, cy, rx * 0.7, ry * 0.6, 0.0, a, a + 1.4);
+        stroke(c, f.color("#a8742e"), 1.6);
+    }
+    // grit flying off the top
+    for k in 0..3 {
+        let p = (t * 1.4 + k as f64 / 3.0).fract();
+        let a = k as f64 * 2.1 + t;
+        circle(c, x + a.cos() * (16.0 + p * 10.0), y - 44.0 - p * 10.0, 1.8);
+        fill(c, if m.hurt > 0 { "#ffffff" } else { "#a8742e" });
     }
 }
 
@@ -440,6 +479,7 @@ fn beetle(c: &Ctx, f: &Frame, x: f64, y: f64, cracked: bool) {
 /// What the boss of a map looks like; what it does is `bb_sim::Boss`.
 pub struct Boss {
     pub name: &'static str,
+    kind: bb_sim::Boss,
     sheet: Sheet,
     /// The smoking hole on its back in each cell of the sheet: px right of the
     /// middle and above the feet. None where it is out of sight, cold or behind
@@ -452,6 +492,7 @@ pub struct Boss {
 
 const TURTLE: Boss = Boss {
     name: "RÙA HOẢ SƠN",
+    kind: bb_sim::Boss::Turtle,
     sheet: Sheet::Boss,
     vents: [Some((2.0, 115.0)), Some((12.0, 114.0)), Some((0.0, 113.0)), Some((2.0, 117.0)), None, None, Some((0.0, 78.0)), Some((0.0, 85.0)), None],
     spatter: ORANGE,
@@ -459,6 +500,7 @@ const TURTLE: Boss = Boss {
 };
 const CRAB: Boss = Boss {
     name: "CUA BĂNG SƠN",
+    kind: bb_sim::Boss::Crab,
     sheet: Sheet::Crab,
     vents: [Some((0.0, 119.0)), Some((22.0, 118.0)), Some((0.0, 118.0)), Some((0.0, 121.0)), None, None, Some((0.0, 93.0)), Some((2.0, 93.0)), None],
     spatter: "#8fe6ff",
@@ -466,13 +508,47 @@ const CRAB: Boss = Boss {
 };
 const LEOPARD: Boss = Boss {
     name: "BÁO HOA MAI",
+    kind: bb_sim::Boss::Leopard,
     sheet: Sheet::Leopard,
     vents: [None; 9],
     spatter: "#4fe3c1",
     smoke: "#d5f0de",
 };
 
-pub const BOSSES: [&Boss; 3] = [&TURTLE, &CRAB, &LEOPARD];
+const MOLE: Boss = Boss {
+    name: "CHUỘT CHŨI ĐÀO HẦM",
+    kind: bb_sim::Boss::Mole,
+    sheet: Sheet::Mole,
+    vents: [None; 9],
+    spatter: "#a0703f",
+    smoke: "#e6d7bf",
+};
+const BEETLE: Boss = Boss {
+    name: "BỌ HUNG CÓT THÉP",
+    kind: bb_sim::Boss::Beetle,
+    sheet: Sheet::Beetle,
+    vents: [None; 9],
+    spatter: "#7fd8ff",
+    smoke: "#dfe3e8",
+};
+const HIPPO: Boss = Boss {
+    name: "HÀ MÃ HOA SÚNG",
+    kind: bb_sim::Boss::Hippo,
+    sheet: Sheet::Hippo,
+    vents: [None; 9],
+    spatter: "#7fd0ff",
+    smoke: "#dcf2ff",
+};
+const SCORPION: Boss = Boss {
+    name: "BỌ CẠP CÁT",
+    kind: bb_sim::Boss::Scorpion,
+    sheet: Sheet::Scorpion,
+    vents: [None; 9],
+    spatter: "#e2b56a",
+    smoke: "#f1e0b8",
+};
+
+pub const BOSSES: [&Boss; 7] = [&TURTLE, &CRAB, &LEOPARD, &MOLE, &BEETLE, &HIPPO, &SCORPION];
 
 /// The boss of the maps with this theme.
 pub fn boss_of(theme: u8) -> &'static Boss {
@@ -480,6 +556,10 @@ pub fn boss_of(theme: u8) -> &'static Boss {
         bb_sim::Boss::Turtle => &TURTLE,
         bb_sim::Boss::Crab => &CRAB,
         bb_sim::Boss::Leopard => &LEOPARD,
+        bb_sim::Boss::Mole => &MOLE,
+        bb_sim::Boss::Beetle => &BEETLE,
+        bb_sim::Boss::Hippo => &HIPPO,
+        bb_sim::Boss::Scorpion => &SCORPION,
     }
 }
 
@@ -510,11 +590,15 @@ struct BossPose {
     shake: f64,
     /// 0..1 through the death.
     dying: f64,
+    /// How far down in the ground it is, 0..1 of its height: the mole
+    /// digging in and coming up.
+    sink: f64,
 }
 
-fn boss_pose(m: &Monster, time: f64) -> BossPose {
+fn boss_pose(m: &Monster, look: &Boss, time: f64) -> BossPose {
     let t = time / 1000.0;
-    let mut p = BossPose { lift: 0.0, hidden: false, spin: 0.0, glow: 0.35 + (t * 3.0).sin() * 0.1, roar: 0.0, dazed: false, shake: 0.0, dying: 0.0 };
+    let mut p =
+        BossPose { lift: 0.0, hidden: false, spin: 0.0, glow: 0.35 + (t * 3.0).sin() * 0.1, roar: 0.0, dazed: false, shake: 0.0, dying: 0.0, sink: 0.0 };
     match m.act {
         Act::Land(_) => p.lift = hover(m, time),
         Act::Stomp(left) => {
@@ -554,7 +638,32 @@ fn boss_pose(m: &Monster, time: f64) -> BossPose {
             p.hidden = true;
             p.spin = t * 24.0;
         }
+        Act::Dig(left) => {
+            let k = 1.0 - left as f64 / DIG_TICKS as f64;
+            p.sink = (k * 1.2 - 0.2).clamp(0.0, 1.0);
+            p.shake = (time / 26.0).sin() * 2.5;
+        }
+        Act::Tunnel(_) => p.sink = 1.0,
+        Act::Rise { t, .. } => {
+            p.sink = if t > BURST_TICKS { 1.0 } else { t as f64 / BURST_TICKS as f64 };
+            p.shake = (time / 24.0).sin() * 3.0;
+        }
+        // just out of the ground, before the daze sets in
+        Act::Dazed(left) if bursting(look, m.act) && left > 0 => {}
         Act::Dazed(_) => p.dazed = true,
+        Act::Zap { t, .. } => {
+            let k = (t as f64 / ZAP_CHARGE as f64).min(1.0);
+            p.glow = 0.5 + k * 0.5;
+            p.shake = if t < ZAP_CHARGE { (time / 28.0).sin() * 2.0 * k } else { 0.0 };
+        }
+        Act::Spray { t, .. } => {
+            let k = (t as f64 / SPRAY_CHARGE as f64).min(1.0);
+            p.shake = (time / if t < SPRAY_CHARGE { 30.0 } else { 18.0 }).sin() * (1.0 + k);
+        }
+        Act::Swirl(left) => {
+            let k = 1.0 - left as f64 / SWIRL_TICKS as f64;
+            p.shake = (time / 30.0).sin() * 2.0 * k;
+        }
         Act::Roar(left) => {
             let k = 1.0 - left as f64 / ROAR_TICKS as f64;
             p.roar = (k * 3.0).min(1.0);
@@ -584,6 +693,37 @@ const BEATEN: usize = 8;
 /// facing left, sit in the shell's cells.
 const CROUCH: usize = SHUT;
 const LEAP: usize = SHUT_TURNED;
+/// The mole's dive into the ground and its burst out of it.
+const DIVE: usize = SHUT;
+const BURST: usize = SHUT_TURNED;
+/// The hippo's full cheeks and its jet, seen from the side facing left.
+const PUFFED: usize = SHUT;
+const JET: usize = SHUT_TURNED;
+/// The beetle calling the lightning down, then striking with its horn.
+const CHARGE: usize = SHUT;
+const STRIKE: usize = SHUT_TURNED;
+/// The scorpion whipping up sand, then letting the twisters go.
+const WHIP: usize = SHUT;
+const FLING: usize = SHUT_TURNED;
+/// Last ticks of `Act::Rise` in which the mole comes out of the ground, and
+/// ticks after it is out before the daze shows.
+const BURST_TICKS: u16 = 10;
+const BURST_HOLD: u16 = 24;
+/// Ticks before the lightning lands that the beetle strikes with its horn.
+const STRIKE_LEAD: u16 = 8;
+/// Last ticks of `Act::Swirl` in the FLING pose.
+const FLING_TICKS: u16 = 14;
+
+/// The mole coming out of the ground, or just out.
+fn bursting(look: &Boss, act: Act) -> bool {
+    look.kind == bb_sim::Boss::Mole
+        && match act {
+            Act::Rise { t, .. } => t <= BURST_TICKS,
+            Act::Dazed(left) => left + BURST_HOLD > DAZED_TICKS,
+            _ => false,
+        }
+}
+
 /// When (in `Act::Frost` ticks) the gathering turns into the roar.
 const FROST_ROAR: u16 = FROST_CHARGE * 2 / 3;
 /// Side of the square a sheet cell is drawn in; the feet are on its lower edge.
@@ -596,8 +736,23 @@ fn boss_art(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, p: &BossPose, pale: bo
     let mut mirror = f.side && f.flip;
     let cell = if p.dying > 0.3 {
         BEATEN
+    } else if bursting(look, m.act) {
+        BURST
     } else if p.dazed {
         DAZED
+    } else if matches!(m.act, Act::Dig(_)) {
+        DIVE
+    } else if let Act::Spray { t, dir } = m.act {
+        match dir {
+            _ if t < SPRAY_CHARGE => PUFFED,
+            Dir::Left | Dir::Right => JET,
+            Dir::Down => ROAR,
+            Dir::Up => BACK,
+        }
+    } else if let Act::Zap { t, .. } = m.act {
+        if t + STRIKE_LEAD < ZAP_CHARGE { CHARGE } else { STRIKE }
+    } else if let Act::Swirl(left) = m.act {
+        if left > FLING_TICKS { WHIP } else { FLING }
     } else if p.hidden {
         // the closed shell turns: two views of it and their mirror images
         let quarter = (p.spin / (TAU / 4.0)) as i64 % 4;
@@ -625,6 +780,13 @@ fn boss_art(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, p: &BossPose, pale: bo
     };
     let base = y - p.lift - if f.moving { step.abs() * 2.5 } else { 0.0 };
     c.save();
+    if p.sink > 0.0 {
+        // only what is above the ground shows
+        c.begin_path();
+        c.rect(x - BOSS_SIZE, y - BOSS_SIZE * 2.0, BOSS_SIZE * 2.0, BOSS_SIZE * 2.0 - 6.0);
+        c.clip();
+    }
+    let base = base + p.sink * BOSS_SIZE * 0.8;
     let _ = c.translate(x, base);
     let _ = c.rotate(tilt);
     let _ = c.scale(if mirror { -1.0 } else { 1.0 }, squash);
@@ -633,6 +795,12 @@ fn boss_art(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, p: &BossPose, pale: bo
         vent(c, look, p, cx, -up, t);
     }
     c.restore();
+    if matches!(cell, DIVE | BURST) && look.kind == bb_sim::Boss::Mole {
+        dirt_ring(c, x, y, t, if cell == DIVE { p.sink } else { 1.0 - p.sink });
+    }
+    if matches!(cell, CHARGE | STRIKE) && look.kind == bb_sim::Boss::Beetle {
+        sparks(c, x, base - if cell == CHARGE { 128.0 } else { 40.0 }, t);
+    }
     match cell {
         ROAR if p.roar > 0.9 => sound_waves(c, x, base - 58.0, 0.0, 64.0, t),
         DAZED => dizzy_stars(c, x, base - 90.0, t),
@@ -644,7 +812,14 @@ fn boss_art(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, p: &BossPose, pale: bo
 /// The boss, 2×2 cells, feet along (x, y): without its art, any of them is the
 /// volcano turtle in vectors.
 fn boss(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, x: f64, y: f64, time: f64) {
-    let p = boss_pose(m, time);
+    let p = boss_pose(m, look, time);
+    if m.underground() && !bursting(look, m.act) {
+        let grow = match m.act {
+            Act::Rise { t, .. } => 1.0 + (1.0 - (t - BURST_TICKS) as f64 / (RISE_TICKS - BURST_TICKS) as f64) * 0.45,
+            _ => 1.0,
+        };
+        return mound(c, x + p.shake, y - 22.0, 36.0 * grow, f.t, f.moving);
+    }
     let t = f.t;
     let pale = f.pale || (p.dying > 0.0 && p.dying < 0.6 && (time / 110.0) as i64 % 2 == 0);
     let col = |s: &'static str| if pale { "#ffffff" } else { s };
@@ -755,6 +930,74 @@ fn boss(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, x: f64, y: f64, time: f64)
     }
     c.restore();
     last_breath(c, look, &p, x, y, t);
+}
+
+/// The heap of earth over the mole under the ground, its foot along y, `w`
+/// px each side; clods fly off it while it moves.
+fn mound(c: &Ctx, x: f64, y: f64, w: f64, t: f64, moving: bool) {
+    let heap = |c: &Ctx| {
+        c.begin_path();
+        c.move_to(x - w, y);
+        c.bezier_curve_to(x - w * 0.8, y - w * 0.62, x + w * 0.8, y - w * 0.62, x + w, y);
+        c.quadratic_curve_to(x, y + w * 0.16, x - w, y);
+        c.close_path();
+    };
+    shaded(c, &heap, "#9a6a3e", "#6f4626");
+    for (dx, dy, r) in [(-0.45, -0.22, 0.17), (0.05, -0.36, 0.2), (0.5, -0.18, 0.15), (-0.12, -0.12, 0.12)] {
+        circle(c, x + dx * w, y + dy * w, r * w);
+        inked(c, "#b78452", 1.6);
+    }
+    for s in [-1.0, 1.0] {
+        let gx = x + s * w * 0.3;
+        poly(c, &[(gx - 4.0, y - w * 0.4), (gx - 1.0, y - w * 0.4 - 9.0), (gx + 1.0, y - w * 0.4 - 3.0), (gx + 4.0, y - w * 0.4 - 10.0), (gx + 5.0, y - w * 0.4)]);
+        inked(c, "#7cc95a", 1.4);
+    }
+    if moving {
+        for k in 0..4 {
+            let p = (t * 2.2 + k as f64 / 4.0).fract();
+            let s = if k % 2 == 0 { -1.0 } else { 1.0 };
+            let (cx, cy) = (x + s * (w * 0.5 + p * 22.0), y - w * 0.5 - (p * (1.0 - p)) * 60.0);
+            c.set_global_alpha(1.0 - p * 0.6);
+            circle(c, cx, cy, 3.4 - p * 1.5);
+            inked(c, "#9a6a3e", 1.2);
+        }
+        c.set_global_alpha(1.0);
+    }
+}
+
+/// Little blue sparks crackling round (x, y).
+fn sparks(c: &Ctx, x: f64, y: f64, t: f64) {
+    let flick = (t * 20.0) as i64;
+    for k in 0..4 {
+        let a = k as f64 / 4.0 * TAU + (flick % 7) as f64 * 0.9;
+        let (sx, sy) = (x + a.cos() * 18.0, y + a.sin() * 12.0);
+        let (ex, ey) = (x + a.cos() * 34.0, y + a.sin() * 24.0);
+        let (mx, my) = ((sx + ex) / 2.0 + a.sin() * 6.0, (sy + ey) / 2.0 - a.cos() * 6.0);
+        for (color, width) in [(INK, 4.5), ("#8fe3ff", 2.4), ("#ffffff", 1.0)] {
+            c.begin_path();
+            c.move_to(sx, sy);
+            c.line_to(mx, my);
+            c.line_to(ex, ey);
+            stroke(c, color, width);
+        }
+    }
+}
+
+/// Earth thrown up round the mole going in or out of the ground at (x, y),
+/// `k` (0..1) of the way.
+fn dirt_ring(c: &Ctx, x: f64, y: f64, t: f64, k: f64) {
+    let w = 52.0 + k * 10.0;
+    let ring = |c: &Ctx| oval(c, x, y - 6.0, w, 13.0, 0.0);
+    shaded(c, &ring, "#9a6a3e", "#6f4626");
+    for j in 0..6 {
+        let p = (t * 2.5 + j as f64 / 6.0).fract();
+        let a = j as f64 / 6.0 * TAU + 0.3;
+        let (cx, cy) = (x + a.cos() * (w * 0.7 + p * 26.0), y - 8.0 + a.sin() * 8.0 - (p * (1.0 - p)) * 70.0);
+        c.set_global_alpha((1.0 - p) * 0.9);
+        circle(c, cx, cy, 4.0 - p * 2.0);
+        inked(c, "#9a6a3e", 1.2);
+    }
+    c.set_global_alpha(1.0);
 }
 
 /// Spatter and smoke over the hole on the boss's back at (x, y).

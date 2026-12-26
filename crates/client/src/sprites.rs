@@ -28,11 +28,30 @@ pub enum Sheet {
     /// The lily lake and the desert, laid out like the jungle.
     Lake,
     Desert,
+    /// The bosses of the meadow, the workshop, the lake and the desert,
+    /// laid out like the turtle.
+    Mole,
+    Beetle,
+    Hippo,
+    Scorpion,
 }
 
 /// File name and cell side in pixels, in the order of `Sheet`.
-const SHEETS: [(&str, f64); 9] =
-    [("planes", 256.0), ("boss", 320.0), ("crab", 320.0), ("leopard", 320.0), ("bombs", 128.0), ("jungle", 160.0), ("beasts", 256.0), ("lake", 160.0), ("desert", 160.0)];
+const SHEETS: [(&str, f64); 13] = [
+    ("planes", 256.0),
+    ("boss", 320.0),
+    ("crab", 320.0),
+    ("leopard", 320.0),
+    ("bombs", 128.0),
+    ("jungle", 160.0),
+    ("beasts", 256.0),
+    ("lake", 160.0),
+    ("desert", 160.0),
+    ("mole", 320.0),
+    ("beetle", 320.0),
+    ("hippo", 320.0),
+    ("scorpion", 320.0),
+];
 /// Pixels between cells and around the sheet.
 const GAP: f64 = 4.0;
 

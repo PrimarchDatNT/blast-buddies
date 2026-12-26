@@ -121,6 +121,14 @@ SCENES = {
                         "bank in two corners"), "calm turquoise water"),
     "09-sa-mac-xuong-rong": ("a few tall green cacti, rounded orange mesa rocks, a couple of white bones",
                              "pale smooth sand"),
+    "10-doi-chuot-chui": (("a few low grassy hills, a few round molehills of brown earth, round bushes, small clusters "
+                           "of tiny flowers, a short wooden fence"), "soft green grass"),
+    "11-xuong-len-day-cot": (("a few big flat brass gears and cogs, two big wind-up keys lying on the floor, copper pipes "
+                              "along the edges, one wooden crate of springs"), "a plain warm grey-beige floor"),
+    "12-dam-ha-ma": (("muddy banks with clumps of reeds in the corners, a few groups of lily pads with pink water lilies, "
+                      "a few rounded grey stones"), "calm muddy green water"),
+    "13-thung-lung-bo-cap": ("tall rounded orange canyon rocks along the edges, a few small cacti, small sand dunes",
+                             "pale smooth sand"),
 }
 
 

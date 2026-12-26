@@ -130,10 +130,20 @@ pub fn danger_map(st: &State, extra: Option<(i32, i32, u8)>) -> Vec<u16> {
                     }
                 }
             }
-            Act::Pounce { t, to: (x, y), .. } => {
+            Act::Pounce { t, to: (x, y), .. } | Act::Rise { t, to: (x, y) } => {
                 for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     let c = idx(x as i32 + i, y as i32 + j);
                     d[c] = d[c].min(t);
+                }
+            }
+            Act::Zap { t, .. } if t < monsters::ZAP_CHARGE => {
+                for (c, _) in monsters::zap_cells(st, m) {
+                    d[c] = d[c].min(monsters::ZAP_CHARGE - t);
+                }
+            }
+            Act::Spray { t, .. } => {
+                for c in monsters::spray_cells(st, m) {
+                    d[c] = d[c].min(monsters::SPRAY_CHARGE.saturating_sub(t));
                 }
             }
             _ => {}
@@ -154,13 +164,21 @@ fn monster_zones(st: &State) -> (Vec<bool>, Vec<bool>) {
     };
     for m in &st.monsters {
         // it touches a little beyond the cells it lands on
-        if let Act::Pounce { to: (x, y), .. } = m.act {
+        if let Act::Pounce { to: (x, y), .. } | Act::Rise { to: (x, y), .. } = m.act {
             for (dx, dy) in [(0, -1), (1, -1), (-1, 0), (2, 0), (-1, 1), (2, 1), (0, 2), (1, 2)] {
                 mark(x as i32 + dx, y as i32 + dy, &mut threat);
             }
         }
     }
     for m in st.monsters.iter().filter(|m| m.alive() && !m.airborne()) {
+        // a mole under the ground: keep off the mound
+        if m.underground() {
+            let (x, y) = (tile_of(m.x), tile_of(m.y));
+            for (dx, dy) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                mark(x + dx, y + dy, &mut threat);
+            }
+            continue;
+        }
         let cells = m.cells();
         for &(x, y) in &cells {
             block[idx(x, y)] = true;
@@ -313,7 +331,7 @@ pub fn think(st: &State, me: usize, brain: &mut Brain) -> Input {
     }
     let (block, threat) = monster_zones(st);
     let enemies: Vec<usize> = if boss {
-        st.monsters.iter().filter(|m| m.solid()).flat_map(|m| m.cells()).map(|(x, y)| idx(x, y)).collect()
+        st.monsters.iter().filter(|m| m.solid() && m.hurtable()).flat_map(|m| m.cells()).map(|(x, y)| idx(x, y)).collect()
     } else {
         st.players
             .iter()

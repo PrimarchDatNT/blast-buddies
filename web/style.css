@@ -19,8 +19,9 @@ body {
 }
 /* the map's picture, behind everything but over the paper of the page */
 .backdrop { position: fixed; inset: 0; z-index: -1; background: center / cover; }
+/* as big as the window allows, leaving room for the help line under it */
 #stage { --game-w: 1164; --game-h: 852; position: relative;
-  width: min(1080px, calc(100vw - 24px), calc((100vh - 52px) * var(--game-w) / var(--game-h))); aspect-ratio: var(--game-w) / var(--game-h); }
+  width: min(calc(100vw - 16px), calc((100vh - 46px) * var(--game-w) / var(--game-h))); aspect-ratio: var(--game-w) / var(--game-h); }
 canvas { width: 100%; height: 100%; display: block; border: 2px solid var(--ink); border-radius: 16px; box-shadow: 0 4px 0 var(--ink); background: var(--panel); }
 
 .screen { position: absolute; inset: 7% 6%; overflow: auto; background: var(--card); border: 2px solid var(--ink); border-radius: 16px;

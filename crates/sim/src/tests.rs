@@ -199,8 +199,8 @@ fn bots_finish_rounds_on_every_map() {
 }
 
 
-/// Every map has a bot hero of its own, and the bots there have names of
-/// their own.
+/// Every map has a bot hero of its own among the maps of its mode, and the
+/// bots there have names of their own.
 #[test]
 fn each_map_has_its_own_bot() {
     let mut cast = Vec::new();
@@ -213,9 +213,10 @@ fn each_map_has_its_own_bot() {
             assert!(!names.contains(&name), "{name} twice");
             names.push(name);
         }
-        let hero = maps::get(map).bot;
-        assert!(!cast.contains(&hero), "{} is the bot of two maps", HEROES[hero as usize]);
-        cast.push(hero);
+        // a boss map may share the bot of the battle map of its theme
+        let (hero, mode) = (maps::get(map).bot, maps::get(map).mode);
+        assert!(!cast.contains(&(hero, mode)), "{} is the bot of two {mode:?} maps", HEROES[hero as usize]);
+        cast.push((hero, mode));
     }
 }
 
@@ -508,7 +509,16 @@ fn boss_at(st: &mut State, ax: i32, ay: i32) {
 
 #[test]
 fn each_boss_has_its_own_move() {
-    for (theme, boss) in [(0, Boss::Turtle), (maps::FROST, Boss::Crab), (maps::JUNGLE, Boss::Leopard)] {
+    let bosses = [
+        (maps::LAVA, Boss::Turtle),
+        (maps::FROST, Boss::Crab),
+        (maps::JUNGLE, Boss::Leopard),
+        (maps::MEADOW, Boss::Mole),
+        (maps::WORKSHOP, Boss::Beetle),
+        (maps::LAKE, Boss::Hippo),
+        (maps::DESERT, Boss::Scorpion),
+    ];
+    for (theme, boss) in bosses {
         let mut seen = std::collections::BTreeSet::new();
         for seed in 0..80 {
             // in line, close and out of line in turn
@@ -524,6 +534,10 @@ fn each_boss_has_its_own_move() {
                 Act::Erupt(_) => "erupt",
                 Act::Frost { .. } => "frost",
                 Act::Pounce { .. } => "pounce",
+                Act::Dig(_) => "dig",
+                Act::Zap { .. } => "zap",
+                Act::Spray { .. } => "spray",
+                Act::Swirl(_) => "swirl",
                 act => panic!("{act:?}"),
             });
         }
@@ -531,6 +545,10 @@ fn each_boss_has_its_own_move() {
             Boss::Turtle => &["erupt", "spin", "stomp"],
             Boss::Crab => &["frost", "spin", "stomp"],
             Boss::Leopard => &["pounce", "stomp"],
+            Boss::Mole => &["dig", "stomp"],
+            Boss::Beetle => &["stomp", "zap"],
+            Boss::Hippo => &["spray", "stomp"],
+            Boss::Scorpion => &["stomp", "swirl"],
         };
         assert_eq!(Boss::of(theme), boss);
         assert_eq!(seen.into_iter().collect::<Vec<_>>(), want, "{boss:?}");
@@ -818,5 +836,185 @@ fn bots_keep_clear_of_the_edge_of_a_landing() {
             step(&mut st, &[input]);
         }
         assert_eq!(st.players[0].trapped, 0, "caught from {x} {y}");
+    }
+}
+
+// ---------------------------------------------------------------- the newer bosses
+
+#[test]
+fn the_mole_comes_up_under_a_player_and_catches_them() {
+    let mut st = arena(&[(14, 10)]);
+    st.theme = maps::MEADOW;
+    // walls and crates between: it goes under them
+    for y in 0..H {
+        st.tiles[idx(12, y)] = Tile::Wall;
+    }
+    st.tiles[idx(14, 9)] = Tile::Crate;
+    st.tiles[idx(15, 10)] = Tile::Wall;
+    boss_at(&mut st, 4, 6);
+    let hp = st.monsters[0].hp;
+    st.monsters[0].act = Act::Dig(1);
+    hold(&mut st, 0, IDLE, 1);
+    assert!(matches!(st.monsters[0].act, Act::Tunnel(_)) && st.monsters[0].underground());
+    // fire does not reach it down there, and the player walking past is not caught
+    st.flames.iter_mut().for_each(|f| *f = FLAME_TICKS);
+    st.flame_foe.iter_mut().for_each(|f| *f = false);
+    st.players[0].invuln = u16::MAX;
+    hold(&mut st, 0, IDLE, 2);
+    st.flames.iter_mut().for_each(|f| *f = 0);
+    st.players[0].invuln = 0;
+    assert_eq!(st.monsters[0].hp, hp);
+    let mut rose = None;
+    for _ in 0..400 {
+        hold(&mut st, 0, IDLE, 1);
+        if let Act::Rise { to, .. } = st.monsters[0].act {
+            rose = Some(to);
+            break;
+        }
+    }
+    let to = rose.expect("it comes up");
+    assert!(st.players[0].trapped == 0, "not before it is up");
+    hold(&mut st, 0, IDLE, monsters::RISE_TICKS as u32);
+    let m = &st.monsters[0];
+    assert_eq!(m.anchor(), (to.0 as i32, to.1 as i32));
+    assert!(m.cells().contains(&(14, 10)), "{to:?}: over the player");
+    assert!(!m.cells().contains(&(15, 10)), "not on a wall");
+    assert!(matches!(m.act, Act::Dazed(_)));
+    assert!(st.players[0].trapped > 0);
+    assert_eq!(st.tiles[idx(14, 9)], Tile::Floor, "it breaks the crates it comes up under");
+}
+
+#[test]
+fn a_mole_out_of_time_comes_up_where_it_is() {
+    let mut st = arena(&[(20, 12)]);
+    st.theme = maps::MEADOW;
+    boss_at(&mut st, 2, 2);
+    st.monsters[0].act = Act::Tunnel(5);
+    hold(&mut st, 0, IDLE, 5);
+    let Act::Rise { to, .. } = st.monsters[0].act else { panic!("{:?}", st.monsters[0].act) };
+    assert!((to.0 as i32) < 6 && (to.1 as i32) < 6, "{to:?}");
+}
+
+#[test]
+fn lightning_strikes_the_rows_and_columns_of_the_players() {
+    // marked, marked's row behind a crate, behind a wall, off every lane
+    let mut st = arena(&[(5, 3), (14, 3), (5, 12), (10, 10)]);
+    st.theme = maps::WORKSHOP;
+    st.tiles[idx(9, 3)] = Tile::Crate;
+    st.tiles[idx(5, 9)] = Tile::Wall;
+    // standing in the row it strikes
+    boss_at(&mut st, 16, 2);
+    st.monsters[0].act = Act::Zap { t: 0, at: [Some((5, 3)), None, None, None] };
+    st.bombs.push(bomb_at_rest(1, 0, 5, 1));
+    hold(&mut st, 0, IDLE, monsters::ZAP_CHARGE as u32 - 1);
+    assert!(st.players.iter().all(|p| p.trapped == 0), "not before the strike");
+    hold(&mut st, 0, IDLE, 1);
+    let caught: Vec<bool> = st.players.iter().map(|p| p.trapped > 0).collect();
+    assert_eq!(caught, [true, true, false, false]);
+    assert_eq!(st.tiles[idx(9, 3)], Tile::Floor, "it breaks the crate");
+    assert!(st.monsters[0].hp == st.monsters[0].max_hp, "its fire spares monsters");
+    assert!(st.bombs.iter().all(|b| b.fuse <= 1), "a bomb there goes off");
+    hold(&mut st, 0, IDLE, monsters::ZAP_SHOW as u32);
+    assert_eq!(st.monsters[0].act, Act::Roam);
+}
+
+#[test]
+fn the_beetle_marks_every_free_player() {
+    let mut st = arena(&[(2, 2), (20, 2), (2, 12), (20, 12)]);
+    st.theme = maps::WORKSHOP;
+    st.players[3].trapped = 100;
+    boss_at(&mut st, 10, 6);
+    for seed in 0..80 {
+        let mut st = st.clone();
+        st.rng = splitmix(seed);
+        st.monsters[0].timer = 0;
+        hold(&mut st, 0, IDLE, 1);
+        let Act::Zap { at, .. } = st.monsters[0].act else { continue };
+        let mut at: Vec<(u8, u8)> = at.into_iter().flatten().collect();
+        at.sort();
+        assert_eq!(at, [(2, 2), (2, 12), (20, 2)]);
+        return;
+    }
+    panic!("never zapped");
+}
+
+#[test]
+fn the_jet_catches_players_in_its_lanes_and_washes_bombs_away() {
+    // in the lane, in the other lane behind a crate, behind a wall, beside it
+    let mut st = arena(&[(14, 6), (18, 7), (20, 6), (14, 8)]);
+    st.theme = maps::LAKE;
+    st.tiles[idx(16, 7)] = Tile::Crate;
+    st.tiles[idx(19, 6)] = Tile::Wall;
+    boss_at(&mut st, 8, 6);
+    st.bombs.push(bomb_at_rest(1, 0, 12, 7));
+    st.bombs.push(bomb_at_rest(2, 0, 12, 8));
+    st.monsters[0].act = Act::Spray { t: 0, dir: Dir::Right };
+    hold(&mut st, 0, IDLE, monsters::SPRAY_CHARGE as u32 - 1);
+    assert!(st.players.iter().all(|p| p.trapped == 0) && st.bombs.len() == 2, "not before it blasts");
+    hold(&mut st, 0, IDLE, 1);
+    let caught: Vec<bool> = st.players.iter().map(|p| p.trapped > 0).collect();
+    assert_eq!(caught, [true, true, false, false]);
+    assert_eq!(st.tiles[idx(16, 7)], Tile::Floor);
+    assert_eq!(st.bombs.iter().map(|b| b.id).collect::<Vec<_>>(), [2], "the bomb in the jet is gone");
+    hold(&mut st, 0, IDLE, monsters::SPRAY_TICKS as u32);
+    assert_eq!(st.monsters[0].act, Act::Roam);
+}
+
+#[test]
+fn the_hippo_aims_down_a_lane_a_player_is_in() {
+    for (at, want) in [((9, 1), Dir::Up), ((20, 7), Dir::Right), ((1, 6), Dir::Left), ((8, 13), Dir::Down), ((18, 12), Dir::Right)] {
+        let mut st = arena(&[at]);
+        st.theme = maps::LAKE;
+        boss_at(&mut st, 8, 6);
+        for seed in 0..80 {
+            let mut st = st.clone();
+            st.rng = splitmix(seed);
+            st.monsters[0].timer = 0;
+            hold(&mut st, 0, IDLE, 1);
+            if let Act::Spray { dir, .. } = st.monsters[0].act {
+                assert_eq!(dir, want, "{at:?}");
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn twisters_shrug_off_fire_catch_players_and_blow_over() {
+    let mut st = arena(&[(2, 12)]);
+    st.theme = maps::DESERT;
+    boss_at(&mut st, 10, 6);
+    st.monsters[0].act = Act::Swirl(1);
+    hold(&mut st, 0, IDLE, 1);
+    let twisters = || st.monsters.iter().filter(|m| m.kind == Kind::Twister);
+    assert_eq!(twisters().count(), 2);
+    let (x, y) = (tile_of(twisters().next().unwrap().x), tile_of(twisters().next().unwrap().y));
+    let id = twisters().next().unwrap().id;
+    assert_eq!(st.tile(x, y), Tile::Floor);
+    // fire everywhere
+    st.flames.iter_mut().for_each(|f| *f = FLAME_TICKS);
+    st.players[0].invuln = 5;
+    hold(&mut st, 0, IDLE, 1);
+    assert_eq!(st.monsters.iter().filter(|m| m.kind == Kind::Twister && m.alive()).count(), 2, "fire does not hurt them");
+    // one put right on the player catches them
+    st.flames.iter_mut().for_each(|f| *f = 0);
+    st.players[0].invuln = 0;
+    let t = st.monsters.iter_mut().find(|m| m.id == id).unwrap();
+    (t.x, t.y, t.step_left) = (center(2), center(12), 0);
+    hold(&mut st, 0, IDLE, 1);
+    assert!(st.players[0].trapped > 0);
+    st.monsters[0].act = Act::Dazed(u16::MAX);
+    hold(&mut st, 0, IDLE, (monsters::TWISTER_LIFE + monsters::DYING_TICKS) as u32);
+    assert_eq!(st.monsters.iter().filter(|m| m.kind == Kind::Twister).count(), 0, "they blow over");
+}
+
+#[test]
+fn bots_step_out_of_lightning_and_jets() {
+    for at in [(5, 6), (8, 3), (11, 9)] {
+        bots_dodge(maps::WORKSHOP, at, Act::Zap { t: 0, at: [Some((at.0 as u8, at.1 as u8)), None, None, None] }, monsters::ZAP_CHARGE + 2);
+    }
+    for at in [(13, 6), (4, 7)] {
+        let dir = if at.0 > 8 { Dir::Right } else { Dir::Left };
+        bots_dodge(maps::LAKE, at, Act::Spray { t: 0, dir }, monsters::SPRAY_CHARGE + 10);
     }
 }

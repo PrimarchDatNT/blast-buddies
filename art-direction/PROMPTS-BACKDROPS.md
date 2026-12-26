@@ -2,7 +2,7 @@
 
 Mỗi bản đồ một ảnh phủ trang phía sau khung game: `web/assets/bg/<tên file bản đồ>.webp`, 1920×1080, tối đa 250 KB. Ảnh gốc ở `backdrops/`, webp tối đa 600 KB.
 
-Cả 9 ảnh vẽ bằng FLUX.2 klein 4B trên ComfyUI của laptop MSI, chỉ từ chữ, cùng một prompt: minh hoạ vector phẳng, vài mảng lớn tròn trịa quanh bốn cạnh, giữa để trống, màu dịu và tương phản thấp để sân sáng màu nổi lên. Prompt (`BACKDROP`) và cảnh của từng map (`SCENES`: thứ nằm quanh viền, thứ phủ phần giữa) nằm trong `cutout/restyle_klein.py`. Bản cũ vẽ bằng Gemini (vẽ tay, nhiều chi tiết, mỗi ảnh một kiểu) được thay ngày 26/12/2026; vẫn còn trong lịch sử git.
+Cả 13 ảnh vẽ bằng FLUX.2 klein 4B trên ComfyUI của laptop MSI, chỉ từ chữ, cùng một prompt: minh hoạ vector phẳng, vài mảng lớn tròn trịa quanh bốn cạnh, giữa để trống, màu dịu và tương phản thấp để sân sáng màu nổi lên. Prompt (`BACKDROP`) và cảnh của từng map (`SCENES`: thứ nằm quanh viền, thứ phủ phần giữa) nằm trong `cutout/restyle_klein.py`. Bản cũ vẽ bằng Gemini (vẽ tay, nhiều chi tiết, mỗi ảnh một kiểu) được thay ngày 26/12/2026; vẫn còn trong lịch sử git.
 
 Khung game che phần giữa nên chi tiết nằm ở bốn phía và góc; ảnh phải chịu được `background-size: cover` ở màn 4:3, 21:9 và dọc.
 

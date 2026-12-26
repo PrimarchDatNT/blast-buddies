@@ -16,24 +16,48 @@ use crate::ai::{SAFE, danger_map};
 use crate::*;
 
 /// Which boss a map has, and with it the move that is only its own. All of
-/// them stomp and roar for help; those with a shell also slide in it.
+/// them stomp and roar for help; the turtle and the crab also slide in their
+/// shells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Boss {
     /// Rains lava bombs.
     Turtle,
     /// Sends a wave of ice spikes.
     Crab,
-    /// Pounces; it has no shell.
+    /// Pounces.
     Leopard,
+    /// Digs in, follows a player underground and comes up under them.
+    Mole,
+    /// Calls lightning down the row and the column of every player.
+    Beetle,
+    /// Blasts a jet of water along a lane, which washes bombs away.
+    Hippo,
+    /// Sends out sand twisters that roam a while.
+    Scorpion,
 }
 
 impl Boss {
     pub fn of(theme: u8) -> Boss {
         match theme {
+            maps::MEADOW => Boss::Mole,
             maps::FROST => Boss::Crab,
+            maps::WORKSHOP => Boss::Beetle,
             maps::JUNGLE => Boss::Leopard,
+            maps::LAKE => Boss::Hippo,
+            maps::DESERT => Boss::Scorpion,
             _ => Boss::Turtle,
         }
+    }
+
+    /// Has a shell to spin and slide in.
+    pub fn shell(self) -> bool {
+        matches!(self, Boss::Turtle | Boss::Crab)
+    }
+
+    /// Lands on players and then sits there dazed, so they get longer to get
+    /// out of their bubble.
+    pub fn sits(self) -> bool {
+        matches!(self, Boss::Leopard | Boss::Mole)
     }
 }
 
@@ -50,6 +74,9 @@ pub enum Kind {
     /// The map's `Boss`: 2×2 cells, crushes crates, stomps, calls for help
     /// and has a move of its own.
     Boss,
+    /// The scorpion's: fast, fire does not hurt it, and it blows over after
+    /// `Monster::timer` ticks.
+    Twister,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +95,22 @@ pub enum Act {
     /// The leopard crouching, then in the air (the last LEAP_TICKS) toward
     /// `to`, the top-left cell it will land on; `left` more pounces follow.
     Pounce { t: u16, to: (u8, u8), left: u8 },
+    /// The mole digging in where it stands; ticks left.
+    Dig(u16),
+    /// The mole under the ground, heading for the nearest player through
+    /// anything; ticks left before it has to come up.
+    Tunnel(u16),
+    /// The mole coming up at `to`, the top-left cell it will stand on: it
+    /// gets there in `t` ticks and catches whoever is there.
+    Rise { t: u16, to: (u8, u8) },
+    /// The beetle's lightning: the rows and columns of the cells in `at`
+    /// are marked, then struck at ZAP_CHARGE. `t` counts up from the start.
+    Zap { t: u16, at: [Option<(u8, u8)>; 4] },
+    /// The hippo filling its cheeks, then from SPRAY_CHARGE blasting water
+    /// along `spray_cells` toward `dir`. `t` counts up from the start.
+    Spray { t: u16, dir: Dir },
+    /// The scorpion whipping up sand; twisters come out at the end.
+    Swirl(u16),
     /// Spinning up in its shell before sliding along `facing`.
     Spin(u16),
     Slide,
@@ -94,6 +137,21 @@ pub const LEAP_TICKS: u16 = 28;
 /// Pounces in a row, and once the leopard is down to a third.
 const POUNCES: u8 = 2;
 const ANGRY_POUNCES: u8 = 3;
+pub const DIG_TICKS: u16 = 36;
+const TUNNEL_TICKS: u16 = 240;
+const TUNNEL_SPEED: i32 = 44;
+const ANGRY_TUNNEL_SPEED: i32 = 54;
+pub const RISE_TICKS: u16 = 40;
+pub const ZAP_CHARGE: u16 = 60;
+/// Ticks the lightning shows after the strike.
+pub const ZAP_SHOW: u16 = 18;
+pub const SPRAY_CHARGE: u16 = 50;
+pub const SPRAY_TICKS: u16 = 45;
+pub const SWIRL_TICKS: u16 = 50;
+/// Twisters the scorpion sends out, and once it is down to a third.
+const TWISTERS: usize = 2;
+const ANGRY_TWISTERS: usize = 3;
+pub const TWISTER_LIFE: u16 = 420;
 pub const ROAR_TICKS: u16 = 60;
 pub const DYING_TICKS: u16 = 36;
 pub const BOSS_DYING_TICKS: u16 = 150;
@@ -174,12 +232,22 @@ impl Monster {
 
     /// Whether it touches players and can be hurt.
     pub fn solid(&self) -> bool {
-        !matches!(self.act, Act::Dying(_) | Act::Land(_)) && !self.airborne()
+        !matches!(self.act, Act::Dying(_) | Act::Land(_)) && !self.airborne() && !self.underground()
     }
 
     /// In the middle of a pounce.
     pub fn airborne(&self) -> bool {
         matches!(self.act, Act::Pounce { t, .. } if t <= LEAP_TICKS)
+    }
+
+    /// The mole between digging in and coming up.
+    pub fn underground(&self) -> bool {
+        matches!(self.act, Act::Tunnel(_) | Act::Rise { .. })
+    }
+
+    /// Fire can hurt it.
+    pub fn hurtable(&self) -> bool {
+        self.kind != Kind::Twister
     }
 
     fn touches(&self, p: &Player) -> bool {
@@ -222,6 +290,7 @@ impl Monster {
             Kind::Shroom => 32,
             Kind::Bee => 52,
             Kind::Beetle => 28,
+            Kind::Twister => 40,
             Kind::Boss if self.act == Act::Slide => SLIDE_SPEED,
             Kind::Boss if self.angry() => 30,
             Kind::Boss => 22,
@@ -251,6 +320,7 @@ pub(crate) fn spawn(st: &mut State, kind: Kind, tx: i32, ty: i32) {
         Kind::Boss => boss_hp(st.players.len()),
         _ => 1,
     };
+    let timer = if kind == Kind::Twister { TWISTER_LIFE } else { ATTACK_GAP };
     let (x, y) = if kind == Kind::Boss { ((tx + 1) * TILE, (ty + 1) * TILE) } else { (center(tx), center(ty)) };
     let act = if kind == Kind::Boss { Act::Land(LAND_TICKS) } else { Act::Roam };
     st.monsters.push(Monster {
@@ -266,7 +336,7 @@ pub(crate) fn spawn(st: &mut State, kind: Kind, tx: i32, ty: i32) {
         hurt: 0,
         act,
         step_left: 0,
-        timer: ATTACK_GAP,
+        timer,
         calls: 0,
     });
     st.next_monster = st.next_monster.wrapping_add(1);
@@ -391,6 +461,53 @@ fn update(st: &mut State, k: usize, danger: &[u16], targets: &[(i32, i32)]) {
             frost(st, k, t + 1, range);
             return;
         }
+        Act::Dig(t) => {
+            m.act = if t > 1 { Act::Dig(t - 1) } else { Act::Tunnel(TUNNEL_TICKS) };
+            return;
+        }
+        Act::Tunnel(t) => {
+            tunnel(st, k, t, targets);
+            return;
+        }
+        Act::Rise { t, to } => {
+            m.x += ((to.0 as i32 + 1) * TILE - m.x) / t as i32;
+            m.y += ((to.1 as i32 + 1) * TILE - m.y) / t as i32;
+            if t > 1 {
+                m.act = Act::Rise { t: t - 1, to };
+            } else {
+                m.act = Act::Dazed(DAZED_TICKS);
+                let cells = m.cells();
+                crush(st, &cells);
+            }
+            return;
+        }
+        Act::Zap { t, at } => {
+            m.act = Act::Zap { t: t + 1, at };
+            if t + 1 == ZAP_CHARGE {
+                zap(st, k);
+            } else if t + 1 >= ZAP_CHARGE + ZAP_SHOW {
+                calm(m);
+            }
+            return;
+        }
+        Act::Spray { t, dir } => {
+            m.act = Act::Spray { t: t + 1, dir };
+            if t + 1 >= SPRAY_CHARGE + SPRAY_TICKS {
+                calm(m);
+            } else if t + 1 >= SPRAY_CHARGE {
+                spray(st, k, t + 1 == SPRAY_CHARGE);
+            }
+            return;
+        }
+        Act::Swirl(t) => {
+            if t > 1 {
+                m.act = Act::Swirl(t - 1);
+            } else {
+                calm(m);
+                twisters(st, k);
+            }
+            return;
+        }
         Act::Pounce { t, to, left } => {
             if t <= LEAP_TICKS {
                 // integer steps that end exactly on the target
@@ -435,6 +552,10 @@ fn update(st: &mut State, k: usize, danger: &[u16], targets: &[(i32, i32)]) {
         }
         Act::Roam => m.timer = m.timer.saturating_sub(1),
         Act::Slide => {}
+    }
+    if st.monsters[k].kind == Kind::Twister && st.monsters[k].timer == 0 {
+        st.monsters[k].act = Act::Dying(DYING_TICKS);
+        return;
     }
 
     if st.monsters[k].step_left == 0 {
@@ -498,6 +619,10 @@ fn choose(st: &mut State, k: usize, danger: &[u16], targets: &[(i32, i32)]) -> O
         Kind::Bee => wander(st, &m, None, 35),
         Kind::Shroom | Kind::Beetle => chase(st, &m, danger, targets).or_else(|| wander(st, &m, Some(danger), 60)),
         Kind::Boss => hunt(st, &m, targets).or_else(|| wander(st, &m, None, 50)),
+        Kind::Twister => {
+            let chasing = st.rand() % 100 < 45;
+            chasing.then(|| chase(st, &m, danger, targets)).flatten().or_else(|| wander(st, &m, None, 40))
+        }
     }
 }
 
@@ -618,7 +743,7 @@ fn start_attack(st: &mut State, k: usize, targets: &[(i32, i32)]) {
     let boss = Boss::of(st.theme);
     let act = if call && st.monsters.len() + 2 < MAX_MONSTERS {
         Act::Roar(ROAR_TICKS)
-    } else if let Some(d) = lined_up(st, &m, targets).filter(|_| boss != Boss::Leopard && st.rand() % 100 < 55) {
+    } else if let Some(d) = lined_up(st, &m, targets).filter(|_| boss.shell() && st.rand() % 100 < 55) {
         st.monsters[k].facing = d;
         Act::Spin(SPIN_TICKS)
     } else if st.rand() % 100 < if near { 75 } else { 25 } {
@@ -634,6 +759,26 @@ fn start_attack(st: &mut State, k: usize, targets: &[(i32, i32)]) {
                 }
                 Act::Stomp(STOMP_TICKS)
             }
+            Boss::Mole if !targets.is_empty() => Act::Dig(DIG_TICKS),
+            Boss::Beetle if !targets.is_empty() => {
+                let mut cells = targets.to_vec();
+                for i in (1..cells.len()).rev() {
+                    let j = st.rand() as usize % (i + 1);
+                    cells.swap(i, j);
+                }
+                let mut at = [None; 4];
+                for (slot, &(x, y)) in at.iter_mut().zip(&cells) {
+                    *slot = Some((x as u8, y as u8));
+                }
+                Act::Zap { t: 0, at }
+            }
+            Boss::Hippo if !targets.is_empty() => {
+                let dir = aim(&m, targets);
+                st.monsters[k].facing = dir;
+                Act::Spray { t: 0, dir }
+            }
+            Boss::Scorpion => Act::Swirl(SWIRL_TICKS),
+            Boss::Mole | Boss::Beetle | Boss::Hippo => Act::Stomp(STOMP_TICKS),
         }
     };
     st.monsters[k].act = act;
@@ -669,6 +814,212 @@ fn pounce(st: &mut State, k: usize, targets: &[(i32, i32)], left: u8) -> bool {
         return true;
     }
     false
+}
+
+/// The top-left cell of the 2×2 spot without walls whose middle is nearest
+/// to the point (x, y).
+fn nearest_spot(st: &State, x: i32, y: i32) -> (i32, i32) {
+    let mut best = (i64::MAX, (0, 0));
+    for ay in 0..H - 1 {
+        for ax in 0..W - 1 {
+            if !boss_fits(st, ax, ay) {
+                continue;
+            }
+            let (dx, dy) = (((ax + 1) * TILE - x) as i64, ((ay + 1) * TILE - y) as i64);
+            let d = dx * dx + dy * dy;
+            if d < best.0 {
+                best = (d, (ax, ay));
+            }
+        }
+    }
+    best.1
+}
+
+/// The mole under the ground heads straight for the nearest player, and
+/// comes up when it is under them or out of time.
+fn tunnel(st: &mut State, k: usize, t: u16, targets: &[(i32, i32)]) {
+    let m = &st.monsters[k];
+    let goal = targets
+        .iter()
+        .map(|&(tx, ty)| (center(tx), center(ty)))
+        .min_by_key(|&(gx, gy)| (gx - m.x).abs() + (gy - m.y).abs());
+    let speed = if m.angry() { ANGRY_TUNNEL_SPEED } else { TUNNEL_SPEED };
+    let m = &mut st.monsters[k];
+    let mut there = goal.is_none();
+    if let Some((gx, gy)) = goal {
+        let (dx, dy) = (gx - m.x, gy - m.y);
+        let far = dx.abs().max(dy.abs());
+        if far <= speed {
+            (m.x, m.y) = (gx, gy);
+            there = true;
+        } else {
+            m.x += dx * speed / far;
+            m.y += dy * speed / far;
+        }
+        m.facing = if dx.abs() > dy.abs() {
+            if dx < 0 { Dir::Left } else { Dir::Right }
+        } else if dy < 0 {
+            Dir::Up
+        } else {
+            Dir::Down
+        };
+        m.moving = true;
+        m.walk = m.walk.wrapping_add(1);
+    }
+    if there || t <= 1 {
+        let (x, y) = (m.x, m.y);
+        let (ax, ay) = nearest_spot(st, x, y);
+        st.monsters[k].act = Act::Rise { t: RISE_TICKS, to: (ax as u8, ay as u8) };
+    } else {
+        st.monsters[k].act = Act::Tunnel(t - 1);
+    }
+}
+
+/// The cells from (x, y) on along (dx, dy) up to the first wall, as the
+/// first and the last; None when (x, y) is a wall.
+fn run(st: &State, (x, y): (i32, i32), (dx, dy): (i32, i32)) -> Option<((i32, i32), (i32, i32))> {
+    if st.tile(x, y) == Tile::Wall {
+        return None;
+    }
+    let mut r = 0;
+    while st.tile(x + dx * (r + 1), y + dy * (r + 1)) != Tile::Wall {
+        r += 1;
+    }
+    Some(((x, y), (x + dx * r, y + dy * r)))
+}
+
+/// The cells of a run, first to last.
+fn run_cells(((x0, y0), (x1, y1)): ((i32, i32), (i32, i32))) -> impl Iterator<Item = usize> {
+    let n = (x1 - x0).abs().max((y1 - y0).abs());
+    let (dx, dy) = ((x1 - x0).signum(), (y1 - y0).signum());
+    (0..=n).map(move |r| idx(x0 + dx * r, y0 + dy * r))
+}
+
+/// Where the beetle's lightning runs: the row and the column of each marked
+/// cell out to the walls, as their first and last cells, rows first. Crates
+/// do not stop it.
+pub fn zap_lanes(st: &State, m: &Monster) -> Vec<((i32, i32), (i32, i32))> {
+    let Act::Zap { at, .. } = m.act else { return Vec::new() };
+    let mut out = Vec::new();
+    for (x, y) in at.into_iter().flatten() {
+        let (x, y) = (x as i32, y as i32);
+        for (dx, dy) in [(1, 0), (0, 1)] {
+            let (Some((_, a)), Some((_, b))) = (run(st, (x, y), (-dx, -dy)), run(st, (x, y), (dx, dy))) else { continue };
+            out.push((a, b));
+        }
+    }
+    out
+}
+
+/// Cells the lightning strikes, with their flame shape.
+pub fn zap_cells(st: &State, m: &Monster) -> Vec<(usize, u8)> {
+    let mut out = Vec::new();
+    for lane in zap_lanes(st, m) {
+        let shape = if lane.0.1 == lane.1.1 && lane.0.0 != lane.1.0 { FLAME_H } else { FLAME_V };
+        out.extend(run_cells(lane).map(|c| (c, shape)));
+    }
+    out
+}
+
+/// The strike: fire on the zap cells that hurts players, not monsters;
+/// crates there break and bombs go off.
+fn zap(st: &mut State, k: usize) {
+    let m = st.monsters[k].clone();
+    let revealed = vec![false; CELLS];
+    for (c, shape) in zap_cells(st, &m) {
+        ignite(st, c, shape, true, &revealed);
+        if st.tiles[c] == Tile::Crate {
+            st.tiles[c] = Tile::Floor;
+            st.items[c] = roll_item(st);
+        }
+        let (x, y) = (c as i32 % W, c as i32 / W);
+        if let Some(b) = st.bomb_at(x, y) {
+            st.bombs[b].fuse = st.bombs[b].fuse.min(1);
+        }
+    }
+}
+
+/// Which way the hippo blasts: along a lane a player stands in, else toward
+/// the nearest player.
+fn aim(m: &Monster, targets: &[(i32, i32)]) -> Dir {
+    let (ax, ay) = m.anchor();
+    let near = targets.iter().min_by_key(|&&(x, y)| (x - ax).abs() + (y - ay).abs()).copied().unwrap_or((ax, ay + 3));
+    let in_cols = |x: i32| (ax..=ax + 1).contains(&x);
+    let in_rows = |y: i32| (ay..=ay + 1).contains(&y);
+    let lined = targets.iter().find(|&&(x, y)| in_cols(x) || in_rows(y)).copied();
+    let (x, y) = lined.unwrap_or(near);
+    let (dx, dy) = (x - ax - (x > ax) as i32, y - ay - (y > ay) as i32);
+    if in_cols(x) || (!in_rows(y) && dy.abs() >= dx.abs()) {
+        if dy < 0 { Dir::Up } else { Dir::Down }
+    } else if dx < 0 {
+        Dir::Left
+    } else {
+        Dir::Right
+    }
+}
+
+/// Where the hippo's jet runs: the two lanes leaving its `dir` side out to
+/// the walls, as their first and last cells. Crates do not stop it; it
+/// breaks them.
+pub fn spray_lanes(st: &State, m: &Monster) -> Vec<((i32, i32), (i32, i32))> {
+    let Act::Spray { dir, .. } = m.act else { return Vec::new() };
+    let (ax, ay) = m.anchor();
+    let starts = match dir {
+        Dir::Left => [(ax - 1, ay), (ax - 1, ay + 1)],
+        Dir::Right => [(ax + 2, ay), (ax + 2, ay + 1)],
+        Dir::Up => [(ax, ay - 1), (ax + 1, ay - 1)],
+        Dir::Down => [(ax, ay + 2), (ax + 1, ay + 2)],
+    };
+    starts.into_iter().filter_map(|s| run(st, s, dir.delta())).collect()
+}
+
+/// The cells of the jet.
+pub fn spray_cells(st: &State, m: &Monster) -> Vec<usize> {
+    spray_lanes(st, m).into_iter().flat_map(run_cells).collect()
+}
+
+/// A tick of the jet: it catches players in it and washes away the bombs on
+/// the ground there; the first one breaks the crates.
+fn spray(st: &mut State, k: usize, first: bool) {
+    let m = st.monsters[k].clone();
+    let cells = spray_cells(st, &m);
+    if first {
+        for &c in &cells {
+            if st.tiles[c] == Tile::Crate {
+                st.tiles[c] = Tile::Floor;
+                st.items[c] = roll_item(st);
+            }
+        }
+    }
+    st.bombs.retain(|b| b.fly > 0 || !cells.contains(&idx(b.tx as i32, b.ty as i32)));
+    for p in st.players.iter_mut().filter(|p| p.alive && p.trapped == 0 && p.invuln == 0) {
+        if cells.contains(&idx(tile_of(p.x), tile_of(p.y))) {
+            p.hit();
+        }
+    }
+}
+
+/// Twisters come out on free cells around the scorpion.
+fn twisters(st: &mut State, k: usize) {
+    let m = st.monsters[k].clone();
+    let (ax, ay) = m.anchor();
+    let taken: Vec<(i32, i32)> = st.monsters.iter().map(|o| (tile_of(o.x), tile_of(o.y))).collect();
+    let mut ring = Vec::new();
+    for y in ay - 1..=ay + 2 {
+        for x in ax - 1..=ax + 2 {
+            let inside = (ax..=ax + 1).contains(&x) && (ay..=ay + 1).contains(&y);
+            if !inside && st.tile(x, y) == Tile::Floor && st.bomb_at(x, y).is_none() && !taken.contains(&(x, y)) {
+                ring.push((x, y));
+            }
+        }
+    }
+    for _ in 0..if m.angry() { ANGRY_TWISTERS } else { TWISTERS } {
+        if ring.is_empty() || st.monsters.len() >= MAX_MONSTERS {
+            break;
+        }
+        let (x, y) = ring.swap_remove(st.rand() as usize % ring.len());
+        spawn(st, Kind::Twister, x, y);
+    }
 }
 
 /// When (in `Act::Frost` ticks) the spikes of ring `r`, from 1, come out.
@@ -867,7 +1218,7 @@ pub(crate) fn take_hits(st: &mut State) {
     let hits: Vec<bool> = st
         .monsters
         .iter()
-        .map(|m| m.solid() && m.hurt == 0 && m.cells().iter().any(|&(x, y)| st.burns_monsters(idx(x, y))))
+        .map(|m| m.solid() && m.hurtable() && m.hurt == 0 && m.cells().iter().any(|&(x, y)| st.burns_monsters(idx(x, y))))
         .collect();
     let mut boss_down = false;
     let mut drops = Vec::new();
@@ -910,12 +1261,12 @@ pub(crate) fn take_hits(st: &mut State) {
 }
 
 /// A monster touching a free player traps it; one still touching the
-/// bubble after POP_AFTER ticks pops it. The leopard sits dazed on whoever it
-/// lands on, so it leaves them that much longer to get out.
+/// bubble after POP_AFTER ticks pops it. The leopard and the mole sit dazed
+/// on whoever they land on, so they leave them that much longer to get out.
 pub(crate) fn touch_players(st: &mut State) {
-    let leopard = Boss::of(st.theme) == Boss::Leopard;
+    let sits = Boss::of(st.theme).sits();
     for m in st.monsters.iter().filter(|m| m.solid()) {
-        let pop = if leopard && m.big() { DAZED_TICKS + POP_AFTER } else { POP_AFTER };
+        let pop = if sits && m.big() { DAZED_TICKS + POP_AFTER } else { POP_AFTER };
         for p in st.players.iter_mut().filter(|p| p.alive && m.touches(p)) {
             if p.trapped == 0 {
                 if p.invuln == 0 {
