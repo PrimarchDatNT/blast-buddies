@@ -23,8 +23,6 @@ pub enum Sheet {
     Bombs,
     /// Has no tinted row.
     Jungle,
-    /// The maps' bot heroes, a row of six poses each. Has no tinted rows.
-    Beasts,
     /// The lily lake and the desert, laid out like the jungle.
     Lake,
     Desert,
@@ -37,14 +35,13 @@ pub enum Sheet {
 }
 
 /// File name and cell side in pixels, in the order of `Sheet`.
-const SHEETS: [(&str, f64); 13] = [
+const SHEETS: [(&str, f64); 12] = [
     ("planes", 256.0),
     ("boss", 320.0),
     ("crab", 320.0),
     ("leopard", 320.0),
     ("bombs", 128.0),
     ("jungle", 160.0),
-    ("beasts", 256.0),
     ("lake", 160.0),
     ("desert", 160.0),
     ("mole", 320.0),

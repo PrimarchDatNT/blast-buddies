@@ -24,7 +24,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement};
 
 use crate::bombs::{Look, draw_bomb};
-use crate::heroes::{self, Arms, Eyes, Pose};
+use crate::heroes::{self, Arms, Eyes, Moment, Pose};
 use crate::item_art;
 use crate::monsters;
 use crate::plane_art::PLANES;
@@ -56,7 +56,10 @@ const BOMB_DROP: f64 = 4.0;
 
 const BREAK_MS: f64 = 420.0;
 const DEATH_MS: f64 = 2300.0;
-const PLACE_MS: f64 = 220.0;
+const PLACE_MS: f64 = 320.0;
+/// How long a hero shows its kick, and its throw.
+const KICK_MS: f64 = 260.0;
+const THROW_MS: f64 = 340.0;
 const SPARKLE_MS: f64 = 380.0;
 /// How long a bomb the boss throws takes to fall.
 const DROP_MS: f64 = 380.0;
@@ -329,6 +332,11 @@ pub struct Fx {
     breaks: Vec<(usize, f64)>,
     deaths: Vec<Death>,
     placed: Vec<f64>,
+    /// When each player last kicked a bomb, and last threw one.
+    kicked: Vec<f64>,
+    thrown: Vec<f64>,
+    /// Bombs last frame: id, rolling, in the air.
+    moves: Vec<(u32, bool, bool)>,
     sparkles: Vec<(f64, f64, f64)>,
     /// Bombs the boss threw and when they appeared.
     drops: Vec<(u32, f64)>,
@@ -343,6 +351,8 @@ impl Fx {
             self.sparkles.clear();
             self.drops.clear();
             self.placed = vec![f64::MIN; st.players.len()];
+            self.kicked = vec![f64::MIN; st.players.len()];
+            self.thrown = vec![f64::MIN; st.players.len()];
         } else {
             for c in 0..CELLS {
                 if self.tiles[c] == Tile::Crate && st.tiles[c] == Tile::Floor {
@@ -369,12 +379,32 @@ impl Fx {
                     *t = now;
                 }
             }
+            for b in &st.bombs {
+                let (rolled, flew) = self.moves.iter().find(|m| m.0 == b.id).map_or((false, false), |m| (m.1, m.2));
+                if let Some(d) = b.slide.filter(|_| !rolled) {
+                    // whoever stands behind it facing that way
+                    let (dx, dy) = d.delta();
+                    let from = (b.tx as i32 - dx, b.ty as i32 - dy);
+                    if let Some(i) = nearest_facing(st, from, d) {
+                        self.kicked[i] = now;
+                    }
+                }
+                if b.fly > 0 && !flew && b.owner != BOSS_OWNER {
+                    let (fx, fy) = (b.from.0 as i32, b.from.1 as i32);
+                    let (dx, dy) = ((b.tx as i32 - fx).signum(), (b.ty as i32 - fy).signum());
+                    let d = Dir::ALL.into_iter().find(|d| d.delta() == (dx, dy)).unwrap_or(Dir::Down);
+                    if let Some(i) = nearest_facing(st, (fx, fy), d) {
+                        self.thrown[i] = now;
+                    }
+                }
+            }
         }
         self.tick = st.tick;
         self.tiles.clone_from(&st.tiles);
         self.items.clone_from(&st.items);
         self.alive = st.players.iter().map(|p| p.alive).collect();
         self.bombs = st.bombs.iter().map(|b| b.id).collect();
+        self.moves = st.bombs.iter().map(|b| (b.id, b.slide.is_some(), b.fly > 0)).collect();
         self.breaks.retain(|b| now - b.1 < BREAK_MS);
         self.deaths.retain(|d| now - d.start < DEATH_MS && !st.players.get(d.player).is_some_and(|p| p.alive));
         self.sparkles.retain(|s| now - s.2 < SPARKLE_MS);
@@ -2016,11 +2046,30 @@ fn heart(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, full: bool) {
     inked(ctx, if full { "#e8493a" } else { PAPER }, 1.3);
 }
 
+/// The free player facing `d` nearest to cell `at`, if one is within a cell
+/// of it: who just kicked or threw a bomb from there.
+fn nearest_facing(st: &State, at: (i32, i32), d: Dir) -> Option<usize> {
+    let (ax, ay) = (at.0 * TILE + TILE / 2, at.1 * TILE + TILE / 2);
+    st.players
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.alive && p.trapped == 0 && p.facing == d)
+        .map(|(i, p)| (i, (p.x - ax).abs().max((p.y - ay).abs())))
+        .filter(|&(_, far)| far <= TILE + TILE / 2)
+        .min_by_key(|&(_, far)| far)
+        .map(|(i, _)| i)
+}
+
 fn player_pose(v: &View, fx: &Fx, i: usize) -> Pose {
     let st = v.st;
     let p = &st.players[i];
     let won = matches!(st.phase, Phase::Over { winner: Some(w), .. } if w == p.team);
+    // a draw is not a loss; a boss round ends without a winner when it is lost
+    let lost = matches!(st.phase, Phase::Over { winner, .. }
+        if winner.is_some_and(|w| w != p.team) || (winner.is_none() && st.mode == Mode::Boss));
     let placing = fx.placed.get(i).is_some_and(|&t| v.time - t < PLACE_MS);
+    let kicking = fx.kicked.get(i).is_some_and(|&t| v.time - t < KICK_MS);
+    let throwing = fx.thrown.get(i).is_some_and(|&t| v.time - t < THROW_MS);
     let mut pose = Pose {
         back: p.facing == Dir::Up,
         side: matches!(p.facing, Dir::Left | Dir::Right),
@@ -2039,12 +2088,23 @@ fn player_pose(v: &View, fx: &Fx, i: usize) -> Pose {
         // stiff: not even the idle motion
         pose.time = 0.0;
         pose.eyes = Eyes::Wide;
+        pose.moment = Moment::Frozen;
     } else if won {
         pose.back = false;
         pose.side = false;
         pose.arms = Arms::Up;
         pose.eyes = Eyes::Happy;
         pose.lift = (v.time / 170.0).sin().abs() * 8.0;
+    } else if lost {
+        pose.back = false;
+        pose.side = false;
+        pose.moment = Moment::Sad;
+    } else if kicking {
+        pose.moment = Moment::Kick;
+    } else if throwing {
+        pose.back = false;
+        pose.side = false;
+        pose.moment = Moment::Throw;
     } else if placing && !p.moving {
         pose.arms = Arms::Forward;
     } else if p.moving {
@@ -2386,9 +2446,13 @@ pub fn draw_idle(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>
 }
 
 const SHEET_CELL: (f64, f64) = (64.0, 84.0);
-const SHEET_COLUMNS: [&str; 12] = ["trước", "bước", "bước", "nghiêng", "bước", "bước", "sau", "bước", "bị nhốt", "thắng", "đặt bom", "choáng"];
+const SHEET_COLUMNS: [&str; 18] = [
+    "trước", "bước 1", "bước 2", "chớp mắt", "nghiêng", "sải", "đổi chân", "sau", "bước 1", "bước 2", "bị nhốt", "thắng", "đặt bom", "choáng",
+    "đá bom", "ném bom", "đóng băng", "thua",
+];
 /// Size of the hero sheet in CSS pixels.
-pub const HERO_SHEET: (f64, f64) = (SHEET_CELL.0 * 12.0 + 20.0, SHEET_CELL.1 * heroes::HERO_COLORS.len() as f64 + 30.0);
+pub const HERO_SHEET: (f64, f64) =
+    (SHEET_CELL.0 * SHEET_COLUMNS.len() as f64 + 20.0, SHEET_CELL.1 * heroes::HERO_COLORS.len() as f64 + 30.0);
 
 /// Every hero in every pose, for checking the art.
 pub fn draw_hero_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64) {
@@ -2406,17 +2470,24 @@ pub fn draw_hero_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64) {
             }
             blob(ctx, SHADOW, x, y, 12.0, 5.5);
             let base = Pose { time, ..Pose::default() };
+            // a blink comes every 3.4 s, at its own time for each hero
+            let blink = 3400.0 * 9.0 - hero as f64 * 911.0 + 40.0;
             let pose = match col {
-                0 => base,
-                1 | 2 => Pose { walk: Some(if col == 1 { 0.25 } else { 0.75 }), ..base },
-                3 => Pose { side: true, ..base },
-                4 | 5 => Pose { side: true, walk: Some(if col == 4 { 0.25 } else { 0.75 }), ..base },
-                6 => Pose { back: true, ..base },
-                7 => Pose { back: true, walk: Some(0.25), ..base },
-                8 => Pose { arms: Arms::Up, eyes: Eyes::Wide, ..base },
-                9 => Pose { arms: Arms::Up, eyes: Eyes::Happy, ..base },
-                10 => Pose { arms: Arms::Forward, ..base },
-                _ => Pose { eyes: Eyes::Dizzy, ..base },
+                0 => Pose { blink: false, ..base },
+                1 | 2 => Pose { walk: Some(if col == 1 { 0.0 } else { 0.5 }), ..base },
+                3 => Pose { time: blink, ..base },
+                4 => Pose { side: true, ..base },
+                5 | 6 => Pose { side: true, walk: Some(if col == 5 { 0.0 } else { 0.25 }), ..base },
+                7 => Pose { back: true, ..base },
+                8 | 9 => Pose { back: true, walk: Some(if col == 8 { 0.0 } else { 0.5 }), ..base },
+                10 => Pose { arms: Arms::Up, eyes: Eyes::Wide, ..base },
+                11 => Pose { arms: Arms::Up, eyes: Eyes::Happy, ..base },
+                12 => Pose { arms: Arms::Forward, ..base },
+                13 => Pose { eyes: Eyes::Dizzy, ..base },
+                14 => Pose { side: true, moment: Moment::Kick, ..base },
+                15 => Pose { moment: Moment::Throw, ..base },
+                16 => Pose { eyes: Eyes::Wide, moment: Moment::Frozen, ..base },
+                _ => Pose { moment: Moment::Sad, ..base },
             };
             heroes::draw_hero(ctx, hero, x, y, 1.0, &pose);
         }

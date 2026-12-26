@@ -1,8 +1,8 @@
 """Cuts Gemini's sheets out and packs them for the game.
 
-    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle lake desert beasts backdrops]
+    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle lake desert backdrops]
 
-Needs numpy and Pillow, any OS. Reads art-direction/<planes|boss|bombs|jungle|lake|desert|beasts>/:
+Needs numpy and Pillow, any OS. Reads art-direction/<planes|boss|bombs|jungle|lake|desert>/:
 sheets drawn by Gemini (prompts in PROMPTS-PLANES.md and PROMPTS-BOSS.md), a grid
 of objects on flat magenta, which is keyed out, and the transparent pictures
 render_planes.py makes. Writes web/assets/<name>.webp: square cells in a row and,
@@ -11,7 +11,6 @@ Also writes crates/client/src/plane_art.rs, and art-direction/backdrops/ to web/
 (PROMPTS-BACKDROPS.md).
 """
 
-import math
 import sys
 from functools import partial
 from pathlib import Path
@@ -19,10 +18,8 @@ from pathlib import Path
 import numpy as np
 from PIL import (
     Image,
-    ImageChops,
     ImageDraw,
     ImageEnhance,
-    ImageFilter,
     ImageOps,
     ImageStat,
 )
@@ -205,49 +202,6 @@ def tiles(theme: str, body: float = 0.8, spill: float = 0) -> None:
     pack(theme, [block(b, 160, body) for b in things[:5]] + [fit(p, 160) for p in things[5:]], None)
 
 
-def inked(img: Image.Image, width: int) -> Image.Image:
-    """With a dark brown line, `width` px, round its outside."""
-    img = ImageOps.expand(img, width + 1)
-    shape = img.getchannel("A")
-    line = shape
-    for turn in range(24):
-        a = turn * math.tau / 24
-        line = ImageChops.lighter(line, ImageChops.offset(shape, round(math.cos(a) * width), round(math.sin(a) * width)))
-    out = Image.new("RGBA", img.size, (62, 34, 26))
-    out.putalpha(line)
-    out.alpha_composite(img)
-    return out.crop(out.getbbox())
-
-
-def beasts() -> None:
-    """The maps' bot heroes from HEROES[8] on, a row of six poses each, as tall as
-    the other heroes and standing with their feet in the middle, wherever the
-    tail is."""
-    side, tall = 256, 200
-    cells = []
-    for name in ("tiger", "leopard", "cow", "bear", "mouse", "dragon", "walrus", "duck", "meerkat"):
-        poses = [cut(ART / "beasts" / f"gemini-{name}.webp", n, 3, 2) for n in range(6)]
-        if name == "duck" and source(ART / "beasts" / "gemini-duck.webp").name.startswith("gemini-"):
-            # Gemini drew it without the others' outline
-            poses = [inked(p, 7) for p in poses]
-        k = tall / poses[0].height
-        tops = []
-        for p in poses:
-            p = resize(p, (round(p.width * k), round(p.height * k)))
-            # without what is thinner than a foot: a tail lying on the floor
-            firm = np.asarray(p.getchannel("A").filter(ImageFilter.MinFilter(9))) > 127
-            low = np.flatnonzero(firm.any(1))[-1]
-            feet = np.flatnonzero(firm[low - tall // 16 : low + 1].any(0))
-            cell = Image.new("RGBA", (side, side))
-            cell.paste(p, (side // 2 - int(feet[0] + feet[-1]) // 2, side - 2 - p.height))
-            box = cell.getbbox()
-            assert box[0] > 0 and box[2] < side, f"{name} does not fit its cell"
-            tops.append(box[1])
-            cells.append(cell)
-        print(f"{name}: BEAST_TOPS in heroes.rs {tops}")
-    pack("beasts", cells, None, across=6)
-
-
 def backdrops() -> None:
     """The page around the board, a picture for each map with the name of its file."""
     out = ROOT / "web" / "assets" / "bg"
@@ -266,7 +220,8 @@ def backdrops() -> None:
 
 
 if __name__ == "__main__":
-    sheets = {"planes": planes, "boss": boss, "bombs": bombs, "beasts": beasts, "backdrops": backdrops,
+    # the maps' bot heroes are in the heroes' sheet now (klein_heroes.py, hero_atlas.py)
+    sheets = {"planes": planes, "boss": boss, "bombs": bombs, "backdrops": backdrops,
               # the lake's blocks stand low in their cells, and frames and handles stick out of them
               "jungle": partial(tiles, "jungle"), "lake": partial(tiles, "lake", 0.7, 0.1), "desert": partial(tiles, "desert", 0.7, 0.1)}
     for name in sys.argv[1:] or sheets:

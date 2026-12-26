@@ -10,14 +10,17 @@ transparency is cleared from the gaps (between the legs, inside the headphone
 band) and from the soft edge.
 
 `refs` puts each hero alone on a plain grey 768x768 picture, 560 px tall, in
-art-direction/build/gen/src/: the references gen_states.py edits into the
-other states. `build` takes the front views from the lineup and the other
-states from art-direction/heroes/<hero>_<state>.png (picked from what
-gen_states.py made, same scale as the references); a missing state falls back
-to the front view. It writes web/assets/heroes.webp and
-crates/client/src/hero_art.rs (where each picture sits in it).
+art-direction/build/gen/src/: the references gen_states.py and klein_heroes.py
+edit into the other states. `build` takes the first eight's front views from the
+lineup and every other picture from art-direction/heroes/<hero>_<state>.webp or .png
+(picked from what gen_states.py and klein_heroes.py made, same scale as the
+references; the maps' bot heroes, from HEROES[8] on, have their front view there
+too); a missing state falls back to the front view. It writes
+web/assets/heroes.webp and crates/client/src/hero_art.rs (where each picture
+sits in it).
 """
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -29,10 +32,18 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 BUILD = ROOT / "art-direction" / "build"
 PICKED = ROOT / "art-direction" / "heroes"
-NAMES = ["Ộp", "Lửa", "Bông", "Bíp", "Sao", "Đào", "Mochi", "Cam"]
-STATES = ["front", "side", "back", "trapped", "cheer", "dizzy"]
-# atlas pixels per lineup pixel: a hero about 200 px tall, sharp on 2x screens
-ATLAS_SCALE = 0.42
+NAMES = ["Ộp", "Lửa", "Bông", "Bíp", "Sao", "Đào", "Mochi", "Cam", "Hổ", "Báo", "Bò", "Gấu", "Chuột", "Rồng", "Moóc", "Vịt", "Chồn"]
+# the first eight are in the lineup
+LINEUP = 8
+STATES = ["front", "side", "back", "trapped", "cheer", "dizzy",
+          "walk_front_a", "walk_front_b", "walk_side_a", "walk_side_b", "walk_back_a", "walk_back_b", "place", "blink",
+          "kick_side", "throw", "frozen", "sad"]
+# frames made as tall as the picture they are steps of, so a hero does not grow
+# and shrink as it walks or blinks
+AS_TALL = {"walk_front_a": "front", "walk_front_b": "front", "walk_side_a": "side", "walk_side_b": "side",
+           "walk_back_a": "back", "walk_back_b": "back", "blink": "front"}
+# atlas pixels per lineup pixel: a hero about 165 px tall, sharp on 2x screens
+ATLAS_SCALE = 0.34
 # game pixels a median hero stands tall, feet to the top of the head
 GAME_HEIGHT = 56.0
 # the references: a hero REF_TALL px tall on a REF_SIZE square, feet REF_FLOOR px above the bottom
@@ -99,8 +110,8 @@ def lineup(src: Path) -> list[np.ndarray]:
     mask = clear_checker(img, foreground_mask(src))
     _, _, stats, _ = cv2.connectedComponentsWithStats((mask > 127).astype(np.uint8))
     boxes = [tuple(int(v) for v in s[:4]) for s in stats[1:] if s[4] > 2000]
-    if len(boxes) != len(NAMES):
-        sys.exit(f"found {len(boxes)} characters, expected {len(NAMES)}")
+    if len(boxes) != LINEUP:
+        sys.exit(f"found {len(boxes)} characters, expected {LINEUP}")
     row_h = mask.shape[0] / 2
     boxes.sort(key=lambda b: (int((b[1] + b[3] / 2) // row_h), b[0]))
     return [biggest(img, mask, b) for b in boxes]
@@ -136,10 +147,30 @@ def refs(src: Path) -> None:
     print(f"wrote {len(NAMES)} references to {out.relative_to(ROOT)}")
 
 
+def fill_holes(img: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Fills holes in the mask that are not the plain grey background: Vision cut
+    the pink inside of the mouse's ear out. Background seen between an arm and the
+    body stays a hole."""
+    holes = (mask <= 127).astype(np.uint8)
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(holes, connectivity=4)
+    h, w = mask.shape
+    out = mask.copy()
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    for i in range(1, n):
+        x, y, bw, bh, area = stats[i]
+        if x == 0 or y == 0 or x + bw == w or y + bh == h or area < 20:
+            continue
+        region = lab == i
+        sat, val = hsv[..., 1][region].mean(), hsv[..., 2][region].mean()
+        if sat > 30 or val < 170:
+            out[region] = 255
+    return out
+
+
 def state_cut(path: Path, k: float) -> np.ndarray:
     """One picked state picture, cut out and scaled by `k` (atlas px per its px)."""
     img = cv2.imread(str(path), cv2.IMREAD_COLOR)
-    mask = foreground_mask(path)
+    mask = fill_holes(img, foreground_mask(path))
     mask = cv2.GaussianBlur(cv2.erode(mask, np.ones((3, 3), np.uint8)), (3, 3), 0)
     ys, xs = np.nonzero(mask > 127)
     box = (int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1))
@@ -151,7 +182,7 @@ def measure(cut: np.ndarray, state: str) -> dict:
     ys = np.nonzero(solid)[0]
     top, bottom = int(ys.min()), int(ys.max())
     tall = bottom - top
-    if state == "side":
+    if state in ("side", "walk_side_a", "walk_side_b", "kick_side"):
         # side on: centre on the body and legs, the head sits forward
         band = solid[top + int(tall * 0.5):]
     elif state == "dizzy":
@@ -163,14 +194,35 @@ def measure(cut: np.ndarray, state: str) -> dict:
             "ay": float(bottom), "top": float(top), "tall": float(tall)}
 
 
+def picked(hero: int, state: str) -> Path | None:
+    """A picked picture: klein_heroes.py saves WebP, gen_states.py's picks are PNG."""
+    return next((p for p in (PICKED / f"{hero}_{state}.webp", PICKED / f"{hero}_{state}.png") if p.exists()), None)
+
+
+def tall(cut: np.ndarray) -> int:
+    ys = np.nonzero((cut[..., 3] > 128).any(1))[0]
+    return int(ys[-1] - ys[0])
+
+
 def build(src: Path) -> None:
+    crops = lineup(src)
+    # atlas pixels per reference pixel, for each of the lineup's heroes and for the bots
+    per_ref = [ATLAS_SCALE / ref_scale(c) for c in crops]
+    bots = float(np.median(per_ref))
     rows = []  # per hero: list of (state, cut) for the pictures that exist
-    for i, crop in enumerate(lineup(src)):
-        row = [("front", shrink(crop, ATLAS_SCALE))]
+    for i in range(len(NAMES)):
+        if i < LINEUP:
+            k, row = per_ref[i], [("front", shrink(crops[i], ATLAS_SCALE))]
+        else:
+            k, row = bots, [("front", state_cut(picked(i, "front"), bots))]
         for state in STATES[1:]:
-            path = PICKED / f"{i}_{state}.png"
-            if path.exists():
-                row.append((state, state_cut(path, ATLAS_SCALE / ref_scale(crop))))
+            path = picked(i, state)
+            if path is not None:
+                row.append((state, state_cut(path, k)))
+        have = dict(row)
+        for n, (state, cut) in enumerate(row):
+            if AS_TALL.get(state) in have:
+                row[n] = (state, shrink(cut, tall(have[AS_TALL[state]]) / tall(cut)))
         rows.append(row)
 
     width = max(sum(c.shape[1] + GAP for _, c in row) for row in rows) + GAP
@@ -187,7 +239,8 @@ def build(src: Path) -> None:
         y += max(c.shape[0] for _, c in row) + GAP
         metas.append([found.get(s, found["front"]) for s in STATES])
     # lossy WebP keeps the alpha exact and is a quarter the size of a PNG
-    out_png = ROOT / "web" / "assets" / "heroes.webp"
+    # BB_HERO_SHEET writes it elsewhere, to try it out without changing what a running server serves
+    out_png = Path(os.environ.get("BB_HERO_SHEET", ROOT / "web" / "assets" / "heroes.webp"))
     cv2.imwrite(str(out_png), sheet, [cv2.IMWRITE_WEBP_QUALITY, 92])
 
     scale = GAME_HEIGHT / float(np.median([m[0]["tall"] for m in metas]))
@@ -220,7 +273,7 @@ def build(src: Path) -> None:
         f"pub const SCALE: f64 = {scale:.5f};",
         "",
         "#[rustfmt::skip]",
-        f"pub const ART: [[Art; {len(STATES)}]; {len(NAMES)}] = [",
+        f"pub static ART: [[Art; {len(STATES)}]; {len(NAMES)}] = [",
     ]
     for name, row in zip(NAMES, metas):
         lines.append(f"    // {name}: {', '.join(STATES)}")
@@ -232,7 +285,7 @@ def build(src: Path) -> None:
     lines.append("];")
     (ROOT / "crates" / "client" / "src" / "hero_art.rs").write_text("\n".join(lines) + "\n", encoding="utf-8")
     kb = out_png.stat().st_size / 1024
-    print(f"{out_png.relative_to(ROOT)}: {sheet.shape[1]}x{sheet.shape[0]}, {kb:.0f} KB, scale {scale:.4f}")
+    print(f"{out_png}: {sheet.shape[1]}x{sheet.shape[0]}, {kb:.0f} KB, scale {scale:.4f}")
     for name, row, found in zip(NAMES, metas, rows):
         have = [s for s, _ in found]
         sizes = " ".join(f"{s}={row[STATES.index(s)]['tall'] * scale:.0f}" for s in have)

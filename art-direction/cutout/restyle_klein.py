@@ -1,5 +1,5 @@
 """Redraws Gemini's sheets in the game's first style with FLUX.2 klein 4B on the
-MSI laptop's ComfyUI: characters and bosses as the glossy 3D toys of the heroes,
+MSI laptop's ComfyUI: bosses as the glossy 3D toys of the heroes,
 bombs and planes as the 3D item icons, scenery as the flat ink-outlined vector
 blocks of the first maps. Each cell is redrawn on its own from Gemini's cell
 (pose, layout) and a style picture, then the cells go back into a sheet with the
@@ -71,18 +71,11 @@ LAKE = [
     THING.format(subject="a small blue dragonfly with four plain pale wings"),
 ]
 
+# The maps' bot heroes were here too, as vinyl toys; they looked like plastic next
+# to the first eight heroes and are drawn by klein_heroes.py now.
 # sheet: (picture under art-direction/, columns, rows, prompt, style picture, subject);
 # a list of prompts, one a cell, instead draws each cell from its words alone
 SHEETS = {
-    "tiger": ("beasts/gemini-tiger.webp", 3, 2, TOY, None, "tiger cub in a dark vest"),
-    "leopard": ("beasts/gemini-leopard.webp", 3, 2, TOY, None, "leopard cub with a red headband and a green shirt"),
-    "cow": ("beasts/gemini-cow.webp", 3, 2, TOY, None, "cow with a red neckerchief and a bell"),
-    "bear": ("beasts/gemini-bear.webp", 3, 2, TOY, None, "polar bear cub in an orange beanie and a blue puffer vest"),
-    "mouse": ("beasts/gemini-mouse.webp", 3, 2, TOY, None, "mouse aviator with goggles and a green jacket"),
-    "dragon": ("beasts/gemini-dragon.webp", 3, 2, TOY, None, "baby red dragon"),
-    "walrus": ("beasts/gemini-walrus.webp", 3, 2, TOY, None, "walrus sea captain in a red coat and a white cap"),
-    "duck": ("beasts/gemini-duck.webp", 3, 2, TOY, None, "mallard duck"),
-    "meerkat": ("beasts/gemini-meerkat.webp", 3, 2, TOY, None, "meerkat in a cowboy hat and a poncho"),
     "boss": ("boss/gemini-boss.webp", 3, 3, TOY, None, "giant turtle boss monster"),
     "crab": ("boss/gemini-crab.webp", 3, 3, TOY, None, "giant ice crab boss monster"),
     "leopard-boss": ("boss/gemini-leopard.webp", 3, 3, TOY, None, "big leopard boss monster"),
@@ -167,17 +160,13 @@ def pack_backdrops() -> None:
 # after the subject}}. Redraws with a note are seed 8 in PICKS.
 DIZZY = ", sitting on the floor and dizzy, with big black-and-white spiral swirl eyes,"
 NOTES = {
-    "beasts": {5: DIZZY},
     "boss": {5: DIZZY},
-    "mouse": {2: " with grey fur, seen from directly behind: its back, its tail and the back of its head, no face visible,"},
 }
 
 # seeds picked by eye for cells whose first render was off: {sheet: {cell: seed}}
-BEASTS = ("tiger", "leopard", "cow", "bear", "mouse", "dragon", "walrus", "duck", "meerkat")
 PICKS: dict[str, dict] = {
     # dizzy: seed 8 with the spiral eyes NOTES asks for
-    **{name: {5: 8} for name in BEASTS + ("boss", "crab", "leopard-boss")},
-    "mouse": {2: 9, 5: 8},
+    **{name: {5: 8} for name in ("boss", "crab", "leopard-boss")},
     # straight-sided tubs and crates; the lily pad and the rope of seed 7
     "lake": {0: 8, 1: 8, 2: 8, 3: 7, 4: 8, 5: 7, 6: 7, 7: 8, 8: 8},
 }

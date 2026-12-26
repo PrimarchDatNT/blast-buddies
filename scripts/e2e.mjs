@@ -166,7 +166,7 @@ const newPage = async (init = cuttable) => {
   await page.fill('#name', 'Tester');
   await page.click('#skins button:nth-child(3)');
   check(await page.evaluate(() => JSON.parse(localStorage.getItem('blast-buddies')).skin === 2), 'menu: the picked bomb is remembered');
-  check(await page.evaluate(async () => (await fetch('assets/beasts.webp')).headers.get('cache-control') === 'no-cache'), 'menu: the browser asks for new pictures after an update');
+  check(await page.evaluate(async () => (await fetch('assets/heroes.webp')).headers.get('cache-control') === 'no-cache'), 'menu: the browser asks for new pictures after an update');
   await page.click('#play-offline');
   await waitPlaying(page);
   const before = (await state(page)).players[0];

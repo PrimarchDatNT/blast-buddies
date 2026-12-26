@@ -291,4 +291,4 @@ No grid lines, no frames, no text, no letters, no numbers, no logos, no watermar
 
 ## Cắt ảnh
 
-`python3 art-direction/cutout/gemini_atlas.py boss bombs jungle lake desert beasts`, rồi `scripts/build-web.sh`.
+`python3 art-direction/cutout/gemini_atlas.py boss bombs jungle lake desert`, rồi `scripts/build-web.sh`. Chín nhân vật bot không cắt từ đây nữa: ảnh Gemini của chúng chỉ là gốc cho `cutout/klein_heroes.py`, và chúng nằm chung `web/assets/heroes.webp` với tám nhân vật chính.

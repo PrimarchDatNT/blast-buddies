@@ -19,7 +19,6 @@ use bb_sim::HEROES;
 use web_sys::{CanvasRenderingContext2d, HtmlImageElement};
 
 use crate::hero_art::{self, Art};
-use crate::sprites::{self, Sheet};
 use crate::style::{GOLD, INK, PAPER, circle, inked, oval, poly, rrect, star};
 
 type Ctx = CanvasRenderingContext2d;
@@ -34,28 +33,10 @@ pub fn set_art(img: HtmlImageElement) {
     ART.with(|a| *a.borrow_mut() = Some(img));
 }
 
-/// Top of the head in each picture of the maps' bot heroes, whose cells are
-/// drawn standing on their lower edge. gemini_atlas.py prints it.
-const BEAST_TOPS: [[f64; 6]; 9] = [
-    [54.0, 52.0, 55.0, 54.0, 51.0, 69.0],
-    [54.0, 51.0, 52.0, 56.0, 53.0, 70.0],
-    [54.0, 54.0, 56.0, 54.0, 52.0, 68.0],
-    [54.0, 55.0, 55.0, 53.0, 52.0, 65.0],
-    [54.0, 54.0, 50.0, 55.0, 50.0, 63.0],
-    [54.0, 58.0, 57.0, 56.0, 57.0, 71.0],
-    [54.0, 54.0, 58.0, 53.0, 53.0, 67.0],
-    [54.0, 54.0, 56.0, 57.0, 55.0, 70.0],
-    [54.0, 55.0, 51.0, 53.0, 52.0, 65.0],
-];
-
 /// The generated picture of a hero in `state`: its sheet and its place there.
 fn picture(hero: usize, state: usize) -> Option<(HtmlImageElement, Art)> {
-    if let Some(art) = hero_art::ART.get(hero) {
-        return ART.with(|a| a.borrow().clone()).map(|img| (img, art[state]));
-    }
-    let beast = hero - hero_art::ART.len();
-    let (img, x, y, side) = sprites::cell(Sheet::Beasts, beast * 6 + state, false)?;
-    Some((img, Art { x, y, w: side, h: side, ax: side / 2.0, ay: side - 2.0, top: BEAST_TOPS[beast][state] }))
+    let art = hero_art::ART.get(hero)?;
+    ART.with(|a| a.borrow().clone()).map(|img| (img, art[state]))
 }
 
 /// Scaling a big picture down looks soft with the default filter.
@@ -77,6 +58,21 @@ pub enum Arms {
     Side,
     Up,
     Forward,
+}
+
+/// A short action or a mood with a picture of its own.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Moment {
+    #[default]
+    None,
+    /// Just kicked a bomb the way it faces.
+    Kick,
+    /// Just threw a bomb with the glove.
+    Throw,
+    /// Shivering in a block of ice.
+    Frozen,
+    /// Its side lost the round.
+    Sad,
 }
 
 #[derive(Clone, Copy)]
@@ -101,11 +97,25 @@ pub struct Pose {
     pub squash: f64,
     /// Clock in ms, for idle motion.
     pub time: f64,
+    pub moment: Moment,
 }
 
 impl Default for Pose {
     fn default() -> Self {
-        Pose { back: false, side: false, flip: false, walk: None, arms: Arms::Side, eyes: Eyes::Open, blink: true, lift: 0.0, tilt: 0.0, squash: 1.0, time: 0.0 }
+        Pose {
+            back: false,
+            side: false,
+            flip: false,
+            walk: None,
+            arms: Arms::Side,
+            eyes: Eyes::Open,
+            blink: true,
+            lift: 0.0,
+            tilt: 0.0,
+            squash: 1.0,
+            time: 0.0,
+            moment: Moment::None,
+        }
     }
 }
 
@@ -502,12 +512,12 @@ pub fn draw_hero(ctx: &Ctx, hero: usize, x: f64, y: f64, k: f64, pose: &Pose) {
         7 => m.swing *= 0.6,
         _ => {}
     }
-    if let Some((img, art)) = picture(hero, art_state(pose)) {
+    if let Some((img, art)) = picture(hero, art_state(pose, hero)) {
         draw_art(ctx, &img, &art, (x, y), k, pose, &m);
         return;
     }
     let mut eyes = pose.eyes;
-    if pose.blink && eyes == Eyes::Open && (pose.time + hero as f64 * 911.0).rem_euclid(3400.0) < 130.0 {
+    if blinking(pose, hero) {
         eyes = Eyes::Shut;
     }
     ctx.save();
@@ -551,22 +561,57 @@ pub fn draw_hero(ctx: &Ctx, hero: usize, x: f64, y: f64, k: f64, pose: &Pose) {
     ctx.restore();
 }
 
+/// Whether open eyes are shut in a blink now: a moment every few seconds,
+/// at a different time for each hero.
+fn blinking(pose: &Pose, hero: usize) -> bool {
+    pose.blink && pose.eyes == Eyes::Open && (pose.time + hero as f64 * 911.0).rem_euclid(3400.0) < 130.0
+}
+
+/// The frames of a walk, a quarter of the cycle each: toward the camera and
+/// away, a step on each foot with the standing picture between; side on, the
+/// stride, the passing step, the other stride, the passing step again.
+const WALK_FRONT: [usize; 4] = [hero_art::WALK_FRONT_A, hero_art::FRONT, hero_art::WALK_FRONT_B, hero_art::FRONT];
+const WALK_BACK: [usize; 4] = [hero_art::WALK_BACK_A, hero_art::BACK, hero_art::WALK_BACK_B, hero_art::BACK];
+const WALK_SIDE: [usize; 4] = [hero_art::WALK_SIDE_A, hero_art::WALK_SIDE_B, hero_art::SIDE, hero_art::WALK_SIDE_B];
+
 /// Which of a hero's pictures shows `pose`.
-fn art_state(pose: &Pose) -> usize {
+fn art_state(pose: &Pose, hero: usize) -> usize {
+    match pose.moment {
+        Moment::Kick if pose.side => return hero_art::KICK_SIDE,
+        // kicking up or down: a foot lifted
+        Moment::Kick if pose.back => return hero_art::WALK_BACK_A,
+        Moment::Kick => return hero_art::WALK_FRONT_A,
+        Moment::Throw => return hero_art::THROW,
+        Moment::Frozen => return hero_art::FROZEN,
+        Moment::Sad => return hero_art::SAD,
+        Moment::None => {}
+    }
     match (pose.eyes, pose.arms) {
-        (Eyes::Dizzy | Eyes::Shut, _) => hero_art::DIZZY,
-        (Eyes::Wide, Arms::Up) => hero_art::TRAPPED,
-        (Eyes::Happy, Arms::Up) => hero_art::CHEER,
-        _ if pose.back => hero_art::BACK,
-        _ if pose.side => hero_art::SIDE,
-        _ => hero_art::FRONT,
+        (Eyes::Dizzy | Eyes::Shut, _) => return hero_art::DIZZY,
+        (Eyes::Wide, Arms::Up) => return hero_art::TRAPPED,
+        (Eyes::Happy, Arms::Up) => return hero_art::CHEER,
+        (_, Arms::Forward) => return hero_art::PLACE,
+        _ => {}
+    }
+    let frames = if pose.back {
+        WALK_BACK
+    } else if pose.side {
+        WALK_SIDE
+    } else {
+        WALK_FRONT
+    };
+    match pose.walk {
+        // each frame centred on its quarter: the strides on the footfalls,
+        // when the body is lowest
+        Some(p) => frames[(p * 4.0 + 0.5) as usize % 4],
+        None if frames == WALK_FRONT && blinking(pose, hero) => hero_art::BLINK,
+        None => frames[1 + pose.side as usize],
     }
 }
 
-/// Draws a hero's picture `a` from its sheet with its feet at (x, y). Each
-/// state is one still picture (the side view faces left and is mirrored for
-/// walking right), so walking shows as a hop, a squash at each footfall and
-/// a side-to-side waddle.
+/// Draws a hero's picture `a` from its sheet with its feet at (x, y). A walk
+/// is its frames, one after another, with the body rising on the passing
+/// steps, a little squash at each footfall and a slight sway.
 fn draw_art(ctx: &Ctx, img: &HtmlImageElement, a: &Art, (x, y): (f64, f64), k: f64, pose: &Pose, m: &Motion) {
     let s = hero_art::SCALE;
     ctx.save();
@@ -575,12 +620,14 @@ fn draw_art(ctx: &Ctx, img: &HtmlImageElement, a: &Art, (x, y): (f64, f64), k: f
         let _ = ctx.rotate(pose.tilt);
     }
     if m.walking {
-        let lean = if pose.side { -0.07 } else { 0.0 };
-        let _ = ctx.rotate(m.rock * 0.07 + lean);
+        let lean = if pose.side { -0.04 } else { 0.0 };
+        let _ = ctx.rotate(m.rock * 0.03 + lean);
     }
+    // the frames show the steps: only half the squash the still pictures had
+    let squash = m.squash * 0.5;
     let wide = 1.0 + (1.0 - pose.squash) * 0.7;
-    let sx = (1.0 + m.squash * 0.8) * wide * k;
-    let sy = (1.0 - m.squash) * pose.squash * k;
+    let sx = (1.0 + squash * 0.8) * wide * k;
+    let sy = (1.0 - squash) * pose.squash * k;
     let _ = ctx.scale(if pose.flip { -sx } else { sx }, sy);
     smooth(ctx, "high");
     let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
