@@ -46,7 +46,7 @@ pub const GAME_H: u32 = (HUD + 2.0 * MARGIN) as u32 + H as u32 * T as u32;
 /// Thickness of the slab the board sits on.
 const SLAB: f64 = 10.0;
 const WALL_H: f64 = 19.0;
-const CRATE_H: f64 = 15.0;
+pub(crate) const CRATE_H: f64 = 15.0;
 /// How far below a hero's centre its feet are drawn.
 const FEET: f64 = 2.0;
 /// Outline width of the scenery.
@@ -248,9 +248,6 @@ fn draw_on_floor(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile]) {
         draw_holes(ctx, &THEMES[kind], tiles);
     }
     draw_block_shadows(ctx, kind, tiles);
-    if kind == LAKE {
-        draw_lantern_light(ctx, tiles);
-    }
 }
 
 /// The lake's three crates, a third each: its two paper lanterns, and a mossy
@@ -263,24 +260,10 @@ fn lake_crate(c: usize) -> usize {
     LAKE_CRATES[cell_hash(c, 7) as usize % 3]
 }
 
-/// Most of the lake's crates are paper lanterns, lit at dusk: a pool of warm
-/// light on the raft and the water round the foot of each, added to what is
-/// there. It goes when the lantern breaks, as the floor is drawn again then.
-fn draw_lantern_light(ctx: &CanvasRenderingContext2d, tiles: &[Tile]) {
-    ctx.save();
-    let _ = ctx.set_global_composite_operation("lighter");
-    for c in (0..tiles.len()).filter(|&c| tiles[c] == Tile::Crate && lake_crate(c) != MOSSY) {
-        let (tx, ty) = cell_grid(c);
-        let (x, y) = pos(tx as f64 + 0.5, ty as f64 + 0.85);
-        let reach = T * 1.15;
-        let Ok(light) = ctx.create_radial_gradient(x, y, 0.0, x, y, reach) else { continue };
-        let _ = light.add_color_stop(0.0, "rgba(255,198,118,0.36)");
-        let _ = light.add_color_stop(0.45, "rgba(255,186,104,0.15)");
-        let _ = light.add_color_stop(1.0, "rgba(255,186,104,0)");
-        ctx.set_fill_style_canvas_gradient(&light);
-        ctx.fill_rect(x - reach, y - reach, 2.0 * reach, 2.0 * reach);
-    }
-    ctx.restore();
+/// The cells of the lake's lit paper lanterns: its crates but the mossy ones.
+/// Their light comes each frame, wavering (`ambient::lantern_light`).
+fn lanterns(tiles: &[Tile]) -> Vec<usize> {
+    (0..tiles.len()).filter(|&c| tiles[c] == Tile::Crate && lake_crate(c) != MOSSY).collect()
 }
 
 fn draw_block_shadows(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile]) {
@@ -534,8 +517,9 @@ const THEMES: [Theme; 7] = [
     // a raft of bamboo poles on a lake: the slab's front is water, and the walls
     // are holes in the raft down to it, emerald from light to deep
     Theme {
-        floor: ["#6c6536", "#645d31"],
-        seam: "#433c1b",
+        // the deep green of a jungle lagoon at night
+        floor: ["#3c4a37", "#374432"],
+        seam: "#24301f",
         side: "#168f77",
         wall: ["#a4f6de", "#52d8b8", "#1ca58c"],
         // white paper, warm light and dark wood: the shards of a lantern or a crate
@@ -1023,8 +1007,8 @@ fn draw_raft(ctx: &CanvasRenderingContext2d, th: &Theme) {
     let half = T / 2.0;
     for k in 0..2 * H {
         let y = OY + k as f64 * half;
-        rect(ctx, "rgba(255,250,215,0.17)", OX, y + 3.0, w, 3.0);
-        rect(ctx, "rgba(26,22,4,0.42)", OX, y + half - 3.0, w, 3.0);
+        rect(ctx, "rgba(200,255,220,0.11)", OX, y + 3.0, w, 3.0);
+        rect(ctx, "rgba(4,14,8,0.45)", OX, y + half - 3.0, w, 3.0);
         let mut x = 30.0 + (cell_hash(k as usize, 29) % 90) as f64;
         while x < w - 20.0 {
             rect(ctx, th.seam, OX + x, y + 2.5, 2.0, half - 5.0);
@@ -1062,10 +1046,10 @@ fn draw_moss(ctx: &CanvasRenderingContext2d, tiles: &[Tile]) {
             if k == 3 && r & 1 == 1 {
                 continue;
             }
-            blob(ctx, "rgba(70,112,40,0.92)", cx + dx * size, cy + dy * size, rx * size, ry * size);
+            blob(ctx, "rgba(88,138,50,0.95)", cx + dx * size, cy + dy * size, rx * size, ry * size);
         }
         for (dx, dy, rr) in [(-2.0, -1.0, 1.6), (3.0, -0.5, 1.3), (-6.0, 0.5, 1.1)] {
-            blob(ctx, "rgba(150,196,82,0.9)", cx + dx * size, cy + dy * size, rr * size, rr * size);
+            blob(ctx, "rgba(168,214,96,0.9)", cx + dx * size, cy + dy * size, rr * size, rr * size);
         }
     }
 }
@@ -1684,8 +1668,10 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     let teams = is_team_game(st);
     floor(ctx, layers.as_deref_mut(), kind, &st.tiles, zoom);
     begin(ctx, zoom);
+    let lit = if kind == LAKE { lanterns(&st.tiles) } else { Vec::new() };
     if kind == LAKE {
         ambient::water(ctx, &st.tiles, art(LAKE), v.time);
+        ambient::lantern_light(ctx, &lit, v.time);
     }
 
     for b in &st.bombs {
@@ -1835,6 +1821,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     }
     if kind == LAKE {
         ambient::shade(ctx);
+        ambient::lantern_glow(ctx, &lit, v.time);
         ambient::fireflies(ctx, &st.tiles, v.time);
     }
     // the HUD goes over bubbles and ghosts that rise past the top row

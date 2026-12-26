@@ -4,10 +4,13 @@
 //! drift over it and over the page round it. No beams of sunlight: the user took
 //! them out. The other maps have none yet. Nothing here touches the game.
 
-use bb_sim::{H, Tile, W};
-use web_sys::CanvasRenderingContext2d;
+use std::f64::consts::TAU;
 
-use crate::render::{GAME_H, GAME_W, HUD, OX, OY, T, cell_hash};
+use bb_sim::{H, Tile, W};
+use wasm_bindgen::JsCast;
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
+
+use crate::render::{CRATE_H, GAME_H, GAME_W, HUD, OX, OY, T, cell_hash};
 use crate::sprites::{self, Sheet};
 use crate::style::{circle, oval, star};
 
@@ -122,6 +125,81 @@ fn blob_at(ctx: &CanvasRenderingContext2d, x: f64, y: f64, heading: f64, ahead: 
     ctx.fill();
 }
 
+thread_local! {
+    /// A warm round glow, white-hot in its middle, drawn once: each lantern's
+    /// light is this, laid down at its own strength every frame, which is far
+    /// cheaper than a gradient of its own.
+    static GLOW: Option<HtmlCanvasElement> = glow_picture();
+}
+
+fn glow_picture() -> Option<HtmlCanvasElement> {
+    const SIDE: f64 = 128.0;
+    let canvas: HtmlCanvasElement = web_sys::window()?.document()?.create_element("canvas").ok()?.dyn_into().ok()?;
+    canvas.set_width(SIDE as u32);
+    canvas.set_height(SIDE as u32);
+    let ctx: CanvasRenderingContext2d = canvas.get_context("2d").ok()??.dyn_into().ok()?;
+    let r = SIDE / 2.0;
+    let g = ctx.create_radial_gradient(r, r, 0.0, r, r, r).ok()?;
+    let _ = g.add_color_stop(0.0, "rgba(255,206,130,1)");
+    let _ = g.add_color_stop(0.45, "rgba(255,186,104,0.42)");
+    let _ = g.add_color_stop(1.0, "rgba(255,186,104,0)");
+    ctx.set_fill_style_canvas_gradient(&g);
+    ctx.fill_rect(0.0, 0.0, SIDE, SIDE);
+    Some(canvas)
+}
+
+/// How bright the candle in the lantern of cell `c` burns at `t` seconds: about
+/// 1, wavering with a few quick waves of its own, and now and then dipping.
+fn candle(c: usize, t: f64) -> f64 {
+    let p = (cell_hash(c, 97) % 6283) as f64 / 1000.0;
+    let waver = 0.1 * (t * 7.1 + p).sin() + 0.07 * (t * 12.7 + 1.7 * p).sin() + 0.05 * (t * 21.3 + 2.9 * p).sin();
+    let dip = (0.5 + 0.5 * (t * 0.9 + p).sin()).powi(14) * 0.3;
+    (0.88 + waver - dip).clamp(0.4, 1.1)
+}
+
+/// `GLOW` round (`x`, `y`), `reach` wide each way, at `strength`, added to what is there.
+fn light(ctx: &CanvasRenderingContext2d, x: f64, y: f64, reach: f64, strength: f64) {
+    GLOW.with(|glow| {
+        if let Some(glow) = glow {
+            ctx.set_global_alpha(strength.clamp(0.0, 1.0));
+            let _ = ctx.draw_image_with_html_canvas_element_and_dw_and_dh(glow, x - reach, y - reach, 2.0 * reach, 2.0 * reach);
+        }
+    });
+}
+
+/// The pool of warm light each paper lantern (`lit`, its cells) throws on the
+/// raft and the water round its foot, wavering like candlelight. Under
+/// everything that stands, as the floor is.
+pub fn lantern_light(ctx: &CanvasRenderingContext2d, lit: &[usize], time: f64) {
+    ctx.save();
+    let _ = ctx.set_global_composite_operation("lighter");
+    for &c in lit {
+        let f = candle(c, time / 1000.0);
+        let (x, y) = foot(c);
+        light(ctx, x, y, T * 1.15 * (0.95 + 0.06 * f), 0.36 * f);
+    }
+    ctx.restore();
+}
+
+/// The lanterns themselves glowing: their paper front and top brighten and
+/// dim with the candle. Over everything, as light is.
+pub fn lantern_glow(ctx: &CanvasRenderingContext2d, lit: &[usize], time: f64) {
+    ctx.save();
+    let _ = ctx.set_global_composite_operation("lighter");
+    for &c in lit {
+        let f = candle(c, time / 1000.0);
+        let (x, y) = foot(c);
+        light(ctx, x, y - CRATE_H / 2.0 - 3.0, T * 0.5, 0.2 * f);
+        light(ctx, x, y - T * 0.35 - CRATE_H, T * 0.42, 0.14 * f);
+    }
+    ctx.restore();
+}
+
+/// Where a crate stands: the middle of its front's bottom edge.
+fn foot(c: usize) -> (f64, f64) {
+    (OX + ((c % W as usize) as f64 + 0.5) * T, OY + ((c / W as usize) as f64 + 0.88) * T)
+}
+
 /// Dusk at the edges: the board darkens toward its corners, so that the
 /// fireflies show on the raft as they do on the page. On the board
 /// only: past it, the canvas's edge would cut the page's picture with a line.
@@ -166,7 +244,7 @@ pub fn fireflies(ctx: &CanvasRenderingContext2d, tiles: &[Tile], time: f64) {
 /// Where firefly `i` is at `t` seconds, how bright, and its colour.
 fn firefly(i: usize, t: f64) -> (f64, f64, f64, &'static str) {
     let r = cell_hash(i, 71);
-    let p = (r >> 20) as f64 / 4096.0 * std::f64::consts::TAU;
+    let p = (r >> 20) as f64 / 4096.0 * TAU;
     let bx = (r % 1009) as f64 / 1009.0 * GAME_W as f64;
     let by = HUD + ((r >> 10) % 1013) as f64 / 1013.0 * (GAME_H as f64 - HUD);
     let x = bx + (t * 0.31 + p).sin() * 46.0 + (t * 0.17 + 2.0 * p).sin() * 30.0;
