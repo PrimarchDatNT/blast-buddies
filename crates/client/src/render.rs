@@ -505,15 +505,22 @@ const THEMES: [Theme; 7] = [
     },
 ];
 const MEADOW: usize = bb_sim::maps::MEADOW as usize;
+const FROST: usize = bb_sim::maps::FROST as usize;
+const WORKSHOP: usize = bb_sim::maps::WORKSHOP as usize;
+const LAVA: usize = bb_sim::maps::LAVA as usize;
 const JUNGLE: usize = bb_sim::maps::JUNGLE as usize;
 const LAKE: usize = bb_sim::maps::LAKE as usize;
 const DESERT: usize = bb_sim::maps::DESERT as usize;
 
-/// The generated blocks and floor things of a theme that has them. All such
-/// sheets are alike: three walls, two crates, then four things on the floor.
+/// The generated blocks and floor things of a theme: every theme has them now.
+/// All such sheets are alike: three walls, two crates, then four things on the
+/// floor.
 fn tile_sheet(kind: usize) -> Option<Sheet> {
     match kind {
         MEADOW => Some(Sheet::Meadow),
+        FROST => Some(Sheet::Frost),
+        WORKSHOP => Some(Sheet::Workshop),
+        LAVA => Some(Sheet::Lava),
         JUNGLE => Some(Sheet::Jungle),
         LAKE => Some(Sheet::Lake),
         DESERT => Some(Sheet::Desert),
@@ -531,11 +538,16 @@ const ART_FLOOR: usize = 5;
 
 /// Which of the four floor things are strewn about. Not the lake's red and
 /// white float, which at a glance passes for a bomb or a power-up, nor the
-/// desert's little cactus, which looks like the walls' and yet is walked over.
+/// desert's little cactus, which looks like the walls' and yet is walked over;
+/// nor the frost's ice crystal and the volcano's crystal and ember, which pass
+/// for a gem to pick up or for fire, nor the frost's round heap of snow, a white
+/// disc like a ball or a hole.
 fn floor_things(kind: usize) -> &'static [usize] {
     match kind {
         LAKE => &[0, 1, 3],
         DESERT => &[1, 2, 3],
+        FROST => &[1, 2],
+        LAVA => &[1, 2],
         _ => &[0, 1, 2, 3],
     }
 }
@@ -2462,11 +2474,12 @@ pub fn draw_bomb_portrait(ctx: &CanvasRenderingContext2d, skin: usize, size: f64
 const BEAST_CELL: (f64, f64) = (135.0, 80.0);
 const BOSS_ROW: f64 = 165.0;
 const BEAST_COLUMNS: [&str; 8] = ["trước", "bước", "nghiêng", "bước", "sau", "trúng đòn", "tan 30%", "tan 70%"];
-const BOSS_COLUMNS: [[&str; 8]; 4] = [
+const BOSS_COLUMNS: [[&str; 8]; 5] = [
     ["trước", "bước", "nghiêng", "sau", "dậm (gồng)", "phun bom", "xoay mai", "gầm"],
     ["đang rơi", "choáng", "trúng đòn", "giận", "chết 25%", "chết 55%", "chết 80%", ""],
     ["gồng băng", "phóng băng", "rình", "rình phải", "lấy đà", "bay", "bay phải", "sắp đáp"],
     ["đào xuống", "dưới đất", "trồi lên", "vừa trồi", "tích điện", "phồng má", "phun nước", "quẫy cát"],
+    ["bước 1", "bước 2", "sải", "đổi chân", "đi lên 1", "đi lên 2", "dậm chạm đất", "trúng bom"],
 ];
 const BEAST_KINDS: [Kind; 5] = [Kind::Slime, Kind::Shroom, Kind::Bee, Kind::Beetle, Kind::Twister];
 /// Size of the monster sheet in CSS pixels.
@@ -2575,6 +2588,13 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
                     m.act = Act::Spray { t: SPRAY_CHARGE + 4, dir: Dir::Left };
                 }
                 (3, 7) => m.act = Act::Swirl(30),
+                (4, 0..=5) => {
+                    m.moving = true;
+                    m.walk = [0, 12, 0, 6, 0, 12][col];
+                    m.facing = [Dir::Down, Dir::Down, Dir::Left, Dir::Left, Dir::Up, Dir::Up][col];
+                }
+                (4, 6) => m.act = Act::Stomp(4),
+                (4, 7) => m.hurt = bb_sim::monsters::BOSS_HURT_TICKS - 4,
                 _ => {}
             }
             blob(ctx, SHADOW, x, y - 18.0, 54.0, 18.0);

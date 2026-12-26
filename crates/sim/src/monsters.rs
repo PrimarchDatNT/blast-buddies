@@ -159,7 +159,7 @@ pub const DAZED_TICKS: u16 = 100;
 /// Ticks between clearing the first monsters and the boss landing.
 pub const WAVE_GAP: u16 = 150;
 const HURT_TICKS: u16 = 45;
-const BOSS_HURT_TICKS: u16 = 36;
+pub const BOSS_HURT_TICKS: u16 = 36;
 /// Ticks between the boss's attacks, and once it is down to a third.
 const ATTACK_GAP: u16 = 210;
 const ANGRY_ATTACK_GAP: u16 = 140;

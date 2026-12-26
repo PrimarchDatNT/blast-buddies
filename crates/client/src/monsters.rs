@@ -10,7 +10,7 @@
 use std::f64::consts::{PI, TAU};
 
 use bb_sim::monsters::{
-    BOSS_DYING_TICKS, CROUCH_TICKS, DAZED_TICKS, DIG_TICKS, DYING_TICKS, ERUPT_TICKS, FROST_CHARGE, LAND_TICKS, LEAP_TICKS, RISE_TICKS,
+    BOSS_DYING_TICKS, BOSS_HURT_TICKS, CROUCH_TICKS, DAZED_TICKS, DIG_TICKS, DYING_TICKS, ERUPT_TICKS, FROST_CHARGE, LAND_TICKS, LEAP_TICKS, RISE_TICKS,
     ROAR_TICKS, SPIN_TICKS, SPRAY_CHARGE, STOMP_TICKS, SWIRL_TICKS, ZAP_CHARGE,
 };
 use bb_sim::{Act, Dir, Kind, Monster};
@@ -481,9 +481,9 @@ pub struct Boss {
     pub name: &'static str,
     kind: bb_sim::Boss,
     sheet: Sheet,
-    /// The smoking hole on its back in each cell of the sheet: px right of the
-    /// middle and above the feet. None where it is out of sight, cold or behind
-    /// the dizzy stars.
+    /// The smoking hole on its back in each of the first nine cells of the
+    /// sheet: px right of the middle and above the feet. None where it is out of
+    /// sight, cold or behind the dizzy stars. The steps share their pose's.
     vents: [Option<(f64, f64)>; 9],
     /// Colours of what the hole spits before a throw, and of its smoke.
     spatter: &'static str,
@@ -689,6 +689,32 @@ const DAZED: usize = 5;
 const SHUT: usize = 6;
 const SHUT_TURNED: usize = 7;
 const BEATEN: usize = 8;
+/// The pixel art sheets' frames after the nine poses: two steps each way it
+/// walks, the stomp landing and a flinch.
+const WALK_FRONT_A: usize = 9;
+const WALK_FRONT_B: usize = 10;
+const WALK_SIDE_A: usize = 11;
+const WALK_SIDE_B: usize = 12;
+const WALK_BACK_A: usize = 13;
+const WALK_BACK_B: usize = 14;
+const IMPACT: usize = 15;
+const HURT: usize = 16;
+/// Last ticks of a stomp shown landing, and first ticks of the flash after a
+/// hit shown flinching.
+const IMPACT_TICKS: u16 = 10;
+const HURT_SHOWN: u16 = 16;
+
+/// The pose a frame of the pixel art sheets stands in for, on an older sheet
+/// without it.
+fn pose_of(cell: usize) -> usize {
+    match cell {
+        WALK_FRONT_A | WALK_FRONT_B | HURT => FRONT,
+        WALK_SIDE_A | WALK_SIDE_B => SIDE,
+        WALK_BACK_A | WALK_BACK_B => BACK,
+        IMPACT => REAR,
+        _ => cell,
+    }
+}
 /// The leopard has no shell: its crouch and its leap, seen from the side
 /// facing left, sit in the shell's cells.
 const CROUCH: usize = SHUT;
@@ -760,20 +786,33 @@ fn boss_art(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, p: &BossPose, pale: bo
         if quarter % 2 == 0 { SHUT } else { SHUT_TURNED }
     } else if matches!(m.act, Act::Pounce { .. }) {
         if m.airborne() { LEAP } else { CROUCH }
+    } else if matches!(m.act, Act::Stomp(left) if left <= IMPACT_TICKS) {
+        IMPACT
     } else if matches!(m.act, Act::Stomp(_)) || matches!(m.act, Act::Frost { t, .. } if t < FROST_ROAR) {
         REAR
     } else if matches!(m.act, Act::Roar(_) | Act::Frost { .. }) {
         ROAR
-    } else if f.back {
-        BACK
-    } else if f.side {
-        SIDE
+    } else if m.act == Act::Roam && m.hurt + HURT_SHOWN > BOSS_HURT_TICKS {
+        HURT
     } else {
-        FRONT
+        // walking: a step on each foot with its standing pose between; side on,
+        // the stride, the passing step, the pose, the passing step
+        let frames = if f.back {
+            [WALK_BACK_A, BACK, WALK_BACK_B, BACK]
+        } else if f.side {
+            [WALK_SIDE_A, WALK_SIDE_B, SIDE, WALK_SIDE_B]
+        } else {
+            [WALK_FRONT_A, FRONT, WALK_FRONT_B, FRONT]
+        };
+        if f.moving { frames[(f.phase * 4.0 + 0.5) as usize % 4] } else { frames[1 + f.side as usize] }
     };
-    // a heavy waddle, or slow breathing
+    let cell = if sprites::cell(look.sheet, cell, false).is_some() { cell } else { pose_of(cell) };
+    let pose = pose_of(cell);
+    // a heavy waddle, or slow breathing; the steps show the walk, so less of it
     let step = (f.phase * TAU).sin();
-    let (tilt, squash) = match cell {
+    let walk_frames = cell != pose;
+    let (tilt, squash) = match pose {
+        FRONT | SIDE | BACK if f.moving && walk_frames => (step * 0.015, 1.0 - step.abs() * 0.015),
         FRONT | SIDE | BACK if f.moving => (step * 0.045, 1.0 - step.abs() * 0.03),
         FRONT | SIDE | BACK | ROAR => (0.0, 1.0 + (t * 2.2).sin() * 0.012),
         _ => (0.0, 1.0),
@@ -791,7 +830,7 @@ fn boss_art(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, p: &BossPose, pale: bo
     let _ = c.rotate(tilt);
     let _ = c.scale(if mirror { -1.0 } else { 1.0 }, squash);
     sprites::draw(c, look.sheet, cell, pale, (-BOSS_SIZE / 2.0, -BOSS_SIZE, BOSS_SIZE, BOSS_SIZE));
-    if let Some((cx, up)) = look.vents[cell] {
+    if let Some((cx, up)) = look.vents.get(pose).copied().flatten() {
         vent(c, look, p, cx, -up, t);
     }
     c.restore();
@@ -815,7 +854,8 @@ fn boss(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, x: f64, y: f64, time: f64)
     let p = boss_pose(m, look, time);
     if m.underground() && !bursting(look, m.act) {
         let grow = match m.act {
-            Act::Rise { t, .. } => 1.0 + (1.0 - (t - BURST_TICKS) as f64 / (RISE_TICKS - BURST_TICKS) as f64) * 0.45,
+            // (a boss other than the mole never rises, but the monster sheet shows it)
+            Act::Rise { t, .. } => 1.0 + (1.0 - t.saturating_sub(BURST_TICKS) as f64 / (RISE_TICKS - BURST_TICKS) as f64) * 0.45,
             _ => 1.0,
         };
         return mound(c, x + p.shake, y - 22.0, 36.0 * grow, f.t, f.moving);

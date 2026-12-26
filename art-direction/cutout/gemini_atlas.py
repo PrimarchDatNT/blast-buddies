@@ -1,6 +1,6 @@
 """Cuts Gemini's sheets out and packs them for the game.
 
-    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle lake desert meadow backdrops]
+    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle lake desert meadow frost workshop lava backdrops]
 
 Needs numpy and Pillow, any OS. Reads art-direction/<planes|boss|bombs|jungle|lake|desert>/:
 sheets drawn by Gemini (prompts in PROMPTS-PLANES.md and PROMPTS-BOSS.md), a grid
@@ -186,7 +186,12 @@ def boss() -> None:
     # the last four never had a Gemini sheet: klein_boss.py draws them, and cut()
     # takes its klein-<name>.webp in place of the gemini- one
     for name, spill in (("boss", 0), ("crab", 0), ("leopard", 0.1), ("mole", 0), ("beetle", 0), ("hippo", 0), ("scorpion", 0)):
-        poses = [cut(ART / "boss" / f"gemini-{name}.webp", n, 3, 3, spill) for n in range(9)]
+        # the pixel art redraw, with eight more frames (klein_boss_pixel.py), when there is one
+        pixel = ART / "boss" / f"pixel-{name}.webp"
+        if pixel.exists():
+            poses = [cut(pixel, n, 6, 3, spill) for n in range(17)]
+        else:
+            poses = [cut(ART / "boss" / f"gemini-{name}.webp", n, 3, 3, spill) for n in range(9)]
         k = (320 - 4) / max(max(p.size) for p in poses)
         pack(name, [place(p, 320, k, True) for p in poses], ((255, 255, 255), 0.75))
 
@@ -225,6 +230,7 @@ if __name__ == "__main__":
               # the lake's blocks stand low in their cells, and frames and handles stick out of them
               "jungle": partial(tiles, "jungle"), "lake": partial(tiles, "lake", 0.7, 0.1), "desert": partial(tiles, "desert", 0.7, 0.1),
               # klein-meadow.webp only: no Gemini picture of the meadow
-              "meadow": partial(tiles, "meadow", 0.7, 0.1)}
+              "meadow": partial(tiles, "meadow", 0.7, 0.1), "frost": partial(tiles, "frost", 0.7, 0.1),
+              "workshop": partial(tiles, "workshop", 0.7, 0.1), "lava": partial(tiles, "lava", 0.7, 0.1)}
     for name in sys.argv[1:] or sheets:
         sheets[name]()

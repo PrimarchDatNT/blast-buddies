@@ -33,10 +33,14 @@ pub enum Sheet {
     Beetle,
     Hippo,
     Scorpion,
+    /// The frost, the workshop and the volcano, laid out like the jungle.
+    Frost,
+    Workshop,
+    Lava,
 }
 
 /// File name and cell side in pixels, in the order of `Sheet`.
-const SHEETS: [(&str, f64); 13] = [
+const SHEETS: [(&str, f64); 16] = [
     ("planes", 256.0),
     ("boss", 320.0),
     ("crab", 320.0),
@@ -50,6 +54,9 @@ const SHEETS: [(&str, f64); 13] = [
     ("beetle", 320.0),
     ("hippo", 320.0),
     ("scorpion", 320.0),
+    ("frost", 160.0),
+    ("workshop", 160.0),
+    ("lava", 160.0),
 ];
 /// Pixels between cells and around the sheet.
 const GAP: f64 = 4.0;
@@ -110,7 +117,7 @@ mod tests {
     #[test]
     fn each_sheet_has_its_own_file() {
         use Sheet::*;
-        let all = [Planes, Boss, Crab, Leopard, Bombs, Jungle, Lake, Desert, Meadow, Mole, Beetle, Hippo, Scorpion];
+        let all = [Planes, Boss, Crab, Leopard, Bombs, Jungle, Lake, Desert, Meadow, Mole, Beetle, Hippo, Scorpion, Frost, Workshop, Lava];
         assert_eq!(all.len(), SHEETS.len());
         for (k, sheet) in all.into_iter().enumerate() {
             assert_eq!(sheet as usize, k);

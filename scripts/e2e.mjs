@@ -237,10 +237,12 @@ const newPage = async (init = cuttable) => {
       app.frame(t);
       return c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
     };
+    // strokes and pictures: every map's walls and crates are pictures now
     const proto = CanvasRenderingContext2D.prototype;
-    const { stroke } = proto;
+    const { stroke, drawImage } = proto;
     let strokes = 0;
     proto.stroke = function (...a) { strokes++; return stroke.apply(this, a); };
+    proto.drawImage = function (...a) { strokes++; return drawImage.apply(this, a); };
     app.frame(t);
     const saved = pixels();
     const drawn = strokes / 2;
@@ -250,6 +252,7 @@ const newPage = async (init = cuttable) => {
     c.width = width;
     const fresh = pixels();
     proto.stroke = stroke;
+    proto.drawImage = drawImage;
     const anew = strokes - 2 * drawn;
     // what a crash of the browser's graphics process does to a canvas
     for (const h of window.canvases) {
@@ -262,7 +265,7 @@ const newPage = async (init = cuttable) => {
   });
   check(r.off === 0, `scenery: the saved walls and crates look like freshly drawn ones (${r.off} values off)`);
   check(r.lost === 0, `scenery: it comes back after the browser wiped its canvases (${r.lost} values off)`);
-  check(r.drawn < r.anew / 4, `scenery: standing walls and crates are not drawn again (${r.drawn} strokes, ${r.anew} for two fresh drawings)`);
+  check(r.drawn < r.anew / 4, `scenery: standing walls and crates are not drawn again (${r.drawn} strokes and pictures, ${r.anew} for two fresh drawings)`);
   await page.context().close();
 }
 
