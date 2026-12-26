@@ -103,6 +103,17 @@ GOLD: dict[str, dict[int, tuple[int, int, int]]] = {"workshop": {3: (214, 158, 3
 TRIM: dict[str, set[int]] = {}
 # blocks lit from inside (the lake's paper lanterns): their front is not in shade
 LIT = {"lake": {3, 4}}
+# a third crate, in a floor thing's cell that the theme never strews (render.rs
+# `floor_things`): the lake's mossy wooden crates, among its two paper lanterns
+EXTRA: dict[str, dict[int, tuple[str, str]]] = {
+    "lake": {7: ("weathered grey-brown wooden planks with soft green moss patches on them",
+                 "weathered grey-brown wooden planks with a little green moss along the bottom edge")},
+}
+
+
+def spec(theme: str, n: int) -> str | tuple[str, str]:
+    """What cell `n` of a theme's sheet is: words for a picture on its own, or (top, front)."""
+    return EXTRA.get(theme, {}).get(n) or FACES[theme][0][n]
 INK = (42, 37, 33, 255)
 W = 480  # a top face's side when put together
 SIDE = 720  # a cell of the sheet
@@ -119,7 +130,7 @@ def faces(theme: str) -> list[tuple[str, str, int | tuple[int, int]]]:
     """Every picture klein draws for a theme: name, prompt, size."""
     blocks, things = FACES[theme]
     out = []
-    for n, block in enumerate(blocks):
+    for n, block in [*enumerate(blocks), *EXTRA.get(theme, {}).items()]:
         if isinstance(block, str):
             out.append((f"{n}_lone", LILY.format(subject=block), 640))
             continue
@@ -164,14 +175,14 @@ TONE = {"workshop": 0.88}  # klein's orange crates glare next to the grey
 
 
 def build_block(theme: str, n: int) -> Image.Image:
-    if isinstance(FACES[theme][0][n], str):
+    if isinstance(spec(theme, n), str):
         return lone_picture(picked(theme, f"{n}_lone"))
     fh = front_height(n)
     top = Image.open(picked(theme, f"{n}_top")).convert("RGB")
     if n in TRIM.get(theme, ()):
         top = trim(top)
     top = top.resize((W, W), Image.Resampling.LANCZOS)
-    if FACES[theme][0][n][1] == HAZARD:
+    if spec(theme, n)[1] == HAZARD:
         # klein's black iron is all but flat black: lifted, its bolts show
         top = ImageEnhance.Brightness(top).enhance(1.7)
         front = hazard(W, fh)
@@ -231,11 +242,13 @@ def compose(top: Image.Image, front: Image.Image, shade: float = 0.82) -> Image.
 
 def pack(theme: str) -> None:
     cells = [build_block(theme, n) for n in range(5)]
-    if FACES[theme][1] is None:
-        old = ART / theme / f"klein-{theme}.webp"
-        cells += [fit(cut(old, n, 3, 3, 0.1), 640) for n in range(5, 9)]
-    else:
-        cells += [Image.fromarray(key_out(np.asarray(on_magenta(picked(theme, f"{n}_thing"), 640)))) for n in range(5, 9)]
+    for n in range(5, 9):
+        if n in EXTRA.get(theme, {}):
+            cells.append(build_block(theme, n))
+        elif FACES[theme][1] is None:
+            cells.append(fit(cut(ART / theme / f"klein-{theme}.webp", n, 3, 3, 0.1), 640))
+        else:
+            cells.append(Image.fromarray(key_out(np.asarray(on_magenta(picked(theme, f"{n}_thing"), 640)))))
     sheet = Image.new("RGBA", (3 * SIDE, 3 * SIDE))
     for n, c in enumerate(cells):
         sheet.paste(c, (n % 3 * SIDE + (SIDE - c.width) // 2, n // 3 * SIDE + (SIDE - c.height) // 2))

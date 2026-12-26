@@ -206,12 +206,12 @@ def bombs() -> None:
     pack("bombs", [fit(cut(ART / "bombs" / "gemini-bombs.webp", n, 3, 2), 128, True) for n in range(6)], ((255, 40, 30), 0.6))
 
 
-def tiles(theme: str, body: float = 0.8, spill: float = 0, lone: tuple[int, ...] = ()) -> None:
+def tiles(theme: str, body: float = 0.8, spill: float = 0, lone: tuple[int, ...] = (), extra: tuple[int, ...] = ()) -> None:
     """A map's scenery: five blocks (three walls, two crates), then four floor things.
-    The cells in `lone` are pictures on their own, fitted like the floor things."""
-    things = [cut(ART / theme / f"gemini-{theme}.webp", n, 3, 3, spill) for n in range(9)]
-    pack(theme, [fit(b, 160) if n in lone else block(b, 160, body) for n, b in enumerate(things[:5])]
-         + [fit(p, 160) for p in things[5:]], None)
+    The cells in `lone` are pictures on their own, fitted like the floor things; those
+    in `extra`, among the floor things, are blocks (faces.py EXTRA)."""
+    cells = [cut(ART / theme / f"gemini-{theme}.webp", n, 3, 3, spill) for n in range(9)]
+    pack(theme, [fit(c, 160) if n in lone or (n >= 5 and n not in extra) else block(c, 160, body) for n, c in enumerate(cells)], None)
 
 
 def backdrops() -> None:
@@ -235,7 +235,7 @@ if __name__ == "__main__":
     # the maps' bot heroes are in the heroes' sheet now (klein_heroes.py, hero_atlas.py)
     sheets = {"planes": planes, "boss": boss, "bombs": bombs, "backdrops": backdrops,
               # the lake's blocks stand low in their cells, and frames and handles stick out of them
-              "jungle": partial(tiles, "jungle"), "lake": partial(tiles, "lake", 0.7, 0.1, (0, 1, 2)), "desert": partial(tiles, "desert", 0.7, 0.1),
+              "jungle": partial(tiles, "jungle"), "lake": partial(tiles, "lake", 0.7, 0.1, (0, 1, 2), (7,)), "desert": partial(tiles, "desert", 0.7, 0.1),
               # klein-meadow.webp only: no Gemini picture of the meadow
               "meadow": partial(tiles, "meadow", 0.7, 0.1), "frost": partial(tiles, "frost", 0.7, 0.1),
               "workshop": partial(tiles, "workshop", 0.7, 0.1), "lava": partial(tiles, "lava", 0.7, 0.1)}
