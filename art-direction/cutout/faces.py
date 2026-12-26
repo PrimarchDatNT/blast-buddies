@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 from gemini_atlas import cut, fit, key_out
-from PIL import Image, ImageDraw, ImageEnhance
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 from restyle_klein import ART, BUILD, THING, klein, on_magenta
 
 TEX = ("A flat square game texture: {what}, seen perfectly straight on with no perspective, filling the whole picture edge "
@@ -32,9 +32,16 @@ FRONT = ("A flat wide game texture: {what}, seen perfectly straight on with no p
          "edge to edge, no background, no frame round it. Cartoon game art: bold simple shapes, thick dark ink lines on "
          "the details, soft cel shading, bright clean colours, almost no fine detail.")
 HAZARD = "hazard"  # a front painted here: yellow and black stripes
+# what floats in the lake's holes, drawn on its own: no white sticker rim, no water. On
+# navy, not magenta: pink petals went with the magenta, and klein let it show through
+# the leaves. One piece, as gemini_atlas keeps only the middle one.
+LILY = ("Seen from directly above, centred: {subject}, all in one piece, floating flat. Flat vector cartoon: flat solid "
+        "colours, a thick dark ink outline, simple bold shapes, almost no detail, no texture, no white border round it, "
+        "no water drawn. Plain flat dark navy blue background.")
 
 # theme: five (top, front) blocks, three walls then two crates, and four floor things,
-# or None to keep those of the theme's klein sheet.
+# or None to keep those of the theme's klein sheet. A wall given as words alone is no
+# block but a picture on its own (LILY): the game paints the wall round it.
 # The workshop's floor is grey concrete: its walls are black iron pillars striped
 # yellow and black and, a third of them, grey electric cabinets, which nothing breaks,
 # and its crates are dark yellow wooden crates and orange boxes, so the two never pass
@@ -57,18 +64,14 @@ FACES = {
          # not an oil stain: a dark disc passes for a hole or a bomb
          "a single small steel screw lying on its side"],
     ),
-    # a bamboo raft (painted by render.rs) with ponds of lotus and water lilies in
-    # stone rims that nothing crosses, reed bundles and bamboo baskets to break
+    # a bamboo raft (painted by render.rs) with holes in it that nothing crosses: under
+    # them emerald water, painted too, with these water lilies on it; reed bundles
+    # and bamboo baskets to break
     "lake": (
-        [(("light blue pond water inside a thick grey stone rim round all four edges, with one big round green lotus leaf "
-          "and one pink lotus flower on the water"),
-          "grey stone blocks with a thin strip of green moss along the top edge"),
-         (("light blue pond water inside a thick grey stone rim round all four edges, with two round green water lily pads "
-          "with a notch and one white water lily on the water"),
-          "grey stone blocks with a thin strip of green moss along the top edge"),
-         (("light blue pond water inside a thick grey stone rim round all four edges, with one big round green lotus leaf "
-          "and one green lotus seed pod on the water"),
-          "grey stone blocks with a thin strip of green moss along the top edge"),
+        ["two overlapping round green water lily pads with a notch, and one pink water lily flower sitting on them",
+         "one big round green water lily pad with a notch and one white water lily flower",
+         ("three overlapping small round green water lily pads with a notch in a little cluster, and one small closed "
+         "pink bud"),
          (("dry golden-brown reed stems packed tightly side by side with no gaps between them, tied with two brown rope "
           "bands across them"),
           "the cut ends of dry golden-brown reed stems packed tight, rows of small circles, with a brown rope band"),
@@ -93,8 +96,8 @@ FACES = {
 PICKS: dict[str, dict[str, int]] = {}
 # klein's yellows run from lemon to ochre: these blocks' yellow is brought to this one
 GOLD: dict[str, dict[int, tuple[int, int, int]]] = {"workshop": {3: (214, 158, 34)}}
-# tops that klein draws in a rim with white left round it (the lake's ponds): cut to the rim
-TRIM = {"lake": {0, 1, 2}}
+# tops that klein draws in a rim with white left round it: cut to the rim
+TRIM: dict[str, set[int]] = {}
 INK = (42, 37, 33, 255)
 W = 480  # a top face's side when put together
 SIDE = 720  # a cell of the sheet
@@ -111,7 +114,11 @@ def faces(theme: str) -> list[tuple[str, str, int | tuple[int, int]]]:
     """Every picture klein draws for a theme: name, prompt, size."""
     blocks, things = FACES[theme]
     out = []
-    for n, (top, front) in enumerate(blocks):
+    for n, block in enumerate(blocks):
+        if isinstance(block, str):
+            out.append((f"{n}_lone", LILY.format(subject=block), 640))
+            continue
+        top, front = block
         out.append((f"{n}_top", TEX.format(what=top), 640))
         if front != HAZARD:
             out.append((f"{n}_front", FRONT.format(what=front), (1024, 416)))
@@ -152,6 +159,8 @@ TONE = {"workshop": 0.88}  # klein's orange crates glare next to the grey
 
 
 def build_block(theme: str, n: int) -> Image.Image:
+    if isinstance(FACES[theme][0][n], str):
+        return lone_picture(picked(theme, f"{n}_lone"))
     fh = front_height(n)
     top = Image.open(picked(theme, f"{n}_top")).convert("RGB")
     if n in TRIM.get(theme, ()):
@@ -168,6 +177,15 @@ def build_block(theme: str, n: int) -> Image.Image:
         if gold := GOLD.get(theme, {}).get(n):
             top, front = to_gold(top, front, gold)
     return compose(top, front)
+
+
+def lone_picture(path: Path) -> Image.Image:
+    """Cut out by macOS Vision's mask, not keyed."""
+    from hero_atlas import foreground_mask
+
+    rgb = np.asarray(Image.open(path).convert("RGB"))
+    alpha = np.asarray(Image.fromarray(foreground_mask(path)).filter(ImageFilter.MinFilter(3)))
+    return Image.fromarray(np.dstack([rgb, alpha])).resize((640, 640), Image.Resampling.LANCZOS)
 
 
 def trim(img: Image.Image) -> Image.Image:

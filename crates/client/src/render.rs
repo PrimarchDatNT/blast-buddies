@@ -185,7 +185,7 @@ impl Layers {
             self.floor.reset(w, h);
             self.ground.paint(&self.floor.ctx, 0.0, 1.0);
             begin(&self.floor.ctx, zoom);
-            draw_block_shadows(&self.floor.ctx, tiles);
+            draw_on_floor(&self.floor.ctx, kind, tiles);
             self.floor_key = Some((kind, w, h, tiles.to_vec()));
         }
         self.floor.paint(ctx, 0.0, 1.0);
@@ -235,16 +235,26 @@ fn floor(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usiz
         Some(l) => l.paint_floor(ctx, kind, tiles, zoom),
         None => {
             draw_ground(ctx, kind, zoom);
-            draw_block_shadows(ctx, tiles);
+            draw_on_floor(ctx, kind, tiles);
         }
     }
 }
 
-fn draw_block_shadows(ctx: &CanvasRenderingContext2d, tiles: &[Tile]) {
+/// What lies in the floor itself: the lake's holes, then the shadows of the blocks.
+fn draw_on_floor(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile]) {
+    if kind == LAKE {
+        draw_holes(ctx, &THEMES[kind], tiles);
+    }
+    draw_block_shadows(ctx, kind, tiles);
+}
+
+fn draw_block_shadows(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile]) {
     ctx.begin_path();
     for (c, tile) in tiles.iter().enumerate() {
         let (tx, ty) = cell_grid(c);
         let (m, reach) = match tile {
+            // a hole casts none
+            Tile::Wall if kind == LAKE => continue,
             Tile::Wall => (0.02, 0.3),
             Tile::Crate => (0.1, 0.24),
             Tile::Floor => continue,
@@ -486,12 +496,13 @@ const THEMES: [Theme; 7] = [
         trim: "#7a4a1c",
         decor: "#3f7d2f",
     },
-    // a raft of bamboo poles on a lake: the slab's front is water
+    // a raft of bamboo poles on a lake: the slab's front is water, and the walls
+    // are holes in the raft down to it, emerald from light to deep
     Theme {
         floor: ["#dcd58e", "#d2ca80"],
         seam: "#9e9748",
-        side: "#3f8ea6",
-        wall: ["#6cc0c4", "#3f95a6", "#3f8a3c"],
+        side: "#168f77",
+        wall: ["#66ddb6", "#22ab8b", "#0e7766"],
         crate_: ["#e0a458", "#bd7f38", "#8a5a26"],
         trim: "#6e4519",
         decor: "#7a6038",
@@ -985,6 +996,96 @@ fn draw_raft(ctx: &CanvasRenderingContext2d, th: &Theme) {
     }
 }
 
+/// The lake's walls: holes in the raft down to the water, one pool where holes
+/// meet. The water is one lake under the whole board, light at its top left and
+/// deep at its bottom right (`th.wall`); along a hole's far edge shows the side of
+/// the raft's last pole, under every edge the raft's shadow, and on the water,
+/// in most holes, a water lily (the theme's wall pictures).
+fn draw_holes(ctx: &CanvasRenderingContext2d, th: &Theme, tiles: &[Tile]) {
+    let hole = |tx: i32, ty: i32| (0..W).contains(&tx) && (0..H).contains(&ty) && tiles[(ty * W + tx) as usize] == Tile::Wall;
+    let cells: Vec<(usize, i32, i32)> = (0..tiles.len())
+        .filter(|&c| tiles[c] == Tile::Wall)
+        .map(|c| {
+            let (tx, ty) = cell_grid(c);
+            (c, tx, ty)
+        })
+        .collect();
+    if cells.is_empty() {
+        return;
+    }
+    let (w, h) = (W as f64 * T, H as f64 * T);
+    ctx.save();
+    ctx.begin_path();
+    for &(_, tx, ty) in &cells {
+        add_rect(ctx, tx as f64, ty as f64, tx as f64 + 1.0, ty as f64 + 1.0);
+    }
+    ctx.clip();
+    let water = ctx.create_linear_gradient(OX, OY, OX + w, OY + h);
+    for (i, c) in th.wall.iter().enumerate() {
+        let _ = water.add_color_stop(i as f32 / 2.0, c);
+    }
+    ctx.set_fill_style_canvas_gradient(&water);
+    ctx.fill_rect(OX, OY, w, h);
+    // a glint or two on the water
+    ctx.begin_path();
+    for &(c, tx, ty) in &cells {
+        let r = cell_hash(c, 53);
+        let (x, y) = (OX + (tx as f64 + 0.2 + (r % 30) as f64 / 100.0) * T, OY + (ty as f64 + 0.55 + ((r >> 8) % 25) as f64 / 100.0) * T);
+        ctx.move_to(x, y);
+        ctx.quadratic_curve_to(x + 6.0, y - 2.5, x + 12.0, y);
+    }
+    ctx.set_stroke_style_str("rgba(255,255,255,0.5)");
+    ctx.set_line_width(1.6);
+    ctx.stroke();
+    if let Some(sheet) = art(LAKE) {
+        for &(c, tx, ty) in &cells {
+            let r = cell_hash(c, 59);
+            if r % 4 == 3 {
+                continue; // open water
+            }
+            let side = T * 0.78;
+            let (x, y) = (OX + (tx as f64 + 0.5) * T + (r >> 4) as f64 % 9.0 - 4.0, OY + (ty as f64 + 0.56) * T + (r >> 9) as f64 % 7.0 - 3.0);
+            sprites::draw(ctx, sheet, (r >> 2) as usize % 3, false, (x - side / 2.0, y - side / 2.0, side, side));
+        }
+    }
+    // the side of the raft's last pole along the far edge, its shadow on the water,
+    // and a thinner shadow under the side edges
+    const POLE: f64 = 6.0;
+    for &(_, tx, ty) in &cells {
+        let (x0, y0) = (OX + tx as f64 * T, OY + ty as f64 * T);
+        if !hole(tx, ty - 1) {
+            let shade = ctx.create_linear_gradient(0.0, y0 + POLE, 0.0, y0 + POLE + 11.0);
+            let _ = shade.add_color_stop(0.0, "rgba(4,46,38,0.5)");
+            let _ = shade.add_color_stop(1.0, "rgba(4,46,38,0)");
+            ctx.set_fill_style_canvas_gradient(&shade);
+            ctx.fill_rect(x0, y0 + POLE, T, 11.0);
+            rect(ctx, th.seam, x0, y0, T, POLE);
+            rect(ctx, INK, x0, y0 + POLE - 1.0, T, 1.2);
+        }
+        if !hole(tx - 1, ty) {
+            rect(ctx, "rgba(4,46,38,0.28)", x0, y0, 4.0, T);
+        }
+        if !hole(tx + 1, ty) {
+            rect(ctx, "rgba(4,46,38,0.16)", x0 + T - 3.0, y0, 3.0, T);
+        }
+    }
+    ctx.restore();
+    // the raft's cut edge round each pool, in ink
+    ctx.begin_path();
+    for &(_, tx, ty) in &cells {
+        let (x0, y0) = (OX + tx as f64 * T, OY + ty as f64 * T);
+        for (dx, dy, (ax, ay, bx, by)) in [(0, -1, (0.0, 0.0, T, 0.0)), (0, 1, (0.0, T, T, T)), (-1, 0, (0.0, 0.0, 0.0, T)), (1, 0, (T, 0.0, T, T))] {
+            if !hole(tx + dx, ty + dy) {
+                ctx.move_to(x0 + ax, y0 + ay);
+                ctx.line_to(x0 + bx, y0 + by);
+            }
+        }
+    }
+    ctx.set_stroke_style_str(INK);
+    ctx.set_line_width(2.2);
+    ctx.stroke();
+}
+
 /// The desert's sand: faint ripples and a few pebbles.
 fn draw_sand(ctx: &CanvasRenderingContext2d, th: &Theme) {
     let spot = |c: usize| {
@@ -1102,6 +1203,9 @@ fn draw_decor(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
 }
 
 fn draw_wall(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize, c: usize) {
+    if kind == LAKE {
+        return; // a hole in the raft, painted with the floor (`draw_holes`)
+    }
     let (tx, ty) = cell_grid(c);
     let (x0, y0) = (tx as f64 + 0.02, ty as f64 + 0.02);
     let (x1, y1) = (tx as f64 + 0.98, ty as f64 + 0.98);

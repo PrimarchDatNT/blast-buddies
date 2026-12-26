@@ -163,8 +163,10 @@ SCENES = {
     "06-rung-ram": ("big simple broad jungle leaves and ferns round the edges, a few hanging vines", "soft dark green moss"),
     "07-den-rung-co": ("a few broken grey-beige stone columns and fallen stone blocks, a little moss",
                        "plain grey-beige stone paving"),
-    "08-ho-hoa-sung": (("a few groups of lily pads with pink water lilies, clumps of reeds in the corners, a grassy "
-                        "bank in two corners"), "calm turquoise water"),
+    # the raft of bamboo poles on emerald water, like the board
+    "08-ho-hoa-sung": (("a few groups of round green lily pads with pink and white water lilies, two small rafts of "
+                        "bamboo poles tied with rope, clumps of reeds in the corners"),
+                       "calm clear bright emerald green water, a little lighter near the banks"),
     "09-sa-mac-xuong-rong": ("a few tall green cacti, rounded orange mesa rocks, a couple of white bones",
                              "pale smooth sand"),
     "10-doi-chuot-chui": (("a few low grassy hills, a few round molehills of brown earth, round bushes, small clusters "
@@ -193,10 +195,13 @@ def backdrops(only: list[str] | None, seed: int) -> None:
         print(f"backdrop {stem} s{seed}: {time.time() - t:.0f}s", flush=True)
 
 
-def pack_backdrops() -> None:
-    """The lowest seed of each into art-direction/backdrops/, under 600 KB."""
+def pack_backdrops(only: list[str] | None = None) -> None:
+    """The seed in PICKS, else the lowest, of each (those starting with `only`) into
+    art-direction/backdrops/, under 600 KB."""
     dest = ART / "backdrops"
     for stem in SCENES:
+        if only and not any(stem.startswith(o) for o in only):
+            continue
         seed = PICKS.get("backdrops", {}).get(stem)
         found = sorted((BUILD / "backdrops").glob(f"{stem}_s[0-9]*.png"), key=lambda p: int(p.stem.split("_s")[1]))
         pick = BUILD / "backdrops" / f"{stem}_s{seed}.png" if seed is not None else found[0]
@@ -224,6 +229,8 @@ PICKS: dict[str, dict] = {
     "lake": {0: 8, 1: 8, 2: 8, 3: 7, 4: 8, 5: 7, 6: 7, 7: 8, 8: 8},
     # the crate with its wooden lid showing
     "meadow": {3: 12},
+    # bright emerald water, like the holes in the board's raft
+    "backdrops": {"08-ho-hoa-sung": 25},
 }
 
 
@@ -383,7 +390,7 @@ def main() -> None:
     if args.what == "backdrops":
         backdrops(args.sheets, args.seed)
     elif args.what == "pack-backdrops":
-        pack_backdrops()
+        pack_backdrops(args.sheets)
     elif args.what == "render":
         render(sheets, [int(c) for c in args.cells.split(",")] if args.cells else None, args.seed)
     else:
