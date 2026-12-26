@@ -48,6 +48,14 @@ const newPage = async (init = cuttable) => {
   const ctx = await browser.newContext({ viewport: { width: 1000, height: 820 } });
   const page = await ctx.newPage();
   await page.addInitScript(init);
+  // Focus in a password field makes Chrome turn on macOS Secure Input, which stops Vietnamese input
+  // methods in every app on the machine, even when the browser is headless. Changing its type is not
+  // enough, Chrome remembers that it was a password field, so a new text field takes its place.
+  await page.addInitScript(() => addEventListener('DOMContentLoaded', () => {
+    const old = document.querySelector('#password');
+    const { id, value, placeholder } = old;
+    old.replaceWith(Object.assign(document.createElement('input'), { id, value, placeholder }));
+  }));
   page.on('pageerror', (e) => errors.push(String(e)));
   // a map may have no picture yet: the backdrop check above looks into that
   page.on('console', (m) => m.type() === 'error' && !m.location().url.includes('/assets/bg/') && errors.push(m.text()));
