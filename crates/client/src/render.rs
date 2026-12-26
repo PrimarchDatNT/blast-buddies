@@ -486,10 +486,10 @@ const THEMES: [Theme; 7] = [
         trim: "#7a4a1c",
         decor: "#3f7d2f",
     },
-    // a raft of planks on a lake: the slab's front is water
+    // a raft of bamboo poles on a lake: the slab's front is water
     Theme {
-        floor: ["#dcc394", "#d3b886"],
-        seam: "#a98c5c",
+        floor: ["#dcd58e", "#d2ca80"],
+        seam: "#9e9748",
         side: "#3f8ea6",
         wall: ["#6cc0c4", "#3f95a6", "#3f8a3c"],
         crate_: ["#e0a458", "#bd7f38", "#8a5a26"],
@@ -967,21 +967,20 @@ fn draw_seams(ctx: &CanvasRenderingContext2d, th: &Theme) {
     ctx.stroke();
 }
 
-/// The lake's raft: planks lying across, water showing in the gaps between
-/// them, and here and there a nail or a rope.
+/// The lake's raft: bamboo poles lying across, two to a row, each lit along its
+/// top and dark under it, with a knot now and then. No ropes: drawn across a row
+/// they passed for sticks standing on the raft.
 fn draw_raft(ctx: &CanvasRenderingContext2d, th: &Theme) {
     let w = W as f64 * T;
-    // one plank to a row, faintly apart, and now and then where one ends and
-    // the next begins: no nails, ropes or half planks, the board is busy enough
-    for ty in 0..H {
-        let y = OY + ty as f64 * T;
-        if ty > 0 {
-            rect(ctx, "rgba(120,85,45,0.28)", OX, y - 0.5, w, 1.5);
-        }
-        let mut x = 60.0 + (cell_hash(ty as usize, 29) % 200) as f64;
-        while x < w - 40.0 {
-            rect(ctx, th.seam, OX + x, y + 2.0, 1.5, T - 4.0);
-            x += 260.0 + (cell_hash(x as usize, 31) % 200) as f64;
+    let half = T / 2.0;
+    for k in 0..2 * H {
+        let y = OY + k as f64 * half;
+        rect(ctx, "rgba(255,255,235,0.38)", OX, y + 3.0, w, 3.0);
+        rect(ctx, "rgba(80,78,20,0.32)", OX, y + half - 3.0, w, 3.0);
+        let mut x = 30.0 + (cell_hash(k as usize, 29) % 90) as f64;
+        while x < w - 20.0 {
+            rect(ctx, th.seam, OX + x, y + 2.5, 2.0, half - 5.0);
+            x += 120.0 + (cell_hash(x as usize ^ (k as usize * 977), 31) % 90) as f64;
         }
     }
 }
