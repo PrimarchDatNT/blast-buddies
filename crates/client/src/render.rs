@@ -1725,8 +1725,8 @@ fn jag(a: (f64, f64), b: (f64, f64), rough: f64, levels: u32, rng: &mut Spark) -
 
 /// Lightning out of every blast's centre: along each arm a forked bolt as far as
 /// the arm burns, with branches splitting off it and twigs off those, and a few
-/// loose sparks on the floor round it. A new shape every `ARC_MS`; weaker as the
-/// blast dies down.
+/// loose sparks round it, all of it within the beam's glow and a tenth more
+/// (`in_band`). A new shape every `ARC_MS`; weaker as the blast dies down.
 fn lightning(st: &State, time: f64) -> Vec<Bolt> {
     let frame = (time / ARC_MS) as u32;
     let mut out = Vec::new();
@@ -1735,6 +1735,9 @@ fn lightning(st: &State, time: f64) -> Vec<Bolt> {
         let mut rng = Spark(cell_hash(c, frame.wrapping_mul(2_654_435_761)) | 1);
         let strength = flame_scale(st.flames[c]);
         let centre = pos(tx as f64 + 0.5, ty as f64 + 0.5);
+        // no further from the beam's middle than its glow reaches, and a tenth
+        let lim = HALO_W * 1.1 * T * strength;
+        let mut arms = Vec::new();
         for d in Dir::ALL {
             let (dx, dy) = d.delta();
             let bits = if dx != 0 { FLAME_H } else { FLAME_V };
@@ -1742,8 +1745,11 @@ fn lightning(st: &State, time: f64) -> Vec<Bolt> {
             while burning(st, tx + dx * (reach + 1), ty + dy * (reach + 1), bits) {
                 reach += 1;
             }
+            let dir = (dx as f64, dy as f64);
+            let umax = reach as f64 * T + lim;
+            arms.push((dir, reach, umax));
             let len = (reach as f64 + 0.35) * T * (0.75 + 0.25 * strength);
-            let end = (centre.0 + dx as f64 * len, centre.1 + dy as f64 * len);
+            let end = (centre.0 + dir.0 * len, centre.1 + dir.1 * len);
             let main = jag(centre, end, 0.3, 6, &mut rng);
             // branches off the main bolt, slanting forward, and twigs off them
             let forks = 1 + reach.min(4) as usize + (rng.next() > 0.3) as usize;
@@ -1751,7 +1757,7 @@ fn lightning(st: &State, time: f64) -> Vec<Bolt> {
                 let i = 3 + ((rng.next() + 1.0) / 2.0 * (main.len() - 5) as f64) as usize;
                 let from = main[i.min(main.len() - 1)];
                 let side = if rng.next() > 0.0 { 1.0 } else { -1.0 };
-                let a = (dy as f64).atan2(dx as f64) + side * (0.45 + 0.5 * (rng.next() + 1.0) / 2.0);
+                let a = dir.1.atan2(dir.0) + side * (0.45 + 0.5 * (rng.next() + 1.0) / 2.0);
                 let l = T * (0.6 + 1.0 * (rng.next() + 1.0) / 2.0) * strength;
                 let to = (from.0 + a.cos() * l, from.1 + a.sin() * l);
                 let branch = jag(from, to, 0.4, 3, &mut rng);
@@ -1760,21 +1766,43 @@ fn lightning(st: &State, time: f64) -> Vec<Bolt> {
                     let a2 = a + side * 0.6 * (rng.next() + 1.0);
                     let l2 = l * 0.45;
                     let tip = (branch[j].0 + a2.cos() * l2, branch[j].1 + a2.sin() * l2);
-                    out.push(Bolt { pts: jag(branch[j], tip, 0.45, 2, &mut rng), main: false });
+                    let twig = jag(branch[j], tip, 0.45, 2, &mut rng);
+                    out.push(Bolt { pts: in_band(twig, centre, dir, umax, lim), main: false });
                 }
-                out.push(Bolt { pts: branch, main: false });
+                out.push(Bolt { pts: in_band(branch, centre, dir, umax, lim), main: false });
             }
-            out.push(Bolt { pts: main, main: true });
+            out.push(Bolt { pts: in_band(main, centre, dir, umax, lim), main: true });
         }
-        // loose sparks crackling on the floor near the centre
+        // loose sparks crackling on the beams near the centre
         for _ in 0..3 {
-            let (r, a) = (T * (0.6 + 0.8 * (rng.next() + 1.0) / 2.0), rng.next() * PI);
-            let from = (centre.0 + a.cos() * r, centre.1 + a.sin() * r);
+            let (dir, reach, umax) = arms[((rng.next() + 1.0) * 2.0) as usize % 4];
+            let u = T * (0.5 + (reach.min(2) as f64) * 0.5 * (rng.next() + 1.0) / 2.0);
+            let v = rng.next() * lim * 0.6;
+            let from = (centre.0 + dir.0 * u - dir.1 * v, centre.1 + dir.1 * u + dir.0 * v);
             let to = (from.0 + rng.next() * T * 0.35, from.1 + rng.next() * T * 0.35);
-            out.push(Bolt { pts: jag(from, to, 0.5, 2, &mut rng), main: false });
+            out.push(Bolt { pts: in_band(jag(from, to, 0.5, 2, &mut rng), centre, dir, umax, lim), main: false });
         }
     }
     out
+}
+
+/// A bolt made to fit the beam of an arm going `dir` from `centre`: squeezed
+/// across, its shape kept, till no point is more than `lim` off the beam's
+/// middle, and cut short at `umax` along it.
+fn in_band(pts: Vec<(f64, f64)>, centre: (f64, f64), dir: (f64, f64), umax: f64, lim: f64) -> Vec<(f64, f64)> {
+    let local = |(x, y): (f64, f64)| {
+        let (rx, ry) = (x - centre.0, y - centre.1);
+        (rx * dir.0 + ry * dir.1, -rx * dir.1 + ry * dir.0)
+    };
+    let widest = pts.iter().map(|&p| local(p).1.abs()).fold(0.0, f64::max);
+    let k = if widest > lim { lim / widest } else { 1.0 };
+    pts.into_iter()
+        .map(|p| {
+            let (u, v) = local(p);
+            let (u, v) = (u.min(umax), v * k);
+            (centre.0 + u * dir.0 - v * dir.1, centre.1 + u * dir.1 + v * dir.0)
+        })
+        .collect()
 }
 
 /// A white-hot flash where each blast is lighting up from, flaring with the
@@ -3019,6 +3047,38 @@ pub fn draw_plane_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// However the bolts jump, none strays past the beam's glow and a tenth.
+    #[test]
+    fn lightning_stays_on_the_beams() {
+        let mut st = bb_sim::new_game(bb_sim::maps::first(Mode::Battle), 7, &[bb_sim::PlayerSpec { team: 0, hero: 0, skin: 0 }]);
+        st.tiles.iter_mut().for_each(|t| *t = Tile::Floor);
+        let (bx, by, r) = (11i32, 7i32, 4i32);
+        let mut burn = |x: i32, y: i32, shape: u8| {
+            let c = (y * W + x) as usize;
+            st.flames[c] = FLAME_TICKS - 8;
+            st.flame_shape[c] |= shape;
+        };
+        burn(bx, by, FLAME_CENTER);
+        for k in 1..=r {
+            burn(bx - k, by, FLAME_H);
+            burn(bx + k, by, FLAME_H);
+            burn(bx, by - k, FLAME_V);
+            burn(bx, by + k, FLAME_V);
+        }
+        let (cx, cy) = pos(bx as f64 + 0.5, by as f64 + 0.5);
+        let lim = HALO_W * 1.1 * T + 1e-6;
+        let reach = r as f64 * T + HALO_W * 1.1 * T + 1e-6;
+        for frame in 0..200 {
+            for b in lightning(&st, frame as f64 * ARC_MS) {
+                for &(x, y) in &b.pts {
+                    let (dx, dy) = (x - cx, y - cy);
+                    let on = (dy.abs() <= lim && dx.abs() <= reach) || (dx.abs() <= lim && dy.abs() <= reach);
+                    assert!(on, "frame {frame}: ({dx:.1}, {dy:.1}) is off the cross");
+                }
+            }
+        }
+    }
 
     #[test]
     fn cut_names_still_tell_bots_apart() {
