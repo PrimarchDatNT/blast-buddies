@@ -248,6 +248,29 @@ fn draw_on_floor(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile]) {
         draw_holes(ctx, &THEMES[kind], tiles);
     }
     draw_block_shadows(ctx, kind, tiles);
+    if kind == LAKE {
+        draw_lantern_light(ctx, tiles);
+    }
+}
+
+/// The lake's crates are paper lanterns, lit at dusk: a pool of warm light on
+/// the raft and the water round the foot of each, added to what is there. It
+/// goes when the lantern breaks, as the floor is drawn again then.
+fn draw_lantern_light(ctx: &CanvasRenderingContext2d, tiles: &[Tile]) {
+    ctx.save();
+    let _ = ctx.set_global_composite_operation("lighter");
+    for c in (0..tiles.len()).filter(|&c| tiles[c] == Tile::Crate) {
+        let (tx, ty) = cell_grid(c);
+        let (x, y) = pos(tx as f64 + 0.5, ty as f64 + 0.85);
+        let reach = T * 1.15;
+        let Ok(light) = ctx.create_radial_gradient(x, y, 0.0, x, y, reach) else { continue };
+        let _ = light.add_color_stop(0.0, "rgba(255,198,118,0.36)");
+        let _ = light.add_color_stop(0.45, "rgba(255,186,104,0.15)");
+        let _ = light.add_color_stop(1.0, "rgba(255,186,104,0)");
+        ctx.set_fill_style_canvas_gradient(&light);
+        ctx.fill_rect(x - reach, y - reach, 2.0 * reach, 2.0 * reach);
+    }
+    ctx.restore();
 }
 
 fn draw_block_shadows(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile]) {
@@ -505,7 +528,8 @@ const THEMES: [Theme; 7] = [
         seam: "#433c1b",
         side: "#168f77",
         wall: ["#a4f6de", "#52d8b8", "#1ca58c"],
-        crate_: ["#e0a458", "#bd7f38", "#8a5a26"],
+        // white paper, warm light and dark wood: the shards of a lantern
+        crate_: ["#f6f1e2", "#f2c98a", "#5a3a22"],
         trim: "#6e4519",
         decor: "#7a6038",
     },

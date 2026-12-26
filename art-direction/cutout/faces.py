@@ -65,19 +65,22 @@ FACES = {
          "a single small steel screw lying on its side"],
     ),
     # a bamboo raft (painted by render.rs) with holes in it that nothing crosses: under
-    # them emerald water, painted too, with these water lilies on it; reed bundles
-    # and bamboo baskets to break
+    # them emerald water, painted too, with these water lilies on it; paper lanterns
+    # to break
     "lake": (
         ["two overlapping round green water lily pads with a notch, and one pink water lily flower sitting on them",
          "one big round green water lily pad with a notch and one white water lily flower",
          ("three overlapping small round green water lily pads with a notch in a little cluster, and one small closed "
          "pink bud"),
-         (("dry golden-brown reed stems packed tightly side by side with no gaps between them, tied with two brown rope "
-          "bands across them"),
-          "the cut ends of dry golden-brown reed stems packed tight, rows of small circles, with a brown rope band"),
-         ("a flat lid of woven warm tan bamboo in a simple basket weave of six wide flat strips each way",
-          ("woven warm tan bamboo in a simple basket weave of wide flat strips, with a darker bamboo band along the top "
-          "edge"))],
+         # white paper lanterns, lit at dusk: render.rs pours a warm glow round them
+         (("white rice paper stretched in a dark brown wooden frame with thin dark wooden cross bars dividing it into "
+           "four squares, glowing softly warm from a light inside"),
+          ("three warm glowing white rice paper panels side by side, each in a dark brown wooden frame with thin dark "
+           "bars, lit from inside")),
+         (("white rice paper in a dark brown wooden frame with a small pink lotus flower painted in its middle, glowing "
+           "softly warm from a light inside"),
+          ("three warm glowing white rice paper panels side by side in a dark brown wooden frame, the middle one with a "
+           "small painted pink lotus, lit from inside"))],
         None,
     ),
     # the same things as its klein sheet, in the workshop's way
@@ -98,6 +101,8 @@ PICKS: dict[str, dict[str, int]] = {}
 GOLD: dict[str, dict[int, tuple[int, int, int]]] = {"workshop": {3: (214, 158, 34)}}
 # tops that klein draws in a rim with white left round it: cut to the rim
 TRIM: dict[str, set[int]] = {}
+# blocks lit from inside (the lake's paper lanterns): their front is not in shade
+LIT = {"lake": {3, 4}}
 INK = (42, 37, 33, 255)
 W = 480  # a top face's side when put together
 SIDE = 720  # a cell of the sheet
@@ -176,7 +181,7 @@ def build_block(theme: str, n: int) -> Image.Image:
             top, front = (ImageEnhance.Color(f).enhance(tone) for f in (top, front))
         if gold := GOLD.get(theme, {}).get(n):
             top, front = to_gold(top, front, gold)
-    return compose(top, front)
+    return compose(top, front, 1.0 if n in LIT.get(theme, ()) else 0.82)
 
 
 def lone_picture(path: Path) -> Image.Image:
@@ -203,11 +208,11 @@ def to_gold(top: Image.Image, front: Image.Image, gold: tuple[int, int, int]) ->
     return tuple(Image.fromarray(np.clip(np.asarray(f, np.float32) * gain, 0, 255).astype(np.uint8)) for f in (top, front))
 
 
-def compose(top: Image.Image, front: Image.Image) -> Image.Image:
+def compose(top: Image.Image, front: Image.Image, shade: float = 0.82) -> Image.Image:
     """The top (W x W) over the front (W wide), cut to one rounded box with a thick
-    ink outline."""
+    ink outline. The front is in shade: `shade` of its brightness."""
     fh = front.height
-    front = ImageEnhance.Brightness(front).enhance(0.82)  # the front is in shade
+    front = ImageEnhance.Brightness(front).enhance(shade)
     pad = 4
     img = Image.new("RGBA", (W + 2 * pad, W + fh + 2 * pad), (0, 0, 0, 0))
     mask = Image.new("L", img.size, 0)
