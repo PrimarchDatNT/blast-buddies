@@ -1598,8 +1598,8 @@ const RAINBOW: [&str; 6] = ["#ff2d55", "#ff8a1f", "#ffe02e", "#2ee86b", "#1fb2ff
 /// The look of a blast: its colour round the edge, in the body and near the
 /// core, as "r,g,b". A blast is soft light with no edges: a wide halo, the body
 /// and its brighter middle (both drawn small, in the glow layer, and stretched,
-/// which blurs them), then a thin white-hot core that pulses, and electric arcs
-/// crackling along it. It was six hard rainbow bands once. Each player picks one
+/// which blurs them), then a thin white-hot core that pulses, and forked
+/// lightning out of the centre along every arm (`lightning`). It was six hard rainbow bands once. Each player picks one
 /// in the menu; only their own screen changes.
 pub struct BlastStyle {
     pub name: &'static str,
@@ -1624,12 +1624,12 @@ pub fn set_blast_style(n: usize) {
 }
 
 /// Half-widths, in tiles, of the halo, the body and its middle, and the core.
-const HALO_W: f64 = 0.44;
-const BODY_W: f64 = 0.3;
-const INNER_W: f64 = 0.17;
+const HALO_W: f64 = 0.4;
+const BODY_W: f64 = 0.21;
+const INNER_W: f64 = 0.11;
 const CORE_W: f64 = 0.055;
-/// How long one shape of the arcs lasts, in ms: they jump, as sparks do, but
-/// not every frame.
+/// How long one shape of the lightning lasts, in ms: it jumps, as sparks do,
+/// but not every frame.
 const ARC_MS: f64 = 70.0;
 
 /// Blasts are beams of light lying on the floor (`BlastStyle`). With `walls`,
@@ -1641,8 +1641,17 @@ fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st:
         return;
     }
     let style = &BLAST_STYLES[BLAST_STYLE.with(Cell::get)];
+    let bolts = if walls { Vec::new() } else { lightning(st, time) };
     if let Some(l) = layers {
         l.paint_glow(ctx, zoom, |g| {
+            // the bolts' own glow first, in game pixels
+            bolt_path(g, &bolts, true);
+            g.set_shadow_color(&format!("rgba({},1)", style.glow));
+            g.set_shadow_blur(14.0 / GLOW_SCALE);
+            g.set_line_join("round");
+            g.set_stroke_style_str(&format!("rgba({},0.9)", style.body));
+            g.set_line_width(6.0);
+            g.stroke();
             let _ = g.transform(T, 0.0, 0.0, T, OX, OY);
             g.set_shadow_color(&format!("rgba({},0.95)", style.glow));
             g.set_shadow_blur(22.0 / GLOW_SCALE);
@@ -1664,58 +1673,166 @@ fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st:
     fill_beams(ctx, &beams, CORE_W * 1.5 * pulse, "rgba(255,255,255,0.55)");
     fill_beams(ctx, &beams, CORE_W * pulse, "#ffffff");
     ctx.restore();
-    draw_arcs(ctx, &beams, style, time);
+    draw_bolts(ctx, &bolts, style);
+    if !walls {
+        draw_flashes(ctx, st, style, time);
+    }
 }
 
-/// Electric arcs along the beams: on most cells a jagged line zigzags across the
-/// beam from one side of the cell to the other, now and then with a spark
-/// leaping off it. All of them one path, stroked twice: the colour, then white.
-fn draw_arcs(ctx: &CanvasRenderingContext2d, beams: &[Beam], style: &BlastStyle, time: f64) {
+/// One forked line of lightning, in game pixels, and whether it is a main
+/// bolt (thicker) or a branch.
+struct Bolt {
+    pts: Vec<(f64, f64)>,
+    main: bool,
+}
+
+/// A small random number generator for the bolts' shapes, from a seed.
+struct Spark(u32);
+
+impl Spark {
+    /// Between -1 and 1.
+    fn next(&mut self) -> f64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        (self.0 % 20001) as f64 / 10000.0 - 1.0
+    }
+}
+
+/// A jagged line from `a` to `b`: the middle of every piece pushed aside, again
+/// and again, each time less (`rough` of the piece's length at first, or of a
+/// tile and a half if longer: a long bolt must not stray far off its beam, the
+/// cells that burn).
+fn jag(a: (f64, f64), b: (f64, f64), rough: f64, levels: u32, rng: &mut Spark) -> Vec<(f64, f64)> {
+    let mut pts = vec![a, b];
+    let mut push = rough;
+    for _ in 0..levels {
+        let mut next = Vec::with_capacity(pts.len() * 2);
+        for w in pts.windows(2) {
+            let ((x0, y0), (x1, y1)) = (w[0], w[1]);
+            let (dx, dy) = (x1 - x0, y1 - y0);
+            let len = dx.hypot(dy).max(1e-6);
+            let off = rng.next() * push * len.min(T * 1.5);
+            next.push(w[0]);
+            next.push(((x0 + x1) / 2.0 - dy / len * off, (y0 + y1) / 2.0 + dx / len * off));
+        }
+        next.push(*pts.last().unwrap_or(&b));
+        pts = next;
+        push *= 0.6;
+    }
+    pts
+}
+
+/// Lightning out of every blast's centre: along each arm a forked bolt as far as
+/// the arm burns, with branches splitting off it and twigs off those, and a few
+/// loose sparks on the floor round it. A new shape every `ARC_MS`; weaker as the
+/// blast dies down.
+fn lightning(st: &State, time: f64) -> Vec<Bolt> {
     let frame = (time / ARC_MS) as u32;
+    let mut out = Vec::new();
+    for c in (0..CELLS).filter(|&c| st.flames[c] > 0 && st.flame_shape[c] & FLAME_CENTER != 0) {
+        let (tx, ty) = cell_grid(c);
+        let mut rng = Spark(cell_hash(c, frame.wrapping_mul(2_654_435_761)) | 1);
+        let strength = flame_scale(st.flames[c]);
+        let centre = pos(tx as f64 + 0.5, ty as f64 + 0.5);
+        for d in Dir::ALL {
+            let (dx, dy) = d.delta();
+            let bits = if dx != 0 { FLAME_H } else { FLAME_V };
+            let mut reach = 0;
+            while burning(st, tx + dx * (reach + 1), ty + dy * (reach + 1), bits) {
+                reach += 1;
+            }
+            let len = (reach as f64 + 0.35) * T * (0.75 + 0.25 * strength);
+            let end = (centre.0 + dx as f64 * len, centre.1 + dy as f64 * len);
+            let main = jag(centre, end, 0.3, 5, &mut rng);
+            // branches off the main bolt, slanting forward, and twigs off them
+            let forks = 1 + reach.min(4) as usize + (rng.next() > 0.3) as usize;
+            for _ in 0..forks {
+                let i = 3 + ((rng.next() + 1.0) / 2.0 * (main.len() - 5) as f64) as usize;
+                let from = main[i.min(main.len() - 1)];
+                let side = if rng.next() > 0.0 { 1.0 } else { -1.0 };
+                let a = (dy as f64).atan2(dx as f64) + side * (0.45 + 0.5 * (rng.next() + 1.0) / 2.0);
+                let l = T * (0.6 + 1.0 * (rng.next() + 1.0) / 2.0) * strength;
+                let to = (from.0 + a.cos() * l, from.1 + a.sin() * l);
+                let branch = jag(from, to, 0.4, 3, &mut rng);
+                if rng.next() > 0.2 {
+                    let j = branch.len() / 2;
+                    let a2 = a + side * 0.6 * (rng.next() + 1.0);
+                    let l2 = l * 0.45;
+                    let tip = (branch[j].0 + a2.cos() * l2, branch[j].1 + a2.sin() * l2);
+                    out.push(Bolt { pts: jag(branch[j], tip, 0.45, 2, &mut rng), main: false });
+                }
+                out.push(Bolt { pts: branch, main: false });
+            }
+            out.push(Bolt { pts: main, main: true });
+        }
+        // loose sparks crackling on the floor near the centre
+        for _ in 0..3 {
+            let (r, a) = (T * (0.6 + 0.8 * (rng.next() + 1.0) / 2.0), rng.next() * PI);
+            let from = (centre.0 + a.cos() * r, centre.1 + a.sin() * r);
+            let to = (from.0 + rng.next() * T * 0.35, from.1 + rng.next() * T * 0.35);
+            out.push(Bolt { pts: jag(from, to, 0.5, 2, &mut rng), main: false });
+        }
+    }
+    out
+}
+
+/// A white-hot flash where each blast is lighting up from, flaring with the
+/// lightning's shapes and fading as the blast dies down.
+fn draw_flashes(ctx: &CanvasRenderingContext2d, st: &State, style: &BlastStyle, time: f64) {
+    let frame = (time / ARC_MS) as u32;
+    for c in (0..CELLS).filter(|&c| st.flames[c] > 0 && st.flame_shape[c] & FLAME_CENTER != 0) {
+        let (tx, ty) = cell_grid(c);
+        let (x, y) = pos(tx as f64 + 0.5, ty as f64 + 0.5);
+        let flare = 0.85 + 0.15 * (cell_hash(c, frame) % 100) as f64 / 100.0;
+        let r = T * 0.62 * flame_scale(st.flames[c]) * flare;
+        let Ok(g) = ctx.create_radial_gradient(x, y, 0.0, x, y, r) else { continue };
+        let _ = g.add_color_stop(0.0, "rgba(255,255,255,1)");
+        let _ = g.add_color_stop(0.3, "rgba(255,255,255,0.9)");
+        let _ = g.add_color_stop(0.55, &format!("rgba({},0.55)", style.body));
+        let _ = g.add_color_stop(1.0, &format!("rgba({},0)", style.glow));
+        ctx.set_fill_style_canvas_gradient(&g);
+        ctx.fill_rect(x - r, y - r, 2.0 * r, 2.0 * r);
+    }
+}
+
+/// The bolts as one path: only the main ones, or all of them.
+fn bolt_path(ctx: &CanvasRenderingContext2d, bolts: &[Bolt], main_only: bool) {
     ctx.begin_path();
-    for b in beams {
-        let cell = (b.y as usize) * W as usize + b.x as usize;
-        for (axis, [a0, a1]) in [(0, b.h), (1, b.v)] {
-            if a0 + a1 == 0.0 {
-                continue;
-            }
-            let r = cell_hash(cell * 2 + axis, frame.wrapping_mul(2_654_435_761));
-            if r.is_multiple_of(3) {
-                continue; // quiet for now
-            }
-            let jag = |k: u32| ((cell_hash(r as usize, k) % 2001) as f64 / 1000.0 - 1.0) * BODY_W * 0.85 * b.w;
-            // along the beam from -a0 to a1 past the cell's centre, across by `jag`
-            let at = |t: f64, k: u32| {
-                let along = -a0 + (a0 + a1) * t;
-                let across = if k == 0 || k == 5 { 0.0 } else { jag(k) };
-                if axis == 0 { (b.x + along, b.y + across) } else { (b.x + across, b.y + along) }
-            };
-            let (x, y) = pos(at(0.0, 0).0, at(0.0, 0).1);
+    for b in bolts.iter().filter(|b| b.main || !main_only) {
+        if let Some(&(x, y)) = b.pts.first() {
             ctx.move_to(x, y);
-            for k in 1..=5 {
-                let (x, y) = pos(at(k as f64 / 5.0, k).0, at(k as f64 / 5.0, k).1);
-                ctx.line_to(x, y);
-            }
-            if r % 5 == 1 {
-                // a spark leaping off the middle
-                let (sx, sy) = at(0.5, 2);
-                let out = if r & 64 == 0 { 1.0 } else { -1.0 } * BODY_W * 1.4 * b.w;
-                let (ex, ey) = if axis == 0 { (sx + 0.12, sy + out) } else { (sx + out, sy + 0.12) };
-                let (x, y) = pos(sx, sy);
-                ctx.move_to(x, y);
-                let (x, y) = pos(ex, ey);
+            for &(x, y) in &b.pts[1..] {
                 ctx.line_to(x, y);
             }
         }
     }
+}
+
+/// The bolts in sharp: a coloured line with a white-hot one inside it, the
+/// main bolts thicker than their branches.
+fn draw_bolts(ctx: &CanvasRenderingContext2d, bolts: &[Bolt], style: &BlastStyle) {
+    if bolts.is_empty() {
+        return;
+    }
+    ctx.save();
     ctx.set_line_join("round");
-    ctx.set_stroke_style_str(&format!("rgba({},0.75)", style.glow));
-    ctx.set_line_width(4.0);
+    ctx.set_line_cap("round");
+    bolt_path(ctx, bolts, false);
+    ctx.set_stroke_style_str(&format!("rgba({},0.85)", style.glow));
+    ctx.set_line_width(2.6);
     ctx.stroke();
     ctx.set_stroke_style_str("rgba(255,255,255,0.95)");
-    ctx.set_line_width(1.7);
+    ctx.set_line_width(1.1);
     ctx.stroke();
-    ctx.set_line_join("miter");
+    bolt_path(ctx, bolts, true);
+    ctx.set_stroke_style_str(&format!("rgba({},0.9)", style.body));
+    ctx.set_line_width(5.0);
+    ctx.stroke();
+    ctx.set_stroke_style_str("#ffffff");
+    ctx.set_line_width(2.4);
+    ctx.stroke();
+    ctx.restore();
 }
 
 // ---------------------------------------------------------------- frame
