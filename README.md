@@ -108,7 +108,7 @@ crates: 72
 - `#` tường, `X` thùng, `.` thùng hoặc sàn (ngẫu nhiên mỗi ván), dấu cách là sàn, `1`–`8` chỗ xuất phát (đủ cả tám).
 - Bản đồ boss có thêm `m` là chỗ quái đợt đầu đứng (ít nhất 6) và một `B` là ô trên trái của chỗ 2×2 boss rơi xuống.
 
-Nền của trang quanh khung game là ảnh `web/assets/bg/<tên file map>.webp` (1920×1080), đổi theo map đang chọn hay map của phòng và chỉ tải ảnh đó; chưa có ảnh thì trang giữ nền giấy kem.
+Nền của trang quanh khung game là ảnh `web/assets/bg/<tên file map>.webp` (1920×1080), đổi theo map đang chọn hay map của phòng và chỉ tải ảnh đó; chưa có ảnh thì trang giữ nền giấy kem. Cả 9 ảnh cùng một kiểu: minh hoạ vector phẳng, vài mảng lớn quanh viền, giữa trống, màu dịu, vẽ bằng FLUX.2 klein trên laptop MSI (cách làm lại ở `art-direction/PROMPTS-BACKDROPS.md`).
 
 Viết sai thì build dừng và chỉ ra file, dòng. `cargo test -p bb-sim` kiểm thêm chỗ xuất phát nào cũng né được quả bom đầu, thùng vỡ hết thì không ô nào bị tường bịt kín, và cho bot chơi thử từng bản đồ. File được nhúng vào cả server lẫn client lúc build, nên sửa xong phải build lại cả hai.
 
@@ -129,7 +129,7 @@ Mọi thứ được vẽ bằng path trên Canvas 2D từ Rust, theo kiểu min
   - xưởng: tủ máy và thùng các-tông;
   - núi lửa: đá bazan có vết nứt dung nham và thùng quặng;
   - rừng: gạch đền phủ rêu, thùng tre, dương xỉ, hoa và nấm trên sàn;
-  - hồ: sàn bè ghép ván nổi trên nước, ô nước đầy lá súng làm tường, giỏ mây và thùng lưới, lá súng, cuộn dây, chuồn chuồn trên sàn;
+  - hồ: sàn bè ván trơn nổi trên nước, chậu gỗ đựng nước có lá súng hay hoa súng làm tường, hộp mây và thùng gỗ xanh, lá súng, cuộn dây, chuồn chuồn trên sàn; bản vẽ lại đầu tiên vẫn rối (lưới, nơ dây, tượng ếch), nên sheet hồ được vẽ thẳng từ mô tả chữ từng ô (`LAKE` trong `restyle_klein.py`), chỉ có đúng những gì được nêu;
   - sa mạc: sàn cát gợn sóng, đá sa thạch và xương rồng làm tường.
 
   Rừng, hồ và sa mạc dùng chung một kiểu sheet gạch (`tile_sheet`: ba tường, hai thùng, bốn vật trên sàn); thiếu sheet thì vẽ hình vector của đồng cỏ bằng màu của theme.

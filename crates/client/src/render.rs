@@ -976,43 +976,19 @@ fn draw_raft(ctx: &CanvasRenderingContext2d, th: &Theme) {
     ctx.set_line_width(1.5);
     ctx.stroke();
 
+    // one plank to a row, faintly apart, and now and then where one ends and
+    // the next begins: no nails, ropes or half planks, the board is busy enough
     for ty in 0..H {
         let y = OY + ty as f64 * T;
-        // two planks to a cell, faintly apart
-        rect(ctx, "rgba(120,85,45,0.22)", OX, y + T / 2.0, w, 1.0);
         if ty > 0 {
-            rect(ctx, "rgba(63,142,166,0.75)", OX, y - 1.0, w, 2.0);
+            rect(ctx, "rgba(120,85,45,0.28)", OX, y - 0.5, w, 1.5);
         }
-        // where one plank ends and the next begins, with its nails
-        for half in 0..2 {
-            let y = y + half as f64 * T / 2.0;
-            let mut x = 40.0 + (cell_hash((ty * 2 + half) as usize, 29) % 160) as f64;
-            while x < w - 20.0 {
-                rect(ctx, th.seam, OX + x, y + 1.5, 1.5, T / 2.0 - 3.0);
-                blob(ctx, th.decor, OX + x - 4.0, y + T / 4.0, 1.3, 1.3);
-                blob(ctx, th.decor, OX + x + 5.5, y + T / 4.0, 1.3, 1.3);
-                x += 150.0 + (cell_hash(x as usize, 31) % 130) as f64;
-            }
+        let mut x = 60.0 + (cell_hash(ty as usize, 29) % 200) as f64;
+        while x < w - 40.0 {
+            rect(ctx, th.seam, OX + x, y + 2.0, 1.5, T - 4.0);
+            x += 260.0 + (cell_hash(x as usize, 31) % 200) as f64;
         }
     }
-    // ropes lashing neighbouring planks together
-    ctx.begin_path();
-    for c in 0..CELLS {
-        let r = cell_hash(c, 37);
-        let (tx, ty) = cell_grid(c);
-        if ty > 0 && r.is_multiple_of(11) {
-            let (x, y) = pos(tx as f64 + 0.2 + ((r >> 8) % 60) as f64 / 100.0, ty as f64);
-            for dx in [-3.0, 2.0] {
-                ctx.move_to(x + dx, y - 5.0);
-                ctx.line_to(x + dx + 2.0, y + 5.0);
-            }
-        }
-    }
-    ctx.set_line_cap("round");
-    ctx.set_stroke_style_str("#8d6c3f");
-    ctx.set_line_width(2.4);
-    ctx.stroke();
-    ctx.set_line_cap("butt");
 }
 
 /// The desert's sand: faint ripples and a few pebbles.

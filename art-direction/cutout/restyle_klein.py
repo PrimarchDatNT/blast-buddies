@@ -48,7 +48,31 @@ FLAT = ("Redraw the {subject} from image 1 in the flat vector cartoon style of t
         "Keep the same object, shape, layout and colours as image 1, only brighter and cleaner. Keep the flat magenta "
         "background.")
 
-# sheet: (picture under art-direction/, columns, rows, prompt, style picture, subject)
+# The lake's raft was too busy even redrawn (nets, rope bows, frog statues, ripples):
+# its cells are made from words alone, so only what is named is drawn.
+TILE = ("A single game tile, centred, seen straight from the front and a little above so that its top face and its front "
+        "face show, no side faces, not isometric: {subject}. Flat vector cartoon game sprite: flat solid colours, one "
+        "lighter top face and one darker front face, a very thick dark ink outline, simple bold shapes, almost no detail, "
+        "no texture, no ripples, no gradients. Flat magenta background.")
+THING = ("A single small game sticker, centred, seen from directly above: {subject}. Flat vector cartoon: flat solid "
+         "colours, a thick dark ink outline, simple bold shapes, almost no detail, no texture. Flat magenta background.")
+TUB = "a square wooden tub full of flat light-blue water, {}; plain brown wooden sides"
+LAKE = [
+    TILE.format(subject=TUB.format("with one big green lily pad and one white water lily on the water")),
+    TILE.format(subject=TUB.format("with two green lily pads on the water")),
+    # not tall reeds: block() would take them for the body and squeeze the tub
+    TILE.format(subject=TUB.format("with one green lily pad and one big pink water lily on the water")),
+    TILE.format(subject="a square wicker hamper box with straight vertical sides, as wide at the bottom as at the top, and a "
+                        "flat lid: plain tan colour with three darker horizontal woven bands"),
+    TILE.format(subject="a square green wooden crate: three horizontal planks with one diagonal brace"),
+    THING.format(subject="one small round green lily pad with a notch"),
+    THING.format(subject="a small flat coil of brown rope"),
+    THING.format(subject="a small red and white fishing float"),
+    THING.format(subject="a small blue dragonfly with four plain pale wings"),
+]
+
+# sheet: (picture under art-direction/, columns, rows, prompt, style picture, subject);
+# a list of prompts, one a cell, instead draws each cell from its words alone
 SHEETS = {
     "tiger": ("beasts/gemini-tiger.webp", 3, 2, TOY, None, "tiger cub in a dark vest"),
     "leopard": ("beasts/gemini-leopard.webp", 3, 2, TOY, None, "leopard cub with a red headband and a green shirt"),
@@ -66,59 +90,59 @@ SHEETS = {
     "planes-1": ("planes/gemini-1.webp", 3, 2, ICON, "items", "toy airplane seen from directly above, nose pointing right,"),
     "planes-2": ("planes/gemini-2.webp", 3, 2, ICON, "items", "toy airplane seen from directly above, nose pointing right,"),
     "jungle": ("jungle/gemini-jungle.webp", 3, 3, FLAT, "tiles", "game tile"),
-    "lake": ("lake/gemini-lake.webp", 3, 3, FLAT, "tiles", "game tile"),
+    "lake": ("lake/gemini-lake.webp", 3, 3, None, None, LAKE),
     "desert": ("desert/gemini-desert.webp", 3, 3, FLAT, "tiles", "game tile"),
 }
-# The page behind the board (PROMPTS-BACKDROPS.md). Gemini's ones already are the
-# soft 3D scenery the prompt asks for, and klein washed their colours out when
-# redrawing them, so they stay; the missing ones are made from their scene with
-# Gemini's desert as the style picture.
-NEW_BACKDROP = ("Image 1 is the finished backdrop of another map of the same game: it is the style reference. Match its "
-                "rendering, camera, softness, calm low contrast and the way details sit along the edges around an empty "
-                "middle, but show a completely different place, with nothing copied from it. A wide 16:9 landscape seen from "
-                "high above, about 60 degrees down, the ground filling the whole picture, no horizon, no sky. SCENE: {scene}. "
-                "All details sit along the four edges and in the corners, spread evenly; the middle two thirds are empty: "
-                "only {middle}, with no objects at all. Soft hazy light, gently muted colours, low contrast, no thick "
-                "outlines. No people, animals, faces, bombs, coins, gems, items, board grid, frames, text or logos.")
-BACKDROP_STYLE = ART / "backdrops" / "09-sa-mac-xuong-rong.webp"
-
-
-def backdrop_scenes() -> dict[str, tuple[str, str]]:
-    """{file stem: (scene, middle)} from PROMPTS-BACKDROPS.md."""
-    import re
-
-    text = (ART / "PROMPTS-BACKDROPS.md").read_text(encoding="utf-8")
-    out = {}
-    for num, body in re.findall(r"^### (\d\d) .*?\n(.*?)(?=^### |\Z)", text, re.DOTALL | re.MULTILINE):
-        scene = re.search(r"CẢNH: `(.*?)`", body).group(1)
-        middle = re.search(r"PHẦN GIỮA: `(.*?)`", body).group(1)
-        stem = next(m.stem for m in (ART.parent / "maps").glob(f"{num}-*.txt"))
-        out[stem] = (scene, middle)
-    return out
+# The page behind the board, all nine maps alike: flat vector, a few big shapes
+# along the edges, quiet colours, so it stays behind the bright board. Gemini's
+# painted ones were too busy and differed from each other. Made from words alone.
+BACKDROP = ("A wide 16:9 background picture for a cheerful casual party game, seen from high above at about 60 degrees, "
+            "the ground filling the whole picture, no horizon, no sky. Flat vector cartoon illustration: big simple rounded "
+            "shapes, flat colours with one soft shadow tone each, thin soft darker outlines, no texture, no fine detail, no "
+            "small clutter. Only a few large things, grouped along the four edges and in the corners and spread evenly "
+            "round them: {scene}. The middle two thirds are empty: only {middle}. Calm and quiet: soft muted colours, low "
+            "contrast, gentle light from the upper left. No people, animals, faces, bombs, coins, gems, items, board grid, "
+            "frames, text or logos.")
+# {map file: (what is round the edges, what fills the middle)}
+SCENES = {
+    "01-dong-co-nang": (("a few round green bushes and small round trees, a low wooden fence along part of the edge, "
+                         "a sandy path, a few clusters of tiny flowers"), "soft green grass"),
+    "02-ho-bang": ("snowy banks with a few round snow-covered fir trees and some rounded snowy rocks", "smooth pale blue ice"),
+    "03-xuong-banh-rang": ("a few big flat brass gears, copper pipes running along the edges, one wooden workbench",
+                           "a plain warm grey-beige floor"),
+    "04-hang-nui-lua": ("big rounded dark basalt rocks along the edges, a thin glowing orange lava stream at the very edge",
+                        "plain dark grey-brown stone"),
+    "05-cang-bang-troi": ("a few small rounded icebergs and flat ice floes, a wooden pier on one side, one small boat",
+                          "calm deep blue water"),
+    "06-rung-ram": ("big simple broad jungle leaves and ferns round the edges, a few hanging vines", "soft dark green moss"),
+    "07-den-rung-co": ("a few broken grey-beige stone columns and fallen stone blocks, a little moss",
+                       "plain grey-beige stone paving"),
+    "08-ho-hoa-sung": (("a few groups of lily pads with pink water lilies, clumps of reeds in the corners, a grassy "
+                        "bank in two corners"), "calm turquoise water"),
+    "09-sa-mac-xuong-rong": ("a few tall green cacti, rounded orange mesa rocks, a couple of white bones",
+                             "pale smooth sand"),
+}
 
 
 def backdrops(only: list[str] | None, seed: int) -> None:
-    """Makes the backdrops art-direction/backdrops/ has none of yet."""
+    """Draws the backdrops of the maps in SCENES (those starting with `only`)."""
     out = BUILD / "backdrops"
     out.mkdir(parents=True, exist_ok=True)
-    style = out / "style.png"
-    Image.open(BACKDROP_STYLE).convert("RGB").resize((1920, 1088), Image.Resampling.LANCZOS).save(style)
-    have = {p.stem for p in (ART / "backdrops").glob("*.webp")}
-    for stem, (scene, middle) in sorted(backdrop_scenes().items()):
-        if stem in have or only and not any(stem.startswith(o) for o in only):
+    for stem, (scene, middle) in SCENES.items():
+        if only and not any(stem.startswith(o) for o in only):
             continue
         dest = out / f"{stem}_s{seed}.png"
         if dest.exists():
             continue
         t = time.time()
-        klein_wide([style], NEW_BACKDROP.format(scene=scene, middle=middle), dest, seed)
+        klein_wide([], BACKDROP.format(scene=scene, middle=middle), dest, seed)
         print(f"backdrop {stem} s{seed}: {time.time() - t:.0f}s", flush=True)
 
 
 def pack_backdrops() -> None:
     """The lowest seed of each into art-direction/backdrops/, under 600 KB."""
     dest = ART / "backdrops"
-    for stem in sorted({p.stem.split("_s")[0] for p in (BUILD / "backdrops").glob("*_s[0-9]*.png")}):
+    for stem in SCENES:
         seed = PICKS.get("backdrops", {}).get(stem)
         found = sorted((BUILD / "backdrops").glob(f"{stem}_s[0-9]*.png"), key=lambda p: int(p.stem.split("_s")[1]))
         pick = BUILD / "backdrops" / f"{stem}_s{seed}.png" if seed is not None else found[0]
@@ -146,8 +170,8 @@ PICKS: dict[str, dict] = {
     # dizzy: seed 8 with the spiral eyes NOTES asks for
     **{name: {5: 8} for name in BEASTS + ("boss", "crab", "leopard-boss")},
     "mouse": {2: 9, 5: 8},
-    # 02 seed 8 took cacti and red rocks from the desert style picture
-    "backdrops": {"02-ho-bang": 7, "03-xuong-banh-rang": 8, "04-hang-nui-lua": 7, "05-cang-bang-troi": 7, "06-rung-ram": 7},
+    # straight-sided tubs and crates; the lily pad and the rope of seed 7
+    "lake": {0: 8, 1: 8, 2: 8, 3: 7, 4: 8, 5: 7, 6: 7, 7: 8, 8: 8},
 }
 
 
@@ -248,9 +272,12 @@ def render(sheets: list[str], only: list[int] | None, seed: int) -> None:
             src = out / f"{n}_src.png"
             img.crop((round(x * w), round(y * h), round((x + 1) * w), round((y + 1) * h))).resize((side, side), Image.Resampling.LANCZOS).save(src)
             t = time.time()
-            refs = [src] + ([BUILD / "style" / f"{style}.png"] if style else [])
-            note = NOTES.get(sheet, {}).get(n) or NOTES.get(Path(SHEETS[sheet][0]).parent.name, {}).get(n, "")
-            klein(refs, prompt.format(subject=subject + note), dest, side, seed)
+            if isinstance(subject, list):
+                klein([], subject[n], dest, side, seed)
+            else:
+                refs = [src] + ([BUILD / "style" / f"{style}.png"] if style else [])
+                note = NOTES.get(sheet, {}).get(n) or NOTES.get(Path(SHEETS[sheet][0]).parent.name, {}).get(n, "")
+                klein(refs, prompt.format(subject=subject + note), dest, side, seed)
             print(f"{sheet} {n} s{seed}: {time.time() - t:.0f}s", flush=True)
 
 
