@@ -244,6 +244,7 @@ fn floor(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usiz
 /// What lies in the floor itself: the lake's holes, then the shadows of the blocks.
 fn draw_on_floor(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile]) {
     if kind == LAKE {
+        draw_moss(ctx, tiles);
         draw_holes(ctx, &THEMES[kind], tiles);
     }
     draw_block_shadows(ctx, kind, tiles);
@@ -500,8 +501,8 @@ const THEMES: [Theme; 7] = [
     // a raft of bamboo poles on a lake: the slab's front is water, and the walls
     // are holes in the raft down to it, emerald from light to deep
     Theme {
-        floor: ["#8f8648", "#857c42"],
-        seam: "#5e5629",
+        floor: ["#6c6536", "#645d31"],
+        seam: "#433c1b",
         side: "#168f77",
         wall: ["#a4f6de", "#52d8b8", "#1ca58c"],
         crate_: ["#e0a458", "#bd7f38", "#8a5a26"],
@@ -987,8 +988,8 @@ fn draw_raft(ctx: &CanvasRenderingContext2d, th: &Theme) {
     let half = T / 2.0;
     for k in 0..2 * H {
         let y = OY + k as f64 * half;
-        rect(ctx, "rgba(255,250,215,0.22)", OX, y + 3.0, w, 3.0);
-        rect(ctx, "rgba(36,32,8,0.38)", OX, y + half - 3.0, w, 3.0);
+        rect(ctx, "rgba(255,250,215,0.17)", OX, y + 3.0, w, 3.0);
+        rect(ctx, "rgba(26,22,4,0.42)", OX, y + half - 3.0, w, 3.0);
         let mut x = 30.0 + (cell_hash(k as usize, 29) % 90) as f64;
         while x < w - 20.0 {
             rect(ctx, th.seam, OX + x, y + 2.5, 2.0, half - 5.0);
@@ -997,13 +998,50 @@ fn draw_raft(ctx: &CanvasRenderingContext2d, th: &Theme) {
     }
 }
 
+/// Moss on the old raft: a few soft green patches in the gaps between its poles,
+/// more often on the edge of a hole, where the water is, than out on the raft.
+/// Never where a floor thing lies (`draw_decor`), nor on the holes themselves.
+fn draw_moss(ctx: &CanvasRenderingContext2d, tiles: &[Tile]) {
+    let hole = |tx: i32, ty: i32| (0..W).contains(&tx) && (0..H).contains(&ty) && tiles[(ty * W + tx) as usize] == Tile::Wall;
+    for c in 0..tiles.len() {
+        let (tx, ty) = cell_grid(c);
+        if hole(tx, ty) || cell_hash(c, 5).is_multiple_of(13) {
+            continue;
+        }
+        // toward the hole beside it, if there is one
+        let by = [(0, -1), (0, 1), (-1, 0), (1, 0)].into_iter().find(|&(dx, dy)| hole(tx + dx, ty + dy));
+        let r = cell_hash(c, 83);
+        if !r.is_multiple_of(if by.is_some() { 2 } else { 7 }) {
+            continue;
+        }
+        let (x0, y0) = (OX + tx as f64 * T, OY + ty as f64 * T);
+        let (cx, cy) = match by {
+            Some((0, -1)) => (x0 + 12.0 + (r >> 4) as f64 % 24.0, y0 + 7.0),
+            Some((0, 1)) => (x0 + 12.0 + (r >> 4) as f64 % 24.0, y0 + T - 6.0),
+            Some((-1, _)) => (x0 + 9.0, y0 + T / 2.0 * ((r >> 4) % 2) as f64 + T / 4.0),
+            Some(_) => (x0 + T - 9.0, y0 + T / 2.0 * ((r >> 4) % 2) as f64 + T / 4.0),
+            None => (x0 + 10.0 + (r >> 4) as f64 % 28.0, y0 + T / 2.0 * ((r >> 6) % 2) as f64),
+        };
+        let size = 1.05 + ((r >> 9) % 5) as f64 * 0.12;
+        for (k, (dx, dy, rx, ry)) in [(0.0, 0.0, 7.0, 4.0), (-6.0, 1.0, 5.0, 3.2), (6.5, 0.5, 5.5, 3.4), (2.0, -2.0, 4.0, 2.8)].into_iter().enumerate() {
+            if k == 3 && r & 1 == 1 {
+                continue;
+            }
+            blob(ctx, "rgba(70,112,40,0.92)", cx + dx * size, cy + dy * size, rx * size, ry * size);
+        }
+        for (dx, dy, rr) in [(-2.0, -1.0, 1.6), (3.0, -0.5, 1.3), (-6.0, 0.5, 1.1)] {
+            blob(ctx, "rgba(150,196,82,0.9)", cx + dx * size, cy + dy * size, rr * size, rr * size);
+        }
+    }
+}
+
 /// The lake's walls: holes in the raft down to the water, one pool where holes
 /// meet. The water is one clear lake under the whole board, light at its top left
-/// and deeper at its bottom right (`th.wall`), and a mirror: two broad bands of
-/// sky lie across it, and a crate standing at a hole's far edge shows upside
-/// down in it, as does the side of the raft's last pole. Under every edge the
-/// raft's shadow, and on the water, in most holes, a water lily (the theme's wall
-/// pictures).
+/// and deeper at its bottom right (`th.wall`): pebbles show on its bottom, two
+/// broad bands of sky lie across it, and the side of the raft's last pole shows
+/// upside down in it. Under every edge the raft's shadow. The fish and the water
+/// lilies come each frame (`ambient::water`). Crates were mirrored in it too, and
+/// looked like boxes sunk in the lake.
 fn draw_holes(ctx: &CanvasRenderingContext2d, th: &Theme, tiles: &[Tile]) {
     let hole = |tx: i32, ty: i32| (0..W).contains(&tx) && (0..H).contains(&ty) && tiles[(ty * W + tx) as usize] == Tile::Wall;
     let cells: Vec<(usize, i32, i32)> = (0..tiles.len())
@@ -1029,30 +1067,33 @@ fn draw_holes(ctx: &CanvasRenderingContext2d, th: &Theme, tiles: &[Tile]) {
     }
     ctx.set_fill_style_canvas_gradient(&water);
     ctx.fill_rect(OX, OY, w, h);
+    // pebbles on the bottom, then the water over them again, thinly
+    for &(c, tx, ty) in &cells {
+        for k in 0..3 {
+            let r = cell_hash(c * 3 + k, 67);
+            let (x, y) = (OX + (tx as f64 + 0.15 + (r % 70) as f64 / 100.0) * T, OY + (ty as f64 + 0.3 + ((r >> 8) % 60) as f64 / 100.0) * T);
+            let (rx, ry) = (4.0 + ((r >> 16) % 5) as f64, 3.0 + ((r >> 20) % 3) as f64);
+            blob(ctx, ["#557f71", "#6f9a8a", "#466f63"][(r >> 24) as usize % 3], x, y, rx, ry);
+            blob(ctx, "rgba(220,255,240,0.35)", x - rx * 0.25, y - ry * 0.35, rx * 0.45, ry * 0.35);
+        }
+    }
+    ctx.set_global_alpha(0.28);
+    ctx.set_fill_style_canvas_gradient(&water);
+    ctx.fill_rect(OX, OY, w, h);
+    ctx.set_global_alpha(1.0);
     let sky = ctx.create_linear_gradient(OX, OY, OX + h, OY + h);
     for (at, a) in [(0.14, 0.0), (0.22, 0.2), (0.3, 0.0), (0.55, 0.0), (0.63, 0.15), (0.71, 0.0)] {
         let _ = sky.add_color_stop(at, &format!("rgba(255,255,255,{a})"));
     }
     ctx.set_fill_style_canvas_gradient(&sky);
     ctx.fill_rect(OX, OY, w, h);
-    // the mirror: what stands at a pool's far edge, upside down under the water line
+    // the mirror: the side of the raft's last pole, upside down under the water line
     const POLE: f64 = 6.0;
-    ctx.set_global_alpha(0.34);
-    for &(c, tx, ty) in &cells {
-        if hole(tx, ty - 1) {
-            continue;
+    for &(_, tx, ty) in &cells {
+        if !hole(tx, ty - 1) {
+            rect(ctx, "rgba(67,60,27,0.34)", OX + tx as f64 * T, OY + ty as f64 * T + POLE, T, POLE);
         }
-        let line = OY + ty as f64 * T + POLE;
-        ctx.save();
-        let _ = ctx.translate(0.0, 2.0 * line);
-        let _ = ctx.scale(1.0, -1.0);
-        rect(ctx, th.seam, OX + tx as f64 * T, line - POLE, T, POLE);
-        if ty > 0 && tiles[c - W as usize] == Tile::Crate {
-            draw_crate(ctx, th, LAKE, c - W as usize, 0.0);
-        }
-        ctx.restore();
     }
-    ctx.set_global_alpha(1.0);
     // a glint or two on the water
     ctx.begin_path();
     for &(c, tx, ty) in &cells {
@@ -1064,17 +1105,6 @@ fn draw_holes(ctx: &CanvasRenderingContext2d, th: &Theme, tiles: &[Tile]) {
     ctx.set_stroke_style_str("rgba(255,255,255,0.5)");
     ctx.set_line_width(1.6);
     ctx.stroke();
-    if let Some(sheet) = art(LAKE) {
-        for &(c, tx, ty) in &cells {
-            let r = cell_hash(c, 59);
-            if r % 4 == 3 {
-                continue; // open water
-            }
-            let side = T * 0.78;
-            let (x, y) = (OX + (tx as f64 + 0.5) * T + (r >> 4) as f64 % 9.0 - 4.0, OY + (ty as f64 + 0.56) * T + (r >> 9) as f64 % 7.0 - 3.0);
-            sprites::draw(ctx, sheet, (r >> 2) as usize % 3, false, (x - side / 2.0, y - side / 2.0, side, side));
-        }
-    }
     // the side of the raft's last pole along the far edge, its shadow on the water,
     // and a thinner shadow under the side edges
     for &(_, tx, ty) in &cells {
@@ -1619,7 +1649,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     floor(ctx, layers.as_deref_mut(), kind, &st.tiles, zoom);
     begin(ctx, zoom);
     if kind == LAKE {
-        ambient::water(ctx, &st.tiles, v.time);
+        ambient::water(ctx, &st.tiles, art(LAKE), v.time);
     }
 
     for b in &st.bombs {
