@@ -102,6 +102,51 @@ fn bombs_explode_break_crates_and_chain() {
     assert_eq!(st.tiles[idx(6, 2)], Tile::Floor, "chained bomb breaks the crate in its range");
     assert_eq!(st.tiles[idx(2, 5)], Tile::Crate, "range 2 does not reach three cells");
     assert!(st.flames[idx(3, 2)] > 0);
+    assert_eq!(st.flames[idx(6, 2)], 0, "the broken crate's cell does not burn");
+}
+
+#[test]
+fn stepping_where_a_crate_just_broke_does_not_hurt() {
+    let mut st = board(&[(2, 2, 0), (12, 10, 1)]);
+    st.tiles[idx(4, 2)] = Tile::Crate;
+    hold(&mut st, 0, BOMB, 1);
+    // hide below the bomb's reach, then wait for it
+    st.players[0].x = center(5);
+    st.players[0].y = center(5);
+    while !st.bombs.is_empty() {
+        hold(&mut st, 0, IDLE, 1);
+    }
+    assert_eq!(st.tiles[idx(4, 2)], Tile::Floor, "the blast broke the crate");
+    assert!(st.flames[idx(3, 2)] > 0, "the cell before it burns");
+    assert_eq!(st.flames[idx(4, 2)], 0, "where the crate was does not");
+    // straight into the crate's cell while the blast still burns next to it
+    st.items[idx(4, 2)] = None;
+    st.players[0].x = center(4);
+    st.players[0].y = center(2);
+    hold(&mut st, 0, IDLE, 1);
+    assert!(st.players[0].alive && st.players[0].trapped == 0, "nothing hurt the player there");
+}
+
+#[test]
+fn a_crate_broken_by_one_bomb_still_stops_the_next_in_the_chain() {
+    let mut st = board(&[(2, 2, 0), (12, 10, 1)]);
+    // two bombs on either side of a crate, both going off in the same tick
+    st.tiles[idx(5, 2)] = Tile::Crate;
+    st.players[0].bombs = 2;
+    st.players[0].range = 4;
+    hold(&mut st, 0, BOMB, 1);
+    st.players[0].x = center(8);
+    hold(&mut st, 0, IDLE, 1);
+    hold(&mut st, 0, BOMB, 1);
+    for b in &mut st.bombs {
+        b.fuse = 1;
+    }
+    st.players[0].x = center(12);
+    st.players[0].y = center(6);
+    hold(&mut st, 0, IDLE, 1);
+    assert_eq!(st.tiles[idx(5, 2)], Tile::Floor);
+    assert_eq!(st.flames[idx(5, 2)], 0, "neither blast burns through where the crate was");
+    assert!(st.flames[idx(4, 2)] > 0 && st.flames[idx(6, 2)] > 0);
 }
 
 #[test]

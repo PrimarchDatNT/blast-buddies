@@ -30,7 +30,7 @@ Di chuyển: mũi tên hoặc WASD. Đặt bom: Space hoặc J (có găng thì b
 
 ## Luật chơi
 
-- Bàn 23×15, chạy 60 tick/giây. Bom nổ sau 2,5 giây, tia lửa chặn bởi tường và dừng ở thùng; bom trúng lửa nổ theo dây chuyền.
+- Bàn 23×15, chạy 60 tick/giây. Bom nổ sau 2,5 giây, tia lửa chặn bởi tường và dừng ở thùng; bom trúng lửa nổ theo dây chuyền. Thùng vỡ hứng trọn tia lửa: ô của nó không cháy, nên bước vào ngay chỗ thùng vừa vỡ (nhặt item) không bị trúng lửa; thùng vỡ trong cùng tick vẫn chặn tia của quả bom khác trong dây chuyền.
 - Trúng lửa thì bị nhốt trong bong bóng 5,5 giây: đồng đội chạm vào để cứu, đối thủ chạm vào là thua, có kim thì tự thoát. Hết giờ bong bóng vỡ.
 - Thùng vỡ có 45% rơi item: thêm bom, tăng tầm lửa, tăng tốc, kim, tầm lửa tối đa, giày đá bom, khiên, găng ném bom, bom kích nổ.
 - Có giày thì đi thẳng vào quả bom là đá nó lăn đi (khoảng 8 ô/giây). Bom lăn tới khi gặp tường, thùng, bom khác, người chơi hay quái thì dừng ở ô trước đó; lăn vào lửa thì nổ ngay. Không đá được quả bom mình đang đứng lên.
@@ -116,7 +116,7 @@ crates: 72
 - `#` tường, `X` thùng, `.` thùng hoặc sàn (ngẫu nhiên mỗi ván), dấu cách là sàn, `1`–`8` chỗ xuất phát (đủ cả tám).
 - Bản đồ boss có thêm `m` là chỗ quái đợt đầu đứng (ít nhất 6) và một `B` là ô trên trái của chỗ 2×2 boss rơi xuống.
 
-Nền của trang quanh khung game là ảnh `web/assets/bg/<tên file map>.webp` (1920×1080), đổi theo map đang chọn hay map của phòng và chỉ tải ảnh đó; chưa có ảnh thì trang giữ nền giấy kem. Khung game giãn theo cửa sổ (giữ tỉ lệ, chừa dòng hướng dẫn phím bên dưới); canvas vẽ theo độ phân giải thật nên phóng to vẫn nét. Game không có khung riêng: sân (có bóng mờ bên dưới), thẻ người chơi và đồng hồ đặt thẳng lên ảnh nền. Mười hai ảnh cùng một kiểu: diorama 3D hoạt hình mềm như nhân vật, vài thứ lớn dọc hai bên trái phải và ở góc, giữa trống và êm, nắng ấm, vẽ bằng FLUX.2 klein trên laptop MSI (cách làm lại ở `art-direction/PROMPTS-BACKDROPS.md`). Riêng Hồ Hoa Súng là tranh nền kiểu phim anime lúc chạng vạng, không nắng (`LAGOON`, xem phần hồ ở dưới).
+Nền của trang quanh khung game là ảnh `web/assets/bg/<tên file map>.webp` (1920×1080), đổi theo map đang chọn hay map của phòng và chỉ tải ảnh đó; chưa có ảnh thì trang giữ nền giấy kem. Khung game giãn theo cửa sổ (giữ tỉ lệ, chừa dòng hướng dẫn phím bên dưới); canvas vẽ theo độ phân giải thật nên phóng to vẫn nét. Game không có khung riêng: sân (có bóng mờ bên dưới), thẻ người chơi và đồng hồ đặt thẳng lên ảnh nền. Mười một ảnh cùng một kiểu: diorama 3D hoạt hình mềm như nhân vật, vài thứ lớn dọc hai bên trái phải và ở góc, giữa trống và êm, nắng ấm, vẽ bằng FLUX.2 klein trên laptop MSI (cách làm lại ở `art-direction/PROMPTS-BACKDROPS.md`). Riêng Hồ Hoa Súng và Đầm Hà Mã (cùng theme hồ) là tranh nền kiểu phim anime lúc chạng vạng, không nắng (`LAGOON`, `SWAMP`: đầm hoang có lau sậy và đá rêu; xem phần hồ ở dưới).
 
 Viết sai thì build dừng và chỉ ra file, dòng. `cargo test -p bb-sim` kiểm thêm chỗ xuất phát nào cũng né được quả bom đầu, thùng vỡ hết thì không ô nào bị tường bịt kín, và cho bot chơi thử từng bản đồ. File được nhúng vào cả server lẫn client lúc build, nên sửa xong phải build lại cả hai.
 

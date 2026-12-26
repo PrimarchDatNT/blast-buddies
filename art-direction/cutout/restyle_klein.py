@@ -161,7 +161,17 @@ LAGOON = ("A wide 16:9 background painting for a cute casual game, seen from hig
           "The whole middle is open, calm, mirror-like water. A lush hand-painted anime film background at dusk, rich "
           "dark emerald and deep teal colours, darker toward the corners, a soft glow only from the fireflies. No people, "
           "animals, boats, land, text, frames or logos.")
-OWN_PROMPT = {"08-ho-hoa-sung": LAGOON}
+# The hippo's swamp, the same lake at night as LAGOON, a wilder corner of it.
+SWAMP = ("A wide 16:9 background painting for a cute casual game, seen from high above, looking straight down at the "
+         "middle of a wild swamp lake at dusk: no shore, no land, no trees, the water fills the whole picture edge to "
+         "edge. Deep dark emerald green water as still as a mirror, clear and calm, with faint reflections; clumps of "
+         "tall reeds and a few round mossy grey stones poking out of the water along the edges and in the corners, "
+         "groups of round lily pads with pink and white water lilies among them; no beams of light, no sunlight; many "
+         "tiny glowing fireflies, cyan and warm yellow, over the water. The whole middle is open, calm, mirror-like "
+         "water. A lush hand-painted anime film background at dusk, rich dark emerald and deep teal colours, darker "
+         "toward the corners, a soft glow only from the fireflies. No people, animals, boats, land, text, frames or "
+         "logos.")
+OWN_PROMPT = {"08-ho-hoa-sung": LAGOON, "12-dam-ha-ma": SWAMP}
 # {map file: (what is round the edges, what fills the middle)}
 SCENES = {
     "01-dong-co-nang": (("a few round green bushes and small round trees, a low wooden fence along part of the edge, "
@@ -243,7 +253,7 @@ PICKS: dict[str, dict] = {
     # the crate with its wooden lid showing
     "meadow": {3: 12},
     # dark open water at dusk, lilies down both sides, no sunlight
-    "backdrops": {"08-ho-hoa-sung": 50},
+    "backdrops": {"08-ho-hoa-sung": 50, "12-dam-ha-ma": 60},
 }
 
 

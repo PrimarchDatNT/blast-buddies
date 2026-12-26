@@ -875,13 +875,16 @@ fn explode_bombs(st: &mut State) {
                 let c = idx(cx, cy);
                 match st.tiles[c] {
                     Tile::Wall => break,
+                    // a crate takes the blast and goes with it: its cell does not
+                    // burn on, which hurt whoever stepped in where it had been
                     Tile::Crate => {
                         st.tiles[c] = Tile::Floor;
-                        ignite(st, c, shape, foe, &revealed);
                         revealed[c] = true;
                         st.items[c] = roll_item(st);
                         break;
                     }
+                    // one broken this tick still stops the other blasts of the chain
+                    Tile::Floor if revealed[c] => break,
                     Tile::Floor => {
                         if let Some(j) = (0..n).find(|&j| {
                             !done[j] && st.bombs[j].fly == 0 && st.bombs[j].tx as i32 == cx && st.bombs[j].ty as i32 == cy
