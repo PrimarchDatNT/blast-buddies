@@ -1,6 +1,6 @@
 // Menus, lobby and the connection: a WebSocket, and a WebRTC data channel
 // for the game. The game itself runs in Rust (pkg/).
-import init, { App, portrait as drawPortrait, hero_sheet as heroSheet, monster_sheet as monsterSheet, plane_sheet as planeSheet, bomb_portrait as drawBomb, set_hero_art as setHeroArt, set_item_art as setItemArt, set_sheet as setSheet } from './pkg/bb_client.js';
+import init, { App, portrait as drawPortrait, hero_sheet as heroSheet, monster_sheet as monsterSheet, plane_sheet as planeSheet, bomb_portrait as drawBomb, set_hero_art as setHeroArt, set_item_art as setItemArt, set_sheet as setSheet, set_blast_style as setBlast, blast_preview as blastPreview } from './pkg/bb_client.js';
 
 await init();
 // The generated hero art, before any portrait is drawn. Without it the game
@@ -27,7 +27,11 @@ const sheet = (draw) => (scale = 2, time = performance.now()) => {
   draw(c, scale, time);
   return c;
 };
-window.blastBuddies = { app, heroSheet: sheet(heroSheet), monsterSheet: sheet(monsterSheet), planeSheet: sheet(planeSheet), net: () => (rtcOpen() ? 'rtc' : 'ws') };
+window.blastBuddies = { app, heroSheet: sheet(heroSheet), monsterSheet: sheet(monsterSheet), planeSheet: sheet(planeSheet), setBlast, blastPreview: (map, style, scale = 2, time = performance.now()) => {
+  const c = document.createElement('canvas');
+  blastPreview(c, map, style, scale, time);
+  return c;
+},  net: () => (rtcOpen() ? 'rtc' : 'ws') };
 
 const $ = (s) => document.querySelector(s);
 
@@ -72,7 +76,7 @@ const bossMaps = allMaps.filter(([, i]) => cat.bossMaps[i]);
 
 // maps are saved by name: their numbers change when one is added
 const saved = JSON.parse(localStorage.getItem('blast-buddies') || '{}');
-const prefs = { name: '', password: '', hero: 0, skin: 0, bots: 3, map: '', mode: 'ffa', bossMap: '', bossBots: 1, ...saved };
+const prefs = { name: '', password: '', hero: 0, skin: 0, blast: 0, bots: 3, map: '', mode: 'ffa', bossMap: '', bossBots: 1, ...saved };
 const save = () => localStorage.setItem('blast-buddies', JSON.stringify(prefs));
 
 // the room we are in, once the server has welcomed us
@@ -171,6 +175,10 @@ $('#room-map').replaceChildren(
 );
 options($('#my-hero'), cat.heroes, prefs.hero);
 options($('#my-skin'), cat.skins, prefs.skin);
+// how blasts look on this screen only: nobody else sees the choice
+options($('#blast'), cat.blasts, prefs.blast % cat.blasts.length);
+setBlast(prefs.blast);
+$('#blast').onchange = (e) => { prefs.blast = +e.target.value; save(); setBlast(prefs.blast); };
 options($('#my-team'), cat.teams.map((t) => `Đội ${t}`), 0);
 
 /** Buttons to pick `prefs[key]` from `names`, each with its picture. */

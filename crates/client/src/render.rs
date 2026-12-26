@@ -708,7 +708,7 @@ fn rainbow_glyph(ctx: &CanvasRenderingContext2d, x: f64, y: f64, s: f64) {
         let _ = ctx.arc_with_anticlockwise(cx, cy, r1, TAU, PI, true);
         ctx.close_path();
     };
-    for (i, (color, _)) in bands.iter().enumerate() {
+    for (i, color) in bands.iter().enumerate() {
         let r0 = outer - step * i as f64;
         arch(r0, r0 - step);
         ctx.set_fill_style_str(color);
@@ -1593,46 +1593,129 @@ fn fill_beams(ctx: &CanvasRenderingContext2d, beams: &[Beam], width: f64, color:
     }
 }
 
-/// The bands of a blast, outside in: each colour and its half-width in tiles.
-const RAINBOW: [(&str, f64); 6] = [
-    ("#ff2d55", 0.36),
-    ("#ff8a1f", 0.31),
-    ("#ffe02e", 0.26),
-    ("#2ee86b", 0.21),
-    ("#1fb2ff", 0.16),
-    ("#9b5cff", 0.11),
-];
-/// The white-hot core and the light around it, outside in; it pulses.
-const CORE: [(&str, f64); 3] = [("#b284ff", 0.095), ("#c9a8ff", 0.077), ("#ffffff", 0.06)];
+/// The colours of the range power-up's rainbow, outside in.
+const RAINBOW: [&str; 6] = ["#ff2d55", "#ff8a1f", "#ffe02e", "#2ee86b", "#1fb2ff", "#9b5cff"];
+/// The look of a blast: its colour round the edge, in the body and near the
+/// core, as "r,g,b". A blast is soft light with no edges: a wide halo, the body
+/// and its brighter middle (both drawn small, in the glow layer, and stretched,
+/// which blurs them), then a thin white-hot core that pulses, and electric arcs
+/// crackling along it. It was six hard rainbow bands once. Each player picks one
+/// in the menu; only their own screen changes.
+pub struct BlastStyle {
+    pub name: &'static str,
+    glow: &'static str,
+    body: &'static str,
+    inner: &'static str,
+}
 
-/// Blasts are rainbow beams of light lying on the floor: a glow that spills
-/// over the scene, the bands, then a white-hot core that pulses. With
-/// `walls`, only the part crossing walls (an air raid's), drawn over them.
+pub const BLAST_STYLES: [BlastStyle; 3] = [
+    BlastStyle { name: "Xanh điện", glow: "0,170,255", body: "40,215,255", inner: "190,246,255" },
+    BlastStyle { name: "Đỏ laser", glow: "255,20,50", body: "255,70,80", inner: "255,205,200" },
+    BlastStyle { name: "Xanh ngọc", glow: "0,230,120", body: "60,255,160", inner: "205,255,225" },
+];
+
+thread_local! {
+    static BLAST_STYLE: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Which of `BLAST_STYLES` blasts are drawn in.
+pub fn set_blast_style(n: usize) {
+    BLAST_STYLE.with(|s| s.set(n % BLAST_STYLES.len()));
+}
+
+/// Half-widths, in tiles, of the halo, the body and its middle, and the core.
+const HALO_W: f64 = 0.44;
+const BODY_W: f64 = 0.3;
+const INNER_W: f64 = 0.17;
+const CORE_W: f64 = 0.055;
+/// How long one shape of the arcs lasts, in ms: they jump, as sparks do, but
+/// not every frame.
+const ARC_MS: f64 = 70.0;
+
+/// Blasts are beams of light lying on the floor (`BlastStyle`). With `walls`,
+/// only the part crossing walls (an air raid's), drawn over them. Without the
+/// glow layer only the core and the arcs are drawn.
 fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st: &State, time: f64, zoom: f64, walls: bool) {
     let beams = beams(st, time, walls);
     if beams.is_empty() {
         return;
     }
+    let style = &BLAST_STYLES[BLAST_STYLE.with(Cell::get)];
     if let Some(l) = layers {
         l.paint_glow(ctx, zoom, |g| {
             let _ = g.transform(T, 0.0, 0.0, T, OX, OY);
-            g.set_shadow_color(&format!("hsla({:.0}, 100%, 70%, 0.95)", (time / 6.0) % 360.0));
-            g.set_shadow_blur(26.0 / GLOW_SCALE);
-            beam_path(g, &beams, 0.44);
-            g.set_fill_style_str("rgba(255, 255, 255, 0.35)");
+            g.set_shadow_color(&format!("rgba({},0.95)", style.glow));
+            g.set_shadow_blur(22.0 / GLOW_SCALE);
+            beam_path(g, &beams, HALO_W);
+            g.set_fill_style_str(&format!("rgba({},0.5)", style.glow));
+            g.fill();
+            g.set_shadow_blur(0.0);
+            beam_path(g, &beams, BODY_W);
+            g.set_fill_style_str(&format!("rgba({},0.95)", style.body));
+            g.fill();
+            beam_path(g, &beams, INNER_W);
+            g.set_fill_style_str(&format!("rgb({})", style.inner));
             g.fill();
         });
     }
     ctx.save();
     let _ = ctx.transform(T, 0.0, 0.0, T, OX, OY);
-    for (color, width) in RAINBOW {
-        fill_beams(ctx, &beams, width, color);
-    }
     let pulse = 1.0 + (time / 45.0).sin() * 0.25;
-    for (color, width) in CORE {
-        fill_beams(ctx, &beams, width * pulse, color);
-    }
+    fill_beams(ctx, &beams, CORE_W * 1.5 * pulse, "rgba(255,255,255,0.55)");
+    fill_beams(ctx, &beams, CORE_W * pulse, "#ffffff");
     ctx.restore();
+    draw_arcs(ctx, &beams, style, time);
+}
+
+/// Electric arcs along the beams: on most cells a jagged line zigzags across the
+/// beam from one side of the cell to the other, now and then with a spark
+/// leaping off it. All of them one path, stroked twice: the colour, then white.
+fn draw_arcs(ctx: &CanvasRenderingContext2d, beams: &[Beam], style: &BlastStyle, time: f64) {
+    let frame = (time / ARC_MS) as u32;
+    ctx.begin_path();
+    for b in beams {
+        let cell = (b.y as usize) * W as usize + b.x as usize;
+        for (axis, [a0, a1]) in [(0, b.h), (1, b.v)] {
+            if a0 + a1 == 0.0 {
+                continue;
+            }
+            let r = cell_hash(cell * 2 + axis, frame.wrapping_mul(2_654_435_761));
+            if r.is_multiple_of(3) {
+                continue; // quiet for now
+            }
+            let jag = |k: u32| ((cell_hash(r as usize, k) % 2001) as f64 / 1000.0 - 1.0) * BODY_W * 0.85 * b.w;
+            // along the beam from -a0 to a1 past the cell's centre, across by `jag`
+            let at = |t: f64, k: u32| {
+                let along = -a0 + (a0 + a1) * t;
+                let across = if k == 0 || k == 5 { 0.0 } else { jag(k) };
+                if axis == 0 { (b.x + along, b.y + across) } else { (b.x + across, b.y + along) }
+            };
+            let (x, y) = pos(at(0.0, 0).0, at(0.0, 0).1);
+            ctx.move_to(x, y);
+            for k in 1..=5 {
+                let (x, y) = pos(at(k as f64 / 5.0, k).0, at(k as f64 / 5.0, k).1);
+                ctx.line_to(x, y);
+            }
+            if r % 5 == 1 {
+                // a spark leaping off the middle
+                let (sx, sy) = at(0.5, 2);
+                let out = if r & 64 == 0 { 1.0 } else { -1.0 } * BODY_W * 1.4 * b.w;
+                let (ex, ey) = if axis == 0 { (sx + 0.12, sy + out) } else { (sx + out, sy + 0.12) };
+                let (x, y) = pos(sx, sy);
+                ctx.move_to(x, y);
+                let (x, y) = pos(ex, ey);
+                ctx.line_to(x, y);
+            }
+        }
+    }
+    ctx.set_line_join("round");
+    ctx.set_stroke_style_str(&format!("rgba({},0.75)", style.glow));
+    ctx.set_line_width(4.0);
+    ctx.stroke();
+    ctx.set_stroke_style_str("rgba(255,255,255,0.95)");
+    ctx.set_line_width(1.7);
+    ctx.stroke();
+    ctx.set_line_join("miter");
 }
 
 // ---------------------------------------------------------------- frame
@@ -2836,7 +2919,7 @@ mod tests {
             let arm = |bit: usize| if shape >> bit & 1 == 1 { 0.5 } else { 0.0 };
             // as wide as a beam gets: the widest band of a wobbling flame
             let b = Beam { x: 3.5, y: 2.5, w: 1.05, hub: false, h: [arm(0), arm(1)], v: [arm(2), arm(3)] };
-            for (_, width) in RAINBOW {
+            for width in [HALO_W, BODY_W, INNER_W, CORE_W * 1.5 * 1.25] {
                 if b.disc(width).is_some() {
                     continue;
                 }

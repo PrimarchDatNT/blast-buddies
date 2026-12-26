@@ -167,6 +167,7 @@ impl App {
         serde_json::json!({
             "heroes": HEROES,
             "skins": BOMB_SKINS,
+            "blasts": render::BLAST_STYLES.iter().map(|b| b.name).collect::<Vec<_>>(),
             "sheets": sprites::names(),
             "heroColors": heroes::HERO_COLORS,
             "size": [render::GAME_W, render::GAME_H],
@@ -430,6 +431,7 @@ impl App {
             "me": me,
             "phase": format!("{:?}", st.phase),
             "bombs": st.bombs.len(),
+            "flames": st.flames.iter().filter(|&&f| f > 0).count(),
             "crates": st.tiles.iter().filter(|&&t| t == bb_sim::Tile::Crate).count(),
             "boss": st.mode == GameMode::Boss,
             "wave": st.wave,
@@ -453,6 +455,54 @@ impl App {
 #[wasm_bindgen]
 pub fn set_hero_art(img: HtmlImageElement) {
     heroes::set_art(img);
+}
+
+/// Picks how blasts look on this screen, one of `render::BLAST_STYLES`
+/// (wrapping round): the menu's "Tia nổ", or `blastBuddies.setBlast(n)`.
+#[wasm_bindgen]
+pub fn set_blast_style(n: usize) {
+    render::set_blast_style(n);
+}
+
+/// A frame of map `map` with two blasts going off in the middle, drawn in blast
+/// style `style`, for comparing the styles: `blastBuddies.blastPreview(map,
+/// style)` in the console. The page's picture of the map is not in it.
+#[wasm_bindgen]
+pub fn blast_preview(canvas: &HtmlCanvasElement, map: u8, style: usize, scale: f64, time: f64) -> Result<(), JsValue> {
+    use bb_sim::{FLAME_CENTER, FLAME_H, FLAME_TICKS, FLAME_V, Tile, W};
+    canvas.set_width((render::GAME_W as f64 * scale) as u32);
+    canvas.set_height((render::GAME_H as f64 * scale) as u32);
+    let ctx: CanvasRenderingContext2d = canvas.get_context("2d")?.ok_or("no 2d context")?.dyn_into()?;
+    let doc = web_sys::window().and_then(|w| w.document()).ok_or("no document")?;
+    let mut st = bb_sim::new_game(map, 7, &[PlayerSpec { team: 0, hero: 0, skin: 0 }]);
+    st.phase = Phase::Playing;
+    st.time_left -= 300; // past the "start!" card
+    // a big cross and a smaller one, on cleared floor, at full strength
+    for (bx, by, r) in [(11i32, 7i32, 6i32), (17, 3, 3)] {
+        let mut burn = |x: i32, y: i32, shape: u8| {
+            let c = (y * W + x) as usize;
+            st.tiles[c] = Tile::Floor;
+            st.items[c] = None;
+            st.flames[c] = FLAME_TICKS - 8;
+            st.flame_shape[c] |= shape;
+        };
+        burn(bx, by, FLAME_CENTER);
+        for k in 1..=r {
+            burn(bx - k, by, FLAME_H);
+            burn(bx + k, by, FLAME_H);
+            if by - k >= 0 {
+                burn(bx, by - k, FLAME_V);
+            }
+            if by + k < bb_sim::H {
+                burn(bx, by + k, FLAME_V);
+            }
+        }
+    }
+    render::set_blast_style(style);
+    let names = ["Bạn".to_string()];
+    let view = render::View { st: &st, me: Some(0), names: &names, offsets: &[], time, ping: None, hint: None };
+    render::draw(&ctx, render::Layers::new(&doc).as_mut(), &view, &render::Fx::default(), scale);
+    Ok(())
 }
 
 /// Hands over the power-up icon sheet (web/assets/items.webp) once the page
