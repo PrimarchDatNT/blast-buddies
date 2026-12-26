@@ -457,13 +457,14 @@ const THEMES: [Theme; 7] = [
         trim: "#ee1f10",
         decor: "#ffffff",
     },
-    // grey concrete, black and yellow iron pillars, orange boxes
+    // grey concrete, black and yellow iron pillars, grey electric cabinets,
+    // dark yellow wooden crates and orange boxes: the shards of a crate are of both
     Theme {
         floor: ["#c6c8ca", "#bbbec1"],
         seam: "#a4a8ac",
         side: "#6c7075",
         wall: ["#45464b", "#2c2d31", "#1c1d20"],
-        crate_: ["#ff9a2e", "#e8781a", "#b4551a"],
+        crate_: ["#d69e22", "#e8781a", "#8a5a1e"],
         trim: "#f3d9a4",
         decor: "#8f9396",
     },

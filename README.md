@@ -135,7 +135,7 @@ Mọi thứ được vẽ bằng path trên Canvas 2D từ Rust, theo kiểu min
 - `render.rs`: sân 23×15 ô (mỗi ô 48 px) đặt trên bệ. Có 7 theme:
   - đồng cỏ: bụi cây cắt vuông có hoa và tảng đá phủ cỏ làm tường, thùng gỗ có nắp và kiện rơm, hoa cúc, cỏ, nấm, sỏi trên sàn (sheet vẽ từ chữ bằng klein, kiểu 2.5D có tô bóng: `MEADOW` trong `restyle_klein.py`; trước đó khối vẽ bằng code, nhìn phẳng);
   - băng: khối băng trong, khối tuyết, băng xanh nứt làm tường, hộp quà và thùng gỗ phủ tuyết, bông tuyết và quả thông trên sàn;
-  - xưởng: sàn bê tông xám, trụ sắt đen sọc vàng đen và tủ điện xám có biển tia sét làm tường, hộp các-tông cam và thùng nhựa cam làm thùng phá được (tường đen, thùng cam: không nhầm được), nắp cống, đai ốc, vết nứt, ốc vít trên sàn;
+  - xưởng: sàn bê tông xám, trụ sắt đen sọc vàng đen và tủ điện xám có biển tia sét làm tường, thùng gỗ vàng đậm in bánh răng và thùng nhựa cam làm thùng phá được (tường đen xám, thùng vàng cam: không nhầm được), nắp cống, đai ốc, vết nứt, ốc vít trên sàn;
   - núi lửa: đá bazan nứt dung nham, đá có vũng dung nham, đá mọc tinh thể đỏ làm tường, thùng quặng sáng và thùng sắt, tro và sỏi trên sàn;
   - rừng: gạch đền phủ rêu, thùng tre, dương xỉ, hoa và nấm trên sàn;
   - hồ: sàn bè ván trơn nổi trên nước, chậu gỗ đựng nước có lá súng hay hoa súng làm tường, hộp mây và thùng gỗ xanh, lá súng, cuộn dây, chuồn chuồn trên sàn; bản vẽ lại đầu tiên vẫn rối (lưới, nơ dây, tượng ếch), nên sheet hồ được vẽ thẳng từ mô tả chữ từng ô (`LAKE` trong `restyle_klein.py`), chỉ có đúng những gì được nêu;

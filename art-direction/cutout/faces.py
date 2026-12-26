@@ -36,7 +36,8 @@ HAZARD = "hazard"  # a front painted here: yellow and black stripes
 # theme: five (top, front) blocks, three walls then two crates, and four floor things.
 # The workshop's floor is grey concrete: its walls are black iron pillars striped
 # yellow and black and, a third of them, grey electric cabinets, which nothing breaks,
-# and its crates are orange boxes, so the two never pass for each other.
+# and its crates are dark yellow wooden crates and orange boxes, so the two never pass
+# for each other.
 FACES = {
     "workshop": (
         [("a plain black iron plate with four round bolts near its corners", HAZARD),
@@ -44,8 +45,9 @@ FACES = {
           ("grey painted sheet steel with a yellow triangle warning sign with a black lightning bolt in its middle and a "
           "small black keyhole on its right")),
          ("a plain black iron plate with one big hexagonal bolt head in its middle", HAZARD),
-         ("the top of a bright orange cardboard box with a strip of pale tan tape across its middle",
-          "the side of a bright orange cardboard box with a small white label"),
+         ("a crate lid of rich dark yellow golden-ochre wood planks stamped with a black gear symbol in its middle",
+          ("rich dark yellow golden-ochre wood planks inside a darker brown wooden frame, stamped with a small black gear "
+           "symbol in its middle")),
          ("the lid of a bright orange plastic crate with two small hand-hole slots",
           "the side of a bright orange plastic crate with raised ribs and a hand-hole slot")],
         ["a small square steel floor drain grate",
@@ -56,6 +58,8 @@ FACES = {
     ),
 }
 PICKS: dict[str, dict[str, int]] = {}
+# klein's yellows run from lemon to ochre: these blocks' yellow is brought to this one
+GOLD: dict[str, dict[int, tuple[int, int, int]]] = {"workshop": {3: (214, 158, 34)}}
 INK = (42, 37, 33, 255)
 W = 480  # a top face's side when put together
 SIDE = 720  # a cell of the sheet
@@ -123,7 +127,17 @@ def build_block(theme: str, n: int) -> Image.Image:
         front = Image.open(picked(theme, f"{n}_front")).convert("RGB").resize((W, fh), Image.Resampling.LANCZOS)
         if n >= WALLS:
             top, front = (ImageEnhance.Color(f).enhance(TONE) for f in (top, front))
+        if gold := GOLD.get(theme, {}).get(n):
+            top, front = to_gold(top, front, gold)
     return compose(top, front)
+
+
+def to_gold(top: Image.Image, front: Image.Image, gold: tuple[int, int, int]) -> tuple[Image.Image, Image.Image]:
+    """Both faces scaled, channel by channel, so that the top's yellow comes out `gold`."""
+    px = np.asarray(top, np.float32)
+    yellow = (px[..., 0] > 140) & (px[..., 0] - px[..., 2] > 80) & (px[..., 1] > 90)
+    gain = np.clip(np.array(gold) / px[yellow].mean(0), 0.6, 1.3)
+    return tuple(Image.fromarray(np.clip(np.asarray(f, np.float32) * gain, 0, 255).astype(np.uint8)) for f in (top, front))
 
 
 def compose(top: Image.Image, front: Image.Image) -> Image.Image:
