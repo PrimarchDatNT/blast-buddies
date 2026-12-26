@@ -1,6 +1,6 @@
 """Cuts Gemini's sheets out and packs them for the game.
 
-    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle lake desert backdrops]
+    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle lake desert meadow backdrops]
 
 Needs numpy and Pillow, any OS. Reads art-direction/<planes|boss|bombs|jungle|lake|desert>/:
 sheets drawn by Gemini (prompts in PROMPTS-PLANES.md and PROMPTS-BOSS.md), a grid
@@ -223,6 +223,8 @@ if __name__ == "__main__":
     # the maps' bot heroes are in the heroes' sheet now (klein_heroes.py, hero_atlas.py)
     sheets = {"planes": planes, "boss": boss, "bombs": bombs, "backdrops": backdrops,
               # the lake's blocks stand low in their cells, and frames and handles stick out of them
-              "jungle": partial(tiles, "jungle"), "lake": partial(tiles, "lake", 0.7, 0.1), "desert": partial(tiles, "desert", 0.7, 0.1)}
+              "jungle": partial(tiles, "jungle"), "lake": partial(tiles, "lake", 0.7, 0.1), "desert": partial(tiles, "desert", 0.7, 0.1),
+              # klein-meadow.webp only: no Gemini picture of the meadow
+              "meadow": partial(tiles, "meadow", 0.7, 0.1)}
     for name in sys.argv[1:] or sheets:
         sheets[name]()

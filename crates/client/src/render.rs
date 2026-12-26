@@ -222,12 +222,15 @@ impl Layers {
 
 fn draw_ground(ctx: &CanvasRenderingContext2d, kind: usize, zoom: f64) {
     begin(ctx, zoom);
-    draw_backdrop(ctx);
     draw_board(ctx, &THEMES[kind], kind);
 }
 
-/// The backdrop, the board and the shadows of its blocks.
+/// The board and the shadows of its blocks, on a clear canvas: the page's
+/// picture of the map shows round the board.
 fn floor(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usize, tiles: &[Tile], zoom: f64) {
+    let (w, h) = canvas_size(ctx);
+    let _ = ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+    ctx.clear_rect(0.0, 0.0, w as f64, h as f64);
     match layers {
         Some(l) => l.paint_floor(ctx, kind, tiles, zoom),
         None => {
@@ -425,8 +428,6 @@ struct Theme {
     seam: &'static str,
     /// The front of the slab.
     side: &'static str,
-    /// The tinted footprint under the slab.
-    halo: &'static str,
     /// Top and front faces, and a darker shade for details.
     wall: [&'static str; 3],
     crate_: [&'static str; 3],
@@ -442,7 +443,6 @@ const THEMES: [Theme; 7] = [
         floor: ["#c0ea8c", "#b1e077"],
         seam: "#98ce64",
         side: "#ae7e42",
-        halo: "#8ed74b",
         wall: ["#8ed74b", "#5fa637", "#418624"],
         crate_: ["#febf49", "#e49524", "#b06f24"],
         trim: "#8e571c",
@@ -452,7 +452,6 @@ const THEMES: [Theme; 7] = [
         floor: ["#afd5fe", "#9cc6f9"],
         seam: "#83b0ed",
         side: "#6f9ada",
-        halo: "#65a7f8",
         wall: ["#a1ccff", "#5da4f6", "#3780e0"],
         crate_: ["#b891ff", "#9264f2", "#7244d9"],
         trim: "#ee1f10",
@@ -462,7 +461,6 @@ const THEMES: [Theme; 7] = [
         floor: ["#f1cf8e", "#e3bd79"],
         seam: "#cca362",
         side: "#ab7f46",
-        halo: "#febf49",
         wall: ["#cac1b4", "#998e7f", "#6d6458"],
         crate_: ["#f4b556", "#da922f", "#a7702a"],
         trim: "#fcdb96",
@@ -472,7 +470,6 @@ const THEMES: [Theme; 7] = [
         floor: ["#f7bf82", "#ecae69"],
         seam: "#d78d4e",
         side: "#864026",
-        halo: "#ff842f",
         wall: ["#7c759e", "#534e75", "#373356"],
         crate_: ["#f6a72f", "#c27a23", "#9a5912"],
         trim: "#563321",
@@ -482,18 +479,16 @@ const THEMES: [Theme; 7] = [
         floor: ["#86bf5e", "#78b152"],
         seam: "#649c42",
         side: "#7a5a34",
-        halo: "#3f8f4f",
         wall: ["#a9b39a", "#7c886f", "#4f5b46"],
         crate_: ["#f2c14e", "#cf9330", "#8f5f1e"],
         trim: "#7a4a1c",
         decor: "#3f7d2f",
     },
-    // a raft of planks on a lake: the slab's front and the halo are water
+    // a raft of planks on a lake: the slab's front is water
     Theme {
         floor: ["#dcc394", "#d3b886"],
         seam: "#a98c5c",
         side: "#3f8ea6",
-        halo: "#4fa9bd",
         wall: ["#6cc0c4", "#3f95a6", "#3f8a3c"],
         crate_: ["#e0a458", "#bd7f38", "#8a5a26"],
         trim: "#6e4519",
@@ -503,13 +498,13 @@ const THEMES: [Theme; 7] = [
         floor: ["#ecd49c", "#e6cc92"],
         seam: "#cca96a",
         side: "#b07a45",
-        halo: "#d9a860",
         wall: ["#d99a62", "#b4713f", "#86502c"],
         crate_: ["#d9774a", "#b4552f", "#83391d"],
         trim: "#f3d9a4",
         decor: "#b3925a",
     },
 ];
+const MEADOW: usize = bb_sim::maps::MEADOW as usize;
 const JUNGLE: usize = bb_sim::maps::JUNGLE as usize;
 const LAKE: usize = bb_sim::maps::LAKE as usize;
 const DESERT: usize = bb_sim::maps::DESERT as usize;
@@ -518,6 +513,7 @@ const DESERT: usize = bb_sim::maps::DESERT as usize;
 /// sheets are alike: three walls, two crates, then four things on the floor.
 fn tile_sheet(kind: usize) -> Option<Sheet> {
     match kind {
+        MEADOW => Some(Sheet::Meadow),
         JUNGLE => Some(Sheet::Jungle),
         LAKE => Some(Sheet::Lake),
         DESERT => Some(Sheet::Desert),
@@ -552,7 +548,8 @@ fn art_block(ctx: &CanvasRenderingContext2d, sheet: Sheet, n: usize, (x0, y0, x1
 }
 
 /// The theme whose vector shapes stand in for `kind`: without their art the
-/// jungle, the lake and the desert are the meadow in their own colours.
+/// meadow, the jungle, the lake and the desert are the meadow's vector blocks in
+/// their own colours.
 fn vector_kind(kind: usize) -> usize {
     if tile_sheet(kind).is_some() { 0 } else { kind }
 }
@@ -896,42 +893,16 @@ fn bubble(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, t: f64) {
 
 // ---------------------------------------------------------------- arena
 
-fn draw_backdrop(ctx: &CanvasRenderingContext2d) {
-    let (gw, gh) = (GAME_W as f64, GAME_H as f64);
-    rect(ctx, BG, 0.0, 0.0, gw, gh);
-    let step = T / 2.0;
-    ctx.begin_path();
-    let mut x = OX % step;
-    while x < gw {
-        ctx.move_to(x, HUD);
-        ctx.line_to(x, gh);
-        x += step;
-    }
-    let mut y = HUD + (OY - HUD) % step;
-    while y < gh {
-        ctx.move_to(0.0, y);
-        ctx.line_to(gw, y);
-        y += step;
-    }
-    ctx.set_stroke_style_str(GRID);
-    ctx.set_line_width(1.0);
-    ctx.stroke();
-}
-
 /// The board on its slab, with the floor pattern.
 fn draw_board(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
     let (w, h) = (W as f64 * T, H as f64 * T);
-    // the lake reaches further out than the other themes' tinted footprint
-    let m = if kind == LAKE { 0.55 * T } else { 0.3 * T };
-    ctx.begin_path();
-    ctx.rect(OX - m, OY - m + SLAB + 3.0, w + 2.0 * m, h + 2.0 * m);
-    ctx.set_global_alpha(if kind == LAKE { 0.85 } else { 0.45 });
-    ctx.set_fill_style_str(th.halo);
-    ctx.fill();
-    ctx.set_global_alpha(1.0);
-    ctx.set_stroke_style_str(th.halo);
-    ctx.set_line_width(2.5);
-    ctx.stroke();
+    // a soft shadow lifts the board off the page's picture of the map
+    ctx.save();
+    ctx.set_shadow_color("rgba(30,22,14,0.5)");
+    ctx.set_shadow_blur(26.0);
+    ctx.set_shadow_offset_y(10.0);
+    rect(ctx, th.side, OX, OY, w, h + SLAB);
+    ctx.restore();
 
     ctx.begin_path();
     ctx.rect(OX, OY + h, w, SLAB);
@@ -988,27 +959,6 @@ fn draw_seams(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
 /// them, and here and there a nail or a rope.
 fn draw_raft(ctx: &CanvasRenderingContext2d, th: &Theme) {
     let w = W as f64 * T;
-    // the water round the raft, on its halo
-    ctx.begin_path();
-    for k in 0..(2 * (W + H)) as usize {
-        let r = cell_hash(k, 23);
-        let along = (r % 1000) as f64 / 1000.0;
-        let out = 10.0 + ((r >> 10) % 10) as f64;
-        let h = H as f64 * T;
-        let (x, y) = match k % 4 {
-            // the halo ends nearer to the top edge, by the depth of the slab
-            0 => (OX + along * w, OY - out + 7.0),
-            1 => (OX + along * w, OY + h + SLAB + out),
-            2 => (OX - out - 6.0, OY + along * h),
-            _ => (OX + w + out - 6.0, OY + along * h),
-        };
-        ctx.move_to(x, y);
-        ctx.quadratic_curve_to(x + 6.0, y - 3.0, x + 12.0, y);
-    }
-    ctx.set_stroke_style_str("rgba(255,255,255,0.55)");
-    ctx.set_line_width(1.5);
-    ctx.stroke();
-
     // one plank to a row, faintly apart, and now and then where one ends and
     // the next begins: no nails, ropes or half planks, the board is busy enough
     for ty in 0..H {
@@ -1064,7 +1014,11 @@ fn draw_decor(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
         let (x, y) = pos(gx, gy);
         if let Some(sheet) = art(kind) {
             // fewer on the pale floors of the lake and the desert
-            let every = if kind == JUNGLE { 7 } else { 13 };
+            let every = match kind {
+                JUNGLE => 7,
+                MEADOW => 10,
+                _ => 13,
+            };
             if r.is_multiple_of(every) {
                 let side = 24.0;
                 let things = floor_things(kind);
@@ -2238,8 +2192,6 @@ fn short_name(name: &str, max: usize) -> String {
 fn draw_hud(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
     let st = v.st;
     let gw = GAME_W as f64;
-    rect(ctx, PANEL, 0.0, 0.0, gw, HUD);
-    rect(ctx, LINE, 0.0, HUD - 2.0, gw, 2.0);
 
     let clock_w = 96.0;
     let n = st.players.len().max(1) as f64;
@@ -2414,8 +2366,6 @@ pub fn draw_idle(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>
     let tiles: Vec<Tile> = (0..CELLS).map(cell_grid).map(|(tx, ty)| if tx % 2 == 1 && ty % 2 == 1 { Tile::Wall } else { Tile::Floor }).collect();
     floor(ctx, layers.as_deref_mut(), kind, &tiles, zoom);
     begin(ctx, zoom);
-    rect(ctx, PANEL, 0.0, 0.0, GAME_W as f64, HUD);
-    rect(ctx, LINE, 0.0, HUD - 2.0, GAME_W as f64, 2.0);
 
     let row = H as f64 / 2.0;
     let mut objs: Vec<(f64, Option<usize>, i32)> = (0..H).map(|ty| (ty as f64 + 0.5, None, ty)).collect();

@@ -10,7 +10,7 @@ use web_sys::{CanvasRenderingContext2d, HtmlImageElement};
 
 use crate::heroes;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Sheet {
     /// Tinted: the silhouette in ink, for the shadow.
     Planes,
@@ -23,9 +23,10 @@ pub enum Sheet {
     Bombs,
     /// Has no tinted row.
     Jungle,
-    /// The lily lake and the desert, laid out like the jungle.
+    /// The lily lake, the desert and the meadow, laid out like the jungle.
     Lake,
     Desert,
+    Meadow,
     /// The bosses of the meadow, the workshop, the lake and the desert,
     /// laid out like the turtle.
     Mole,
@@ -35,7 +36,7 @@ pub enum Sheet {
 }
 
 /// File name and cell side in pixels, in the order of `Sheet`.
-const SHEETS: [(&str, f64); 12] = [
+const SHEETS: [(&str, f64); 13] = [
     ("planes", 256.0),
     ("boss", 320.0),
     ("crab", 320.0),
@@ -44,6 +45,7 @@ const SHEETS: [(&str, f64); 12] = [
     ("jungle", 160.0),
     ("lake", 160.0),
     ("desert", 160.0),
+    ("meadow", 160.0),
     ("mole", 320.0),
     ("beetle", 320.0),
     ("hippo", 320.0),
@@ -102,6 +104,19 @@ pub fn draw(ctx: &CanvasRenderingContext2d, sheet: Sheet, n: usize, tinted: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A sheet's file is named after it: the meadow's once went in at the end of
+    /// SHEETS but in the middle of `Sheet`, and its blocks were drawn as the mole.
+    #[test]
+    fn each_sheet_has_its_own_file() {
+        use Sheet::*;
+        let all = [Planes, Boss, Crab, Leopard, Bombs, Jungle, Lake, Desert, Meadow, Mole, Beetle, Hippo, Scorpion];
+        assert_eq!(all.len(), SHEETS.len());
+        for (k, sheet) in all.into_iter().enumerate() {
+            assert_eq!(sheet as usize, k);
+            assert_eq!(SHEETS[k].0, format!("{sheet:?}").to_lowercase());
+        }
+    }
 
     /// The bots' sheet was one row of 12 cells before it was 7 rows of 6.
     #[test]

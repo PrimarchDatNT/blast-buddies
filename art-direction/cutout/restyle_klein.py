@@ -73,6 +73,29 @@ LAKE = [
 
 # The maps' bot heroes were here too, as vinyl toys; they looked like plastic next
 # to the first eight heroes and are drawn by klein_heroes.py now.
+# The meadow had only blocks drawn in code, flat next to the jungle's, the lake's and
+# the desert's: its sheet is drawn from words, as the lake's, with more depth (shaded
+# faces, a tall front) than the lake's flat colours.
+TILE25 = ("A single chunky game block, centred, seen straight from the front and a little above so that its top face and "
+          "its tall front face both show, no side faces, not isometric: {subject}. A cartoon game sprite with depth: bold "
+          "simple shapes, a thick dark ink outline, soft cel shading with one highlight and one shadow tone on each face, "
+          "the top face lighter and the front face darker, a soft shadow under the top edge. Flat magenta background.")
+MEADOW = [
+    TILE25.format(subject="a square block of neatly trimmed round-edged green hedge with a few small white daisies"),
+    TILE25.format(subject="a square block of neatly trimmed round-edged green hedge with a few small yellow flowers"),
+    TILE25.format(subject="a square block of grey stone with rounded edges and a tuft of green grass on top"),
+    # seeds from 12: the first wording showed hardly any lid, flat next to the bales,
+    # and "a lighter square" made it a cream tray
+    TILE25.format(subject="a sturdy square wooden crate whose big flat lid of lighter orange-brown wooden planks shows "
+                          "clearly on top, as deep as the front is tall: warm orange-brown planks, a darker wooden frame "
+                          "round each face, a diagonal brace on the front, small metal corner brackets"),
+    TILE25.format(subject="a square bale of golden straw tied with two brown ropes"),
+    THING.format(subject="three small white daisies with yellow centres"),
+    THING.format(subject="a small tuft of green grass"),
+    THING.format(subject="a small red mushroom with white dots"),
+    THING.format(subject="two small round grey pebbles"),
+]
+
 # sheet: (picture under art-direction/, columns, rows, prompt, style picture, subject);
 # a list of prompts, one a cell, instead draws each cell from its words alone
 SHEETS = {
@@ -84,18 +107,21 @@ SHEETS = {
     "planes-2": ("planes/gemini-2.webp", 3, 2, ICON, "items", "toy airplane seen from directly above, nose pointing right,"),
     "jungle": ("jungle/gemini-jungle.webp", 3, 3, FLAT, "tiles", "game tile"),
     "lake": ("lake/gemini-lake.webp", 3, 3, None, None, LAKE),
+    # no Gemini picture: pack() names it klein-meadow.webp all the same
+    "meadow": ("meadow/gemini-meadow.webp", 3, 3, None, None, MEADOW),
     "desert": ("desert/gemini-desert.webp", 3, 3, FLAT, "tiles", "game tile"),
 }
-# The page behind the board, all nine maps alike: flat vector, a few big shapes
-# along the edges, quiet colours, so it stays behind the bright board. Gemini's
-# painted ones were too busy and differed from each other. Made from words alone.
-BACKDROP = ("A wide 16:9 background picture for a cheerful casual party game, seen from high above at about 60 degrees, "
-            "the ground filling the whole picture, no horizon, no sky. Flat vector cartoon illustration: big simple rounded "
-            "shapes, flat colours with one soft shadow tone each, thin soft darker outlines, no texture, no fine detail, no "
-            "small clutter. Only a few large things, grouped along the four edges and in the corners and spread evenly "
-            "round them: {scene}. The middle two thirds are empty: only {middle}. Calm and quiet: soft muted colours, low "
-            "contrast, gentle light from the upper left. No people, animals, faces, bombs, coins, gems, items, board grid, "
-            "frames, text or logos.")
+# The page behind the board, every map alike: since the game has no frame of its
+# own, the board and the HUD cards stand right on it. A soft 3D cartoon diorama, like
+# the heroes, a few big things along the left and right edges (the board covers the
+# middle) and a calm open middle. The flat vector ones before looked plain next to the
+# 3D heroes; Gemini's painted ones were too busy. Made from words alone.
+BACKDROP = ("A wide 16:9 background for a cute casual 3D party game, seen from high above at about 60 degrees, the ground "
+            "filling the whole picture, no horizon, no sky. A soft stylized 3D cartoon diorama render like a polished "
+            "mobile game: smooth rounded chunky shapes, soft shadows and gentle ambient occlusion, warm soft sunlight from "
+            "the upper left, rich but gentle colours. A few large things, mostly along the left and right edges and in the "
+            "corners: {scene}. The whole middle is calm and open: only {middle} with a soft subtle texture. No people, "
+            "animals, faces, bombs, coins, items, board grid, frames, text or logos.")
 # {map file: (what is round the edges, what fills the middle)}
 SCENES = {
     "01-dong-co-nang": (("a few round green bushes and small round trees, a low wooden fence along part of the edge, "
@@ -169,6 +195,8 @@ PICKS: dict[str, dict] = {
     **{name: {5: 8} for name in ("boss", "crab", "leopard-boss")},
     # straight-sided tubs and crates; the lily pad and the rope of seed 7
     "lake": {0: 8, 1: 8, 2: 8, 3: 7, 4: 8, 5: 7, 6: 7, 7: 8, 8: 8},
+    # the crate with its wooden lid showing
+    "meadow": {3: 12},
 }
 
 
@@ -245,9 +273,12 @@ def klein(images: list[Path], prompt: str, out: Path, side: int | tuple[int, int
         out.write_bytes(r.read())
 
 
-def cells(sheet: str) -> tuple[Image.Image, int, int, int]:
-    """The Gemini sheet, its grid, and the side its cells are redrawn at."""
+def cells(sheet: str) -> tuple[Image.Image | None, int, int, int]:
+    """The Gemini sheet, its grid, and the side its cells are redrawn at. A sheet
+    drawn from words alone may have no Gemini picture."""
     path, cols, rows, *_ = SHEETS[sheet]
+    if not (ART / path).exists():
+        return None, cols, rows, 640
     img = Image.open(ART / path).convert("RGB")
     # the game shows them 128 to 320 px wide: 640 keeps the detail and is quicker
     side = min(round(min(img.width / cols, img.height / rows) / 16) * 16, 640)
@@ -260,14 +291,16 @@ def render(sheets: list[str], only: list[int] | None, seed: int) -> None:
         _, _, _, prompt, style, subject = SHEETS[sheet]
         out = BUILD / "out" / sheet
         out.mkdir(parents=True, exist_ok=True)
-        w, h = img.width / cols, img.height / rows
         for n in only if only is not None else range(cols * rows):
             dest = out / f"{n}_s{seed}.png"
             if dest.exists():
                 continue
-            x, y = n % cols, n // cols
             src = out / f"{n}_src.png"
-            img.crop((round(x * w), round(y * h), round((x + 1) * w), round((y + 1) * h))).resize((side, side), Image.Resampling.LANCZOS).save(src)
+            if img is not None:
+                w, h = img.width / cols, img.height / rows
+                x, y = n % cols, n // cols
+                box = (round(x * w), round(y * h), round((x + 1) * w), round((y + 1) * h))
+                img.crop(box).resize((side, side), Image.Resampling.LANCZOS).save(src)
             t = time.time()
             if isinstance(subject, list):
                 klein([], subject[n], dest, side, seed)
@@ -307,6 +340,7 @@ def pack(sheets: list[str]) -> None:
                 cell = on_magenta(pick, side)
             atlas.paste(cell, (n % cols * side, n // cols * side))
         dest = ART / Path(path).parent / Path(path).name.replace("gemini-", "klein-")
+        dest.parent.mkdir(exist_ok=True)
         atlas.save(dest, quality=92, method=6)
         print(f"{dest.relative_to(ART.parent)}: {atlas.width}x{atlas.height}, {dest.stat().st_size // 1024} KB")
 

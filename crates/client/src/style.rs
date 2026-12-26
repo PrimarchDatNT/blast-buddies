@@ -8,7 +8,6 @@ use web_sys::CanvasRenderingContext2d;
 pub const INK: &str = "#2a2521";
 pub const PAPER: &str = "#fffdf8";
 pub const CARD: &str = "#fbf7f0";
-pub const PANEL: &str = "#f2ebdf";
 pub const BG: &str = "#f8f3ea";
 pub const GRID: &str = "#ebe2d3";
 pub const LINE: &str = "#e2d7c5";
