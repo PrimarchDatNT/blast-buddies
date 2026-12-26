@@ -1799,7 +1799,6 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     }
     if kind == LAKE {
         ambient::shade(ctx);
-        ambient::rays(ctx, v.time);
         ambient::fireflies(ctx, &st.tiles, v.time);
     }
     // the HUD goes over bubbles and ghosts that rise past the top row

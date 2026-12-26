@@ -155,12 +155,12 @@ BACKDROP = ("A wide 16:9 background for a cute casual 3D party game, seen from h
 # another artist's work.
 LAGOON = ("A wide 16:9 background painting for a cute casual game, seen from high above, looking straight down at the "
           "middle of a wide lake of water lilies: no shore, no land, no trees, the water fills the whole picture edge to "
-          "edge. Deep clear emerald green water as still as a mirror, glowing softly from below, with soft reflections of "
-          "a pale sky; many groups of round lily pads with pink and white water lilies floating all round the edges and "
-          "corners, a few lily pads further in; soft beams of light falling diagonally from the upper left; many tiny "
-          "glowing fireflies, cyan and warm yellow, over the water. The whole middle is open, calm, mirror-like water. A "
-          "lush hand-painted anime film background, rich deep emerald and teal colours, darker toward the corners, gentle "
-          "glow, soft light. No people, animals, boats, land, text, frames or logos.")
+          "edge. Deep dark emerald green water as still as a mirror, clear and calm, with faint reflections; many groups "
+          "of round lily pads with pink and white water lilies floating all round the edges and corners, a few lily pads "
+          "further in; no beams of light, no sunlight; many tiny glowing fireflies, cyan and warm yellow, over the water. "
+          "The whole middle is open, calm, mirror-like water. A lush hand-painted anime film background at dusk, rich "
+          "dark emerald and deep teal colours, darker toward the corners, a soft glow only from the fireflies. No people, "
+          "animals, boats, land, text, frames or logos.")
 OWN_PROMPT = {"08-ho-hoa-sung": LAGOON}
 # {map file: (what is round the edges, what fills the middle)}
 SCENES = {
@@ -242,8 +242,8 @@ PICKS: dict[str, dict] = {
     "lake": {0: 8, 1: 8, 2: 8, 3: 7, 4: 8, 5: 7, 6: 7, 7: 8, 8: 8},
     # the crate with its wooden lid showing
     "meadow": {3: 12},
-    # open water with lilies all round, fireflies over the dark water on the right
-    "backdrops": {"08-ho-hoa-sung": 40},
+    # dark open water at dusk, lilies down both sides, no sunlight
+    "backdrops": {"08-ho-hoa-sung": 50},
 }
 
 

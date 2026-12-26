@@ -1,8 +1,8 @@
 //! Life and light that are only for looks, drawn over a map every frame. On the
 //! lake small fish swim in the raft's holes under the water lilies, the water
-//! shimmers like a mirror, beams of light fall slant across the board, and
-//! fireflies drift over it and over the page round it. The other maps have none
-//! yet. Nothing here touches the game.
+//! shimmers like a mirror, the board's edges darken as at dusk, and fireflies
+//! drift over it and over the page round it. No beams of sunlight: the user took
+//! them out. The other maps have none yet. Nothing here touches the game.
 
 use bb_sim::{H, Tile, W};
 use web_sys::CanvasRenderingContext2d;
@@ -122,8 +122,8 @@ fn blob_at(ctx: &CanvasRenderingContext2d, x: f64, y: f64, heading: f64, ahead: 
     ctx.fill();
 }
 
-/// Dusk at the edges: the board darkens toward its corners, so that the beams
-/// and the fireflies show on the pale raft as they do on the page. On the board
+/// Dusk at the edges: the board darkens toward its corners, so that the
+/// fireflies show on the raft as they do on the page. On the board
 /// only: past it, the canvas's edge would cut the page's picture with a line.
 pub fn shade(ctx: &CanvasRenderingContext2d) {
     let (w, h) = (W as f64 * T, H as f64 * T);
@@ -133,37 +133,6 @@ pub fn shade(ctx: &CanvasRenderingContext2d) {
     let _ = g.add_color_stop(1.0, "rgba(6,40,32,0.24)");
     ctx.set_fill_style_canvas_gradient(&g);
     ctx.fill_rect(OX, OY, w, h);
-}
-
-/// Beams of light falling from the upper left across the board, each
-/// breathing slowly: where it starts along the top (a fraction of the
-/// picture's width), how wide it is there, and its phase.
-const BEAMS: [(f64, f64, f64); 4] = [(0.06, 70.0, 0.0), (0.27, 44.0, 1.7), (0.5, 96.0, 3.1), (0.76, 40.0, 4.4)];
-
-pub fn rays(ctx: &CanvasRenderingContext2d, time: f64) {
-    let (top, bottom) = (HUD, GAME_H as f64);
-    let reach = (bottom - top) * 0.62; // how far right a beam goes on the way down
-    // on the board only, as `shade`; the page's picture has beams of its own
-    ctx.save();
-    ctx.begin_path();
-    ctx.rect(OX, OY, W as f64 * T, H as f64 * T);
-    ctx.clip();
-    for (at, width, phase) in BEAMS {
-        let a = 0.15 + 0.05 * (time / 3400.0 + phase).sin();
-        let x = at * GAME_W as f64 - 120.0;
-        let fade = ctx.create_linear_gradient(x, top, x + reach, bottom);
-        let _ = fade.add_color_stop(0.0, &format!("rgba(255,250,215,{a:.3})"));
-        let _ = fade.add_color_stop(1.0, "rgba(255,250,215,0)");
-        ctx.begin_path();
-        ctx.move_to(x, top);
-        ctx.line_to(x + width, top);
-        ctx.line_to(x + reach + width * 1.8, bottom);
-        ctx.line_to(x + reach - width * 0.4, bottom);
-        ctx.close_path();
-        ctx.set_fill_style_canvas_gradient(&fade);
-        ctx.fill();
-    }
-    ctx.restore();
 }
 
 const FIREFLIES: usize = 30;
