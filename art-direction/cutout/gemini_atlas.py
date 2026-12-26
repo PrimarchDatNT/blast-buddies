@@ -17,7 +17,15 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps, ImageStat
+from PIL import (
+    Image,
+    ImageChops,
+    ImageDraw,
+    ImageEnhance,
+    ImageFilter,
+    ImageOps,
+    ImageStat,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT / "art-direction"
@@ -73,10 +81,17 @@ def lone(img: np.ndarray) -> Image.Image:
     return shape.crop(shape.getbbox())
 
 
+def source(path: Path) -> Path:
+    """The redraw of a Gemini sheet in the game's first style (restyle_klein.py)
+    when there is one."""
+    redrawn = path.with_name(path.name.replace("gemini-", "klein-"))
+    return redrawn if redrawn.exists() else path
+
+
 def cut(path: Path, cell: int | None, cols: int, rows: int, spill: float = 0) -> Image.Image:
     """One object cut out: the n-th of a sheet, or a transparent picture of its own.
     It may reach over the border of its cell by `spill` of the cell's size."""
-    img = Image.open(path)
+    img = Image.open(source(path))
     if cell is None:
         return lone(np.asarray(img.convert("RGBA")))
     w, h = img.width / cols, img.height / rows
@@ -210,7 +225,8 @@ def beasts() -> None:
     cells = []
     for name in ("tiger", "leopard", "cow", "bear", "mouse", "dragon", "walrus", "duck", "meerkat"):
         poses = [cut(ART / "beasts" / f"gemini-{name}.webp", n, 3, 2) for n in range(6)]
-        if name == "duck":  # Gemini drew it without the others' outline
+        if name == "duck" and source(ART / "beasts" / "gemini-duck.webp").name.startswith("gemini-"):
+            # Gemini drew it without the others' outline
             poses = [inked(p, 7) for p in poses]
         k = tall / poses[0].height
         tops = []

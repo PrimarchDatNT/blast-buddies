@@ -1,5 +1,7 @@
 # Prompt Gemini (Nano Banana): nền ngoài sân đấu
 
+Ảnh 01, 07, 08, 09 vẽ bằng Gemini theo các prompt dưới đây. Ảnh 02–06 tạo bằng FLUX.2 klein trên laptop MSI, cùng cảnh và phần giữa ở mục của từng map, ảnh 09 làm mẫu phong cách: `cvpy art-direction/cutout/restyle_klein.py backdrops [02 03 …] [--seed N]`, chọn seed trong `PICKS`, rồi `cvpy art-direction/cutout/restyle_klein.py pack-backdrops`. Klein vẽ lại bốn ảnh Gemini thì bạc màu, nên bốn ảnh đó giữ nguyên.
+
 Mỗi bản đồ một ảnh phủ trang phía sau khung game: `web/assets/bg/<tên file bản đồ>.webp`, 1920×1080, tối đa 250 KB. Ảnh gốc ở `backdrops/`, nén webp tối đa 600 KB. Làm lại: `python3 art-direction/cutout/gemini_atlas.py backdrops`.
 
 Khung game che phần giữa nên chi tiết nằm ở bốn phía và góc, giữa để trống; ảnh phải chịu được `background-size: cover` ở màn 4:3, 21:9 và dọc.
