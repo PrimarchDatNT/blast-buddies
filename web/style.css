@@ -37,6 +37,7 @@ input, select { background: var(--paper); color: var(--ink); border: 2px solid v
 input::placeholder { color: #a99c8c; }
 input:focus, select:focus { outline: 3px solid #7fb1ff; outline-offset: 1px; }
 input { flex: 1; min-width: 120px; }
+.check input { flex: none; min-width: 0; width: 18px; height: 18px; accent-color: var(--green-d); }
 button { font: inherit; font-weight: 700; color: var(--ink); background: var(--paper); border: 2px solid var(--ink); border-radius: 12px;
   padding: 7px 16px; cursor: pointer; box-shadow: var(--lift); transition: transform .06s, box-shadow .06s; }
 button:hover { background: #fff; }
@@ -49,6 +50,7 @@ button.ghost:active { transform: none; }
 .card { border: 2px solid var(--ink); border-radius: 14px; padding: 14px 16px; background: var(--paper); display: flex; flex-direction: column; box-shadow: var(--lift); }
 .card button { margin-top: auto; }
 .card .row label, .card label.row { justify-content: space-between; width: 100%; }
+.card label.check { justify-content: flex-start; color: var(--ink); }
 .heroes { display: grid; gap: 8px; }
 /* 17 heroes: rows of 9 and 8, and of 6, 6 and 5 where the menu is narrow */
 #heroes { grid-template-columns: repeat(9, minmax(0, 1fr)); }

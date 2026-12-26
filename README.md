@@ -62,7 +62,7 @@ Mỗi bản đồ có một nhân vật bot riêng trong các bản đồ cùng 
 
 Đối kháng (Đồng Cỏ Nắng, Hồ Băng, Xưởng Bánh Răng, Rừng Rậm, Hồ Hoa Súng, Sa Mạc Xương Rồng): mỗi người một phe hoặc chia đội. Còn một đội thì đội đó thắng; hết 4 phút là hoà.
 
-Đánh boss (Hang Núi Lửa, Cảng Băng Trôi, Đền Rừng Cổ, Đồi Chuột Chũi, Xưởng Lên Dây Cót, Đầm Hà Mã, Thung Lũng Bọ Cạp): mỗi theme có một boss riêng; mọi người cùng phe, mỗi người 3 mạng, mất mạng thì 3 giây sau hồi sinh ở chỗ xuất phát. Chơi một mình cũng được. Ván dài 5 phút.
+Đánh boss (Hang Núi Lửa, Cảng Băng Trôi, Đền Rừng Cổ, Đồi Chuột Chũi, Xưởng Lên Dây Cót, Đầm Hà Mã, Thung Lũng Bọ Cạp): mỗi theme có một boss riêng; mọi người cùng phe, mỗi người 3 mạng, mất mạng thì 3 giây sau hồi sinh ở chỗ xuất phát. Chơi một mình cũng được. Ván dài 5 phút. Chơi với bot có ô "Vào thẳng boss": bỏ đợt quái đầu, boss rơi xuống ngay khi ván bắt đầu, để thử boss và chiêu của nó.
 
 - Đợt 1 là quái: Thạch (lang thang), Nấm Gắt (đuổi theo người, biết né bom), Ong (nhanh, đổi hướng lung tung), Bọ Giáp (đỡ được 1 phát, đuổi theo người). Quái chặn đường bởi thùng và bom; đặt bom trước mặt thì nó quay đầu.
 - Dọn hết quái thì boss rơi xuống vòng đỏ: Rùa Hoả Sơn ở Hang Núi Lửa, Cua Băng Sơn ở Cảng Băng Trôi, Báo Hoa Mai ở Đền Rừng Cổ, Chuột Chũi Đào Hầm ở Đồi Chuột Chũi, Bọ Hung Cót Thép ở Xưởng Lên Dây Cót, Hà Mã Hoa Súng ở Đầm Hà Mã, Bọ Cạp Cát ở Thung Lũng Bọ Cạp. Boss to 2×2 ô, húc vỡ thùng, đi qua được bom, máu 10 + 3 × số người. Mỗi vụ nổ trúng boss trừ 1 máu. Con nào cũng biết:

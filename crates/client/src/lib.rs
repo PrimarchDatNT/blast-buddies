@@ -70,6 +70,7 @@ struct OfflineSetup {
     bots: u8,
     map: u8,
     teams: bool,
+    straight: bool,
 }
 
 struct Offline {
@@ -208,7 +209,7 @@ impl App {
                     && matches!(o.st.phase, Phase::Over { .. })
                 {
                     let s = o.setup.clone();
-                    self.start_offline(&s.name, s.hero, s.skin, s.bots, s.map, s.teams);
+                    self.start_offline(&s.name, s.hero, s.skin, s.bots, s.map, s.teams, s.straight);
                 }
             }
             "Escape" if down => {
@@ -228,8 +229,10 @@ impl App {
     }
 
     /// Starts a round against bots. On a boss map the bots are teammates
-    /// and there may be none.
-    pub fn start_offline(&mut self, name: &str, hero: u8, skin: u8, bots: u8, map: u8, teams: bool) {
+    /// and there may be none; with `straight` there is no first wave, and the
+    /// boss lands as the round starts (to try out the bosses).
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_offline(&mut self, name: &str, hero: u8, skin: u8, bots: u8, map: u8, teams: bool, straight: bool) {
         let boss = maps::get(map).mode == GameMode::Boss;
         let bots = if boss { bots.min(7) } else { bots.clamp(1, 7) } as usize;
         let seed = random_seed();
@@ -243,14 +246,17 @@ impl App {
             specs.push(PlayerSpec { team: team_of(b + 1), hero: h, skin });
             names.push(bot);
         }
-        let st = bb_sim::new_game(map, seed, &specs);
+        let mut st = bb_sim::new_game(map, seed, &specs);
+        if boss && straight {
+            st.monsters.clear();
+        }
         let brains = (0..specs.len()).map(|i| (i > 0).then(|| Brain::new(seed ^ ((i as u64) << 20)))).collect();
         self.offsets = vec![(0.0, 0.0); specs.len()];
         self.mode = Mode::Offline(Offline {
             st,
             brains,
             names,
-            setup: OfflineSetup { name: name.to_string(), hero, skin, bots: bots as u8, map, teams },
+            setup: OfflineSetup { name: name.to_string(), hero, skin, bots: bots as u8, map, teams, straight },
         });
     }
 

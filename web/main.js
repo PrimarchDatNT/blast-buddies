@@ -157,6 +157,8 @@ function refreshOffline() {
   $('#bots').replaceChildren(...counts.map((n) => el('option', { value: n, textContent: n === 0 ? '0 (một mình)' : n })));
   $('#bots').value = Math.min(Math.max(bots, counts[0]), 7);
   $('#bots-label').textContent = boss ? 'Bot đồng đội' : 'Số bot';
+  $('#straight-row').hidden = !boss;
+  $('#straight').checked = !!prefs.straight;
   backdrop();
 }
 $('#off-map').onchange = () => backdrop();
@@ -194,12 +196,14 @@ $('#play-offline').onclick = () => {
   if (prefs.mode === 'boss') {
     prefs.bossBots = bots;
     prefs.bossMap = cat.maps[map];
+    prefs.straight = $('#straight').checked;
   } else {
     prefs.bots = bots;
     prefs.map = cat.maps[map];
   }
   save();
-  app.start_offline(readName(), prefs.hero, prefs.skin, bots, map, prefs.mode === 'teams');
+  const straight = prefs.mode === 'boss' && $('#straight').checked;
+  app.start_offline(readName(), prefs.hero, prefs.skin, bots, map, prefs.mode === 'teams', straight);
   show(null);
   $('#game').focus();
 };
