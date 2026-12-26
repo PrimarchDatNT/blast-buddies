@@ -46,7 +46,7 @@ pub const GAME_H: u32 = (HUD + 2.0 * MARGIN) as u32 + H as u32 * T as u32;
 /// Thickness of the slab the board sits on.
 const SLAB: f64 = 10.0;
 const WALL_H: f64 = 19.0;
-pub(crate) const CRATE_H: f64 = 15.0;
+const CRATE_H: f64 = 15.0;
 /// How far below a hero's centre its feet are drawn.
 const FEET: f64 = 2.0;
 /// Outline width of the scenery.
@@ -248,6 +248,9 @@ fn draw_on_floor(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile]) {
         draw_holes(ctx, &THEMES[kind], tiles);
     }
     draw_block_shadows(ctx, kind, tiles);
+    if kind == LAKE {
+        ambient::floor_light(ctx, &lanterns(tiles));
+    }
 }
 
 /// The lake's three crates, a third each: its two paper lanterns, and a mossy
@@ -261,7 +264,7 @@ fn lake_crate(c: usize) -> usize {
 }
 
 /// The cells of the lake's lit paper lanterns: its crates but the mossy ones.
-/// Their light comes each frame, wavering (`ambient::lantern_light`).
+/// Their light lies in the floor (`ambient::floor_light`).
 fn lanterns(tiles: &[Tile]) -> Vec<usize> {
     (0..tiles.len()).filter(|&c| tiles[c] == Tile::Crate && lake_crate(c) != MOSSY).collect()
 }
@@ -1668,10 +1671,8 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     let teams = is_team_game(st);
     floor(ctx, layers.as_deref_mut(), kind, &st.tiles, zoom);
     begin(ctx, zoom);
-    let lit = if kind == LAKE { lanterns(&st.tiles) } else { Vec::new() };
     if kind == LAKE {
         ambient::water(ctx, &st.tiles, art(LAKE), v.time);
-        ambient::lantern_light(ctx, &lit, v.time);
     }
 
     for b in &st.bombs {
@@ -1820,9 +1821,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
         ctx.set_global_alpha(1.0);
     }
     if kind == LAKE {
-        ambient::shade(ctx);
-        ambient::lantern_glow(ctx, &lit, v.time);
-        ambient::fireflies(ctx, &st.tiles, v.time);
+        ambient::fireflies(ctx, v.time);
     }
     // the HUD goes over bubbles and ghosts that rise past the top row
     draw_hud(ctx, v, teams);
