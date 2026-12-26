@@ -1624,9 +1624,9 @@ pub fn set_blast_style(n: usize) {
 }
 
 /// Half-widths, in tiles, of the halo, the body and its middle, and the core.
-const HALO_W: f64 = 0.44;
-const BODY_W: f64 = 0.3;
-const INNER_W: f64 = 0.17;
+const HALO_W: f64 = 0.4;
+const BODY_W: f64 = 0.21;
+const INNER_W: f64 = 0.11;
 const CORE_W: f64 = 0.055;
 /// How long one shape of the lightning lasts, in ms: it jumps, as sparks do,
 /// but not every frame.
@@ -1647,10 +1647,10 @@ fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st:
             // the bolts' own glow first, in game pixels
             bolt_path(g, &bolts, true);
             g.set_shadow_color(&format!("rgba({},1)", style.glow));
-            g.set_shadow_blur(14.0 / GLOW_SCALE);
-            g.set_line_join("round");
-            g.set_stroke_style_str(&format!("rgba({},0.6)", style.body));
-            g.set_line_width(4.0);
+            // a narrow halo only: a wide one blurred the bolts
+            g.set_shadow_blur(8.0 / GLOW_SCALE);
+            g.set_stroke_style_str(&format!("rgba({},0.8)", style.body));
+            g.set_line_width(3.5);
             g.stroke();
             let _ = g.transform(T, 0.0, 0.0, T, OX, OY);
             g.set_shadow_color(&format!("rgba({},0.95)", style.glow));
@@ -1701,7 +1701,7 @@ impl Spark {
 
 /// A jagged line from `a` to `b`: the middle of every piece pushed aside, again
 /// and again, each time less (`rough` of the piece's length at first, or of a
-/// tile if longer: a long bolt must stay on its beam, the
+/// tile and a half if longer: a long bolt must not stray far off its beam, the
 /// cells that burn).
 fn jag(a: (f64, f64), b: (f64, f64), rough: f64, levels: u32, rng: &mut Spark) -> Vec<(f64, f64)> {
     let mut pts = vec![a, b];
@@ -1712,7 +1712,7 @@ fn jag(a: (f64, f64), b: (f64, f64), rough: f64, levels: u32, rng: &mut Spark) -
             let ((x0, y0), (x1, y1)) = (w[0], w[1]);
             let (dx, dy) = (x1 - x0, y1 - y0);
             let len = dx.hypot(dy).max(1e-6);
-            let off = rng.next() * push * len.min(T);
+            let off = rng.next() * push * len.min(T * 1.5);
             next.push(w[0]);
             next.push(((x0 + x1) / 2.0 - dy / len * off, (y0 + y1) / 2.0 + dx / len * off));
         }
@@ -1723,11 +1723,10 @@ fn jag(a: (f64, f64), b: (f64, f64), rough: f64, levels: u32, rng: &mut Spark) -
     pts
 }
 
-/// Lightning out of every blast's centre: along each arm a thin jagged bolt as
-/// far as the arm burns, staying on the beam, now and then with one short branch
-/// off it. A new shape every `ARC_MS`; weaker as the blast dies down. There was
-/// more once (twigs, sparks on the floor, bolts as bright as the beam): too much,
-/// the laser must stay the blast.
+/// Lightning out of every blast's centre: along each arm a forked bolt as far as
+/// the arm burns, with branches splitting off it and twigs off those, and a few
+/// loose sparks on the floor round it. A new shape every `ARC_MS`; weaker as the
+/// blast dies down.
 fn lightning(st: &State, time: f64) -> Vec<Bolt> {
     let frame = (time / ARC_MS) as u32;
     let mut out = Vec::new();
@@ -1745,20 +1744,34 @@ fn lightning(st: &State, time: f64) -> Vec<Bolt> {
             }
             let len = (reach as f64 + 0.35) * T * (0.75 + 0.25 * strength);
             let end = (centre.0 + dx as f64 * len, centre.1 + dy as f64 * len);
-            let main = jag(centre, end, 0.22, 4, &mut rng);
-            // now and then one branch off it, slanting forward: the laser is
-            // the blast, the lightning only crackles on it
-            let forks = usize::from(reach >= 2 && rng.next() > 0.2);
+            let main = jag(centre, end, 0.3, 6, &mut rng);
+            // branches off the main bolt, slanting forward, and twigs off them
+            let forks = 1 + reach.min(4) as usize + (rng.next() > 0.3) as usize;
             for _ in 0..forks {
                 let i = 3 + ((rng.next() + 1.0) / 2.0 * (main.len() - 5) as f64) as usize;
                 let from = main[i.min(main.len() - 1)];
                 let side = if rng.next() > 0.0 { 1.0 } else { -1.0 };
                 let a = (dy as f64).atan2(dx as f64) + side * (0.45 + 0.5 * (rng.next() + 1.0) / 2.0);
-                let l = T * (0.5 + 0.5 * (rng.next() + 1.0) / 2.0) * strength;
+                let l = T * (0.6 + 1.0 * (rng.next() + 1.0) / 2.0) * strength;
                 let to = (from.0 + a.cos() * l, from.1 + a.sin() * l);
-                out.push(Bolt { pts: jag(from, to, 0.4, 3, &mut rng), main: false });
+                let branch = jag(from, to, 0.4, 3, &mut rng);
+                if rng.next() > 0.2 {
+                    let j = branch.len() / 2;
+                    let a2 = a + side * 0.6 * (rng.next() + 1.0);
+                    let l2 = l * 0.45;
+                    let tip = (branch[j].0 + a2.cos() * l2, branch[j].1 + a2.sin() * l2);
+                    out.push(Bolt { pts: jag(branch[j], tip, 0.45, 2, &mut rng), main: false });
+                }
+                out.push(Bolt { pts: branch, main: false });
             }
             out.push(Bolt { pts: main, main: true });
+        }
+        // loose sparks crackling on the floor near the centre
+        for _ in 0..3 {
+            let (r, a) = (T * (0.6 + 0.8 * (rng.next() + 1.0) / 2.0), rng.next() * PI);
+            let from = (centre.0 + a.cos() * r, centre.1 + a.sin() * r);
+            let to = (from.0 + rng.next() * T * 0.35, from.1 + rng.next() * T * 0.35);
+            out.push(Bolt { pts: jag(from, to, 0.5, 2, &mut rng), main: false });
         }
     }
     out
@@ -1796,28 +1809,29 @@ fn bolt_path(ctx: &CanvasRenderingContext2d, bolts: &[Bolt], main_only: bool) {
     }
 }
 
-/// The bolts in sharp: a coloured line with a white-hot one inside it, the
-/// main bolts thicker than their branches.
+/// The bolts in sharp: a thin coloured line with a white-hot one inside it, the
+/// main bolts thicker than their branches, corners pointed (mitred), not round.
 fn draw_bolts(ctx: &CanvasRenderingContext2d, bolts: &[Bolt], style: &BlastStyle) {
     if bolts.is_empty() {
         return;
     }
     ctx.save();
-    ctx.set_line_join("round");
-    ctx.set_line_cap("round");
+    ctx.set_line_join("miter");
+    ctx.set_miter_limit(6.0);
+    ctx.set_line_cap("butt");
     bolt_path(ctx, bolts, false);
-    ctx.set_stroke_style_str(&format!("rgba({},0.85)", style.glow));
-    ctx.set_line_width(2.6);
+    ctx.set_stroke_style_str(&format!("rgba({},0.9)", style.glow));
+    ctx.set_line_width(1.9);
     ctx.stroke();
-    ctx.set_stroke_style_str("rgba(255,255,255,0.95)");
-    ctx.set_line_width(1.1);
+    ctx.set_stroke_style_str("#ffffff");
+    ctx.set_line_width(0.9);
     ctx.stroke();
     bolt_path(ctx, bolts, true);
-    ctx.set_stroke_style_str(&format!("rgba({},0.8)", style.glow));
+    ctx.set_stroke_style_str(&format!("rgba({},0.95)", style.glow));
     ctx.set_line_width(3.2);
     ctx.stroke();
-    ctx.set_stroke_style_str("rgba(255,255,255,0.9)");
-    ctx.set_line_width(1.4);
+    ctx.set_stroke_style_str("#ffffff");
+    ctx.set_line_width(1.6);
     ctx.stroke();
     ctx.restore();
 }
