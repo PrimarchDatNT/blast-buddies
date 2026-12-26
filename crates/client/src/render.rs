@@ -457,14 +457,15 @@ const THEMES: [Theme; 7] = [
         trim: "#ee1f10",
         decor: "#ffffff",
     },
+    // grey concrete, black and yellow iron pillars, orange boxes
     Theme {
-        floor: ["#f1cf8e", "#e3bd79"],
-        seam: "#cca362",
-        side: "#ab7f46",
-        wall: ["#cac1b4", "#998e7f", "#6d6458"],
-        crate_: ["#f4b556", "#da922f", "#a7702a"],
-        trim: "#fcdb96",
-        decor: "#a28251",
+        floor: ["#c6c8ca", "#bbbec1"],
+        seam: "#a4a8ac",
+        side: "#6c7075",
+        wall: ["#45464b", "#2c2d31", "#1c1d20"],
+        crate_: ["#ff9a2e", "#e8781a", "#b4551a"],
+        trim: "#f3d9a4",
+        decor: "#8f9396",
     },
     Theme {
         floor: ["#f7bf82", "#ecae69"],
@@ -935,7 +936,7 @@ fn draw_board(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
     match kind {
         LAKE => draw_raft(ctx, th),
         DESERT => draw_sand(ctx, th),
-        _ => draw_seams(ctx, th, kind),
+        _ => draw_seams(ctx, th),
     }
     draw_decor(ctx, th, kind);
 
@@ -947,7 +948,7 @@ fn draw_board(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
 }
 
 /// The lines between floor cells.
-fn draw_seams(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
+fn draw_seams(ctx: &CanvasRenderingContext2d, th: &Theme) {
     let (w, h) = (W as f64 * T, H as f64 * T);
     ctx.begin_path();
     for k in 1..W {
@@ -955,10 +956,8 @@ fn draw_seams(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
         ctx.move_to(x, OY);
         ctx.line_to(x, OY + h);
     }
-    let rows = if kind == 2 { 2 * H } else { H };
-    for k in 1..rows {
-        // the workshop's floorboards get a seam through every row
-        let y = OY + k as f64 * h / rows as f64;
+    for k in 1..H {
+        let y = OY + k as f64 * T;
         ctx.move_to(OX, y);
         ctx.line_to(OX + w, y);
     }

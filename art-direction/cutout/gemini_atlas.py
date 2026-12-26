@@ -79,10 +79,13 @@ def lone(img: np.ndarray) -> Image.Image:
 
 
 def source(path: Path) -> Path:
-    """The redraw of a Gemini sheet in the game's first style (restyle_klein.py)
-    when there is one."""
-    redrawn = path.with_name(path.name.replace("gemini-", "klein-"))
-    return redrawn if redrawn.exists() else path
+    """The blocks put together from faces (faces.py), else the redraw of a Gemini
+    sheet in the game's first style (restyle_klein.py), when there is one."""
+    for kind in ("faces-", "klein-"):
+        redrawn = path.with_name(path.name.replace("gemini-", kind))
+        if redrawn.exists():
+            return redrawn
+    return path
 
 
 def cut(path: Path, cell: int | None, cols: int, rows: int, spill: float = 0) -> Image.Image:
@@ -95,6 +98,8 @@ def cut(path: Path, cell: int | None, cols: int, rows: int, spill: float = 0) ->
     x, y = cell % cols, cell // cols
     left, top, right, bottom = x - spill, y - spill, x + 1 + spill, y + 1 + spill
     box = (max(round(left * w), 0), max(round(top * h), 0), min(round(right * w), img.width), min(round(bottom * h), img.height))
+    if img.mode == "RGBA":  # faces.py's sheets are on transparency already
+        return lone(np.asarray(img.crop(box)))
     return lone(key_out(np.asarray(img.convert("RGB").crop(box))))
 
 

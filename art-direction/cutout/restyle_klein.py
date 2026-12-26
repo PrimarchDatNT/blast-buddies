@@ -96,7 +96,8 @@ MEADOW = [
     THING.format(subject="two small round grey pebbles"),
 ]
 
-# The frost, the workshop and the volcano were code-drawn blocks too, as flat.
+# The frost and the volcano were code-drawn blocks too, as flat. The workshop's blocks
+# are put together from flat faces now (faces.py): whole blocks came out lumpy.
 FROST = [
     TILE25.format(subject="a square block of clear pale-blue ice with rounded edges and a little snow on top"),
     TILE25.format(subject="a square block of packed white snow with rounded edges and a few small icicles on the front"),
@@ -107,18 +108,6 @@ FROST = [
     THING.format(subject="a small light-blue snowflake"),
     THING.format(subject="a small brown pine cone"),
     THING.format(subject="a small blue-white ice crystal"),
-]
-WORKSHOP = [
-    TILE25.format(subject="a square grey steel machine cabinet with a round dial, two coloured buttons and vents on the "
-                          "front and a flat top"),
-    TILE25.format(subject="a square block of dark steel with a big brass gear set into its front and rivets round the edges"),
-    TILE25.format(subject="a square green metal tool cabinet with three drawers and brass handles"),
-    TILE25.format(subject="a square brown cardboard box sealed with a strip of tan tape across its top"),
-    TILE25.format(subject="a square open wooden crate full of coiled metal springs and bolts"),
-    THING.format(subject="a small brass gear"),
-    THING.format(subject="a small steel bolt and a nut"),
-    THING.format(subject="a small coiled metal spring"),
-    THING.format(subject="a small red-handled wrench"),
 ]
 LAVA = [
     TILE25.format(subject="a square block of dark basalt rock with glowing orange lava cracks running across it"),
@@ -146,7 +135,6 @@ SHEETS = {
     # no Gemini picture: pack() names it klein-meadow.webp all the same
     "meadow": ("meadow/gemini-meadow.webp", 3, 3, None, None, MEADOW),
     "frost": ("frost/gemini-frost.webp", 3, 3, None, None, FROST),
-    "workshop": ("workshop/gemini-workshop.webp", 3, 3, None, None, WORKSHOP),
     "lava": ("lava/gemini-lava.webp", 3, 3, None, None, LAVA),
     "desert": ("desert/gemini-desert.webp", 3, 3, FLAT, "tiles", "game tile"),
 }
