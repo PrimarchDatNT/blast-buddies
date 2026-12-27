@@ -27,9 +27,9 @@ const sheet = (draw) => (scale = 2, time = performance.now()) => {
   draw(c, scale, time);
   return c;
 };
-window.blastBuddies = { app, heroSheet: sheet(heroSheet), monsterSheet: sheet(monsterSheet), planeSheet: sheet(planeSheet), setBlast, blastPreview: (map, style, scale = 2, time = performance.now()) => {
+window.blastBuddies = { app, heroSheet: sheet(heroSheet), monsterSheet: sheet(monsterSheet), planeSheet: sheet(planeSheet), setBlast, blastPreview: (map, style, scale = 2, time = performance.now(), age = 8) => {
   const c = document.createElement('canvas');
-  blastPreview(c, map, style, scale, time);
+  blastPreview(c, map, style, scale, time, age);
   return c;
 },  net: () => (rtcOpen() ? 'rtc' : 'ws') };
 

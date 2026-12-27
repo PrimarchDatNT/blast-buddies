@@ -464,11 +464,12 @@ pub fn set_blast_style(n: usize) {
     render::set_blast_style(n);
 }
 
-/// A frame of map `map` with two blasts going off in the middle, drawn in blast
-/// style `style`, for comparing the styles: `blastBuddies.blastPreview(map,
-/// style)` in the console. The page's picture of the map is not in it.
+/// A frame of map `map` with two blasts going off in the middle, `age` ticks
+/// after they went off, drawn in blast style `style`, for comparing the
+/// styles: `blastBuddies.blastPreview(map, style)` in the console. The page's
+/// picture of the map is not in it.
 #[wasm_bindgen]
-pub fn blast_preview(canvas: &HtmlCanvasElement, map: u8, style: usize, scale: f64, time: f64) -> Result<(), JsValue> {
+pub fn blast_preview(canvas: &HtmlCanvasElement, map: u8, style: usize, scale: f64, time: f64, age: u8) -> Result<(), JsValue> {
     use bb_sim::{FLAME_CENTER, FLAME_H, FLAME_TICKS, FLAME_V, Tile, W};
     canvas.set_width((render::GAME_W as f64 * scale) as u32);
     canvas.set_height((render::GAME_H as f64 * scale) as u32);
@@ -483,7 +484,7 @@ pub fn blast_preview(canvas: &HtmlCanvasElement, map: u8, style: usize, scale: f
             let c = (y * W + x) as usize;
             st.tiles[c] = Tile::Floor;
             st.items[c] = None;
-            st.flames[c] = FLAME_TICKS - 8;
+            st.flames[c] = FLAME_TICKS.saturating_sub(age).max(1);
             st.flame_shape[c] |= shape;
         };
         burn(bx, by, FLAME_CENTER);

@@ -1606,12 +1606,15 @@ pub struct BlastStyle {
     glow: &'static str,
     body: &'static str,
     inner: &'static str,
+    /// Crescent slashes sweeping out along the arms (`slashes`) over a thin
+    /// glowing scar, instead of a laser with lightning on it.
+    slash: bool,
 }
 
 pub const BLAST_STYLES: [BlastStyle; 3] = [
-    BlastStyle { name: "Xanh điện", glow: "0,170,255", body: "40,215,255", inner: "190,246,255" },
-    BlastStyle { name: "Đỏ laser", glow: "255,20,50", body: "255,70,80", inner: "255,205,200" },
-    BlastStyle { name: "Xanh ngọc", glow: "0,230,120", body: "60,255,160", inner: "205,255,225" },
+    BlastStyle { name: "Xanh điện", glow: "0,170,255", body: "40,215,255", inner: "190,246,255", slash: false },
+    BlastStyle { name: "Vết chém đỏ", glow: "255,20,50", body: "255,50,60", inner: "255,205,200", slash: true },
+    BlastStyle { name: "Xanh ngọc", glow: "0,230,120", body: "60,255,160", inner: "205,255,225", slash: false },
 ];
 
 thread_local! {
@@ -1641,9 +1644,20 @@ fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st:
         return;
     }
     let style = &BLAST_STYLES[BLAST_STYLE.with(Cell::get)];
-    let bolts = if walls { Vec::new() } else { lightning(st, time) };
+    let bolts = if walls || style.slash { Vec::new() } else { lightning(st, time) };
+    let cuts = if walls || !style.slash { Vec::new() } else { slashes(st) };
+    // a slash's beam is only the scar it leaves, a thin line marking the fire
+    let k = if style.slash { 0.45 } else { 1.0 };
+    let (halo_w, body_w, inner_w, core_w) = (HALO_W * k, BODY_W * k, INNER_W * k, CORE_W * k);
     if let Some(l) = layers {
         l.paint_glow(ctx, zoom, |g| {
+            for cut in &cuts {
+                poly(g, &cut.shape);
+                g.set_shadow_color(&format!("rgba({},1)", style.glow));
+                g.set_shadow_blur(18.0 / GLOW_SCALE);
+                g.set_fill_style_str(&format!("rgba({},{:.2})", style.body, 0.9 * cut.alpha));
+                g.fill();
+            }
             // the bolts' own glow first, in game pixels
             bolt_path(g, &bolts, true);
             g.set_shadow_color(&format!("rgba({},1)", style.glow));
@@ -1655,14 +1669,14 @@ fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st:
             let _ = g.transform(T, 0.0, 0.0, T, OX, OY);
             g.set_shadow_color(&format!("rgba({},0.95)", style.glow));
             g.set_shadow_blur(22.0 / GLOW_SCALE);
-            beam_path(g, &beams, HALO_W);
+            beam_path(g, &beams, halo_w);
             g.set_fill_style_str(&format!("rgba({},0.5)", style.glow));
             g.fill();
             g.set_shadow_blur(0.0);
-            beam_path(g, &beams, BODY_W);
+            beam_path(g, &beams, body_w);
             g.set_fill_style_str(&format!("rgba({},0.95)", style.body));
             g.fill();
-            beam_path(g, &beams, INNER_W);
+            beam_path(g, &beams, inner_w);
             g.set_fill_style_str(&format!("rgb({})", style.inner));
             g.fill();
         });
@@ -1670,13 +1684,171 @@ fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st:
     ctx.save();
     let _ = ctx.transform(T, 0.0, 0.0, T, OX, OY);
     let pulse = 1.0 + (time / 45.0).sin() * 0.25;
-    fill_beams(ctx, &beams, CORE_W * 1.5 * pulse, "rgba(255,255,255,0.55)");
-    fill_beams(ctx, &beams, CORE_W * pulse, "#ffffff");
+    fill_beams(ctx, &beams, core_w * 1.5 * pulse, "rgba(255,255,255,0.55)");
+    fill_beams(ctx, &beams, core_w * pulse, "#ffffff");
     ctx.restore();
     draw_bolts(ctx, &bolts, style);
+    draw_slashes(ctx, &cuts, style);
     if !walls {
         draw_flashes(ctx, st, style, time);
     }
+}
+
+/// One crescent of a slash, in game pixels: its outline, the white-hot edge
+/// along its front, where its front and its trailing tips are (for its
+/// shading), how strongly it shows, and sparks flying off it.
+struct Cut {
+    shape: Vec<(f64, f64)>,
+    edge: Vec<(f64, f64)>,
+    front: (f64, f64),
+    tail: (f64, f64),
+    alpha: f64,
+    sparks: Vec<((f64, f64), (f64, f64))>,
+}
+
+/// Ticks a slash takes to sweep from a blast's centre to the end of its arm;
+/// the rest of the fire's life it fades there.
+const SWEEP_TICKS: f64 = 12.0;
+
+/// The slashes of the blasts: from each centre, out along every arm that burns,
+/// a red crescent sweeps to the arm's end, bulging forward, two fainter ones
+/// trailing it while it moves, sparks streaking off its tips; at the centre two
+/// short slashes cross in an X as the blast goes off.
+fn slashes(st: &State) -> Vec<Cut> {
+    let mut out = Vec::new();
+    for c in (0..CELLS).filter(|&c| st.flames[c] > 0 && st.flame_shape[c] & FLAME_CENTER != 0) {
+        let (tx, ty) = cell_grid(c);
+        let centre = pos(tx as f64 + 0.5, ty as f64 + 0.5);
+        let age = FLAME_TICKS.saturating_sub(st.flames[c]) as f64;
+        let p = (age / SWEEP_TICKS).min(1.0);
+        let fade = if age < SWEEP_TICKS { 1.0 } else { 1.0 - (age - SWEEP_TICKS) / (FLAME_TICKS as f64 - SWEEP_TICKS) };
+        for d in Dir::ALL {
+            let (dx, dy) = d.delta();
+            let bits = if dx != 0 { FLAME_H } else { FLAME_V };
+            let mut reach = 0;
+            while burning(st, tx + dx * (reach + 1), ty + dy * (reach + 1), bits) {
+                reach += 1;
+            }
+            if reach == 0 {
+                continue;
+            }
+            let dir = (dx as f64, dy as f64);
+            let u = p * (reach as f64 + 0.3) * T;
+            let ghosts = if p < 1.0 { 3 } else { 1 };
+            for g in 0..ghosts {
+                let ug = u - g as f64 * 0.42 * T;
+                if ug < T * 0.45 {
+                    continue; // still in the X at the centre
+                }
+                let alpha = fade * [1.0, 0.45, 0.2][g];
+                let mut cut = crescent(centre, dir, ug, T * 0.62, T * 0.3, alpha);
+                if g == 0 && p < 1.0 {
+                    cut.sparks = (0..5)
+                        .map(|k| {
+                            let r = cell_hash(c * 8 + d as usize * 2 + k, age as u32 / 2);
+                            let side = if r & 1 == 0 { 1.0 } else { -1.0 };
+                            let v = side * T * (0.3 + (r >> 4) as f64 % 20.0 / 100.0);
+                            let back = T * ((r >> 9) as f64 % 30.0 / 100.0);
+                            let at = local_to_screen(centre, dir, ug - back, v);
+                            let len = T * (0.25 + (r >> 14) as f64 % 25.0 / 100.0);
+                            let to = local_to_screen(centre, dir, ug - back + len, v + side * len * 0.35);
+                            (at, to)
+                        })
+                        .collect();
+                }
+                out.push(cut);
+            }
+        }
+        if age < 6.0 {
+            // the X where it went off
+            let a = 1.0 - age / 6.0;
+            let h = std::f64::consts::FRAC_1_SQRT_2;
+            for dir in [(h, h), (h, -h)] {
+                out.push(crescent(centre, dir, T * 0.25, T * 0.6, T * 0.14, a));
+            }
+        }
+    }
+    out
+}
+
+/// (u along `dir` from `centre`, v across it) in game pixels.
+fn local_to_screen(centre: (f64, f64), dir: (f64, f64), u: f64, v: f64) -> (f64, f64) {
+    (centre.0 + u * dir.0 - v * dir.1, centre.1 + u * dir.1 + v * dir.0)
+}
+
+/// A crescent at `u` along `dir`, `half` wide each side across the arm and
+/// `thick` at its middle, its tips trailing behind: the outline, then its
+/// white-hot front edge.
+fn crescent(centre: (f64, f64), dir: (f64, f64), u: f64, half: f64, thick: f64, alpha: f64) -> Cut {
+    let bez = |p0: (f64, f64), p1: (f64, f64), p2: (f64, f64), t: f64| {
+        let m = 1.0 - t;
+        (m * m * p0.0 + 2.0 * m * t * p1.0 + t * t * p2.0, m * m * p0.1 + 2.0 * m * t * p1.1 + t * t * p2.1)
+    };
+    let tips = u - half * 0.75;
+    let (a, b) = ((tips, -half), (tips, half));
+    let (front, back) = ((u + thick * 1.6, 0.0), (u - thick * 0.4, 0.0));
+    let n = 10;
+    let outer: Vec<(f64, f64)> = (0..=n).map(|i| bez(a, front, b, i as f64 / n as f64)).collect();
+    let inner: Vec<(f64, f64)> = (0..=n).rev().map(|i| bez(a, back, b, i as f64 / n as f64)).collect();
+    let to = |&(u, v): &(f64, f64)| local_to_screen(centre, dir, u, v);
+    let edge: Vec<(f64, f64)> = (2..=n - 2).map(|i| bez((tips + thick * 0.3, -half * 0.8), (u + thick * 1.25, 0.0), (tips + thick * 0.3, half * 0.8), i as f64 / n as f64)).collect();
+    Cut {
+        shape: outer.iter().chain(inner.iter()).map(to).collect(),
+        edge: edge.iter().map(to).collect(),
+        front: to(&front),
+        tail: to(&(tips, 0.0)),
+        alpha,
+        sparks: Vec::new(),
+    }
+}
+
+/// The slashes in sharp: red crescents, a white-hot line along each front, and
+/// the sparks as short white and red streaks.
+fn draw_slashes(ctx: &CanvasRenderingContext2d, cuts: &[Cut], style: &BlastStyle) {
+    if cuts.is_empty() {
+        return;
+    }
+    ctx.save();
+    ctx.set_line_cap("round");
+    for cut in cuts {
+        ctx.set_global_alpha(cut.alpha.clamp(0.0, 1.0));
+        // hot at the front, cooling to deep red at the trailing tips
+        let shade = ctx.create_linear_gradient(cut.front.0, cut.front.1, cut.tail.0, cut.tail.1);
+        let _ = shade.add_color_stop(0.0, &format!("rgb({})", style.inner));
+        let _ = shade.add_color_stop(0.35, &format!("rgb({})", style.body));
+        let _ = shade.add_color_stop(1.0, &format!("rgba({},0.55)", style.glow));
+        poly(ctx, &cut.shape);
+        ctx.set_fill_style_canvas_gradient(&shade);
+        ctx.fill();
+        ctx.begin_path();
+        for (i, &(x, y)) in cut.edge.iter().enumerate() {
+            if i == 0 {
+                ctx.move_to(x, y);
+            } else {
+                ctx.line_to(x, y);
+            }
+        }
+        ctx.set_stroke_style_str(&format!("rgb({})", style.inner));
+        ctx.set_line_width(4.2);
+        ctx.stroke();
+        ctx.set_stroke_style_str("#ffffff");
+        ctx.set_line_width(2.2);
+        ctx.stroke();
+        if !cut.sparks.is_empty() {
+            ctx.begin_path();
+            for &((x0, y0), (x1, y1)) in &cut.sparks {
+                ctx.move_to(x0, y0);
+                ctx.line_to(x1, y1);
+            }
+            ctx.set_stroke_style_str(&format!("rgba({},0.9)", style.glow));
+            ctx.set_line_width(2.4);
+            ctx.stroke();
+            ctx.set_stroke_style_str("rgba(255,240,235,0.95)");
+            ctx.set_line_width(1.0);
+            ctx.stroke();
+        }
+    }
+    ctx.restore();
 }
 
 /// One forked line of lightning, in game pixels, and whether it is a main
