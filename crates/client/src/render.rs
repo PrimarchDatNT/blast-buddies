@@ -1633,15 +1633,31 @@ pub struct BlastStyle {
     glow: &'static str,
     body: &'static str,
     inner: &'static str,
-    /// Crescent slashes sweeping out along the arms (`slashes`) over a thin
-    /// glowing scar, instead of a laser with lightning on it.
-    slash: bool,
+    /// What runs out along the arms over the laser.
+    fx: BlastFx,
+}
+
+/// What a blast style puts on its laser: lightning on it at full width, or
+/// over a thin glowing scar crescent slashes (`slashes`) or drills (`drills`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BlastFx {
+    Bolts,
+    Slash,
+    Drill,
+}
+
+/// What stands over the board after everything else is drawn: the red
+/// style's blades, the green one's drills.
+#[derive(Default)]
+struct Over {
+    cuts: Vec<Cut>,
+    drills: Vec<Drill>,
 }
 
 pub const BLAST_STYLES: [BlastStyle; 3] = [
-    BlastStyle { name: "Xanh điện", glow: "0,170,255", body: "40,215,255", inner: "190,246,255", slash: false },
-    BlastStyle { name: "Vết chém đỏ", glow: "255,20,50", body: "255,50,60", inner: "255,205,200", slash: true },
-    BlastStyle { name: "Xanh ngọc", glow: "0,230,120", body: "60,255,160", inner: "205,255,225", slash: false },
+    BlastStyle { name: "Xanh điện", glow: "0,170,255", body: "40,215,255", inner: "190,246,255", fx: BlastFx::Bolts },
+    BlastStyle { name: "Vết chém đỏ", glow: "255,20,50", body: "255,50,60", inner: "255,205,200", fx: BlastFx::Slash },
+    BlastStyle { name: "Mũi khoan xanh", glow: "0,230,120", body: "60,255,160", inner: "205,255,225", fx: BlastFx::Drill },
 ];
 
 thread_local! {
@@ -1665,22 +1681,25 @@ const ARC_MS: f64 = 70.0;
 /// Blasts are beams of light lying on the floor (`BlastStyle`). With `walls`,
 /// only the part crossing walls (an air raid's), drawn over them. Without the
 /// glow layer only the core and the arcs are drawn.
-/// Gives back the blades of the red style, to be drawn after everything
-/// standing on the board (their glow is already in, under it).
-fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st: &State, time: f64, zoom: f64, walls: bool) -> Vec<Cut> {
+/// Gives back the blades or drills, to be drawn after everything standing on
+/// the board (their glow is already in, under it).
+fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st: &State, time: f64, zoom: f64, walls: bool) -> Over {
     let beams = beams(st, time, walls);
     if beams.is_empty() {
-        return Vec::new();
+        return Over::default();
     }
     let style = &BLAST_STYLES[BLAST_STYLE.with(Cell::get)];
-    let bolts = if walls || style.slash { Vec::new() } else { lightning(st, time) };
-    let cuts = if walls || !style.slash { Vec::new() } else { slashes(st) };
-    // a slash's beam is only the scar it leaves, a thin line marking the fire
-    let k = if style.slash { 0.45 } else { 1.0 };
+    let fx = if walls { None } else { Some(style.fx) };
+    let bolts = if fx == Some(BlastFx::Bolts) { lightning(st, time) } else { Vec::new() };
+    let cuts = if fx == Some(BlastFx::Slash) { slashes(st) } else { Vec::new() };
+    let drills = if fx == Some(BlastFx::Drill) { drills(st, time) } else { Vec::new() };
+    // under slashes and drills the beam is only a scar, a thin line marking the fire
+    let k = if style.fx == BlastFx::Bolts { 1.0 } else { 0.45 };
     let (halo_w, body_w, inner_w, core_w) = (HALO_W * k, BODY_W * k, INNER_W * k, CORE_W * k);
     if let Some(l) = layers {
         l.paint_glow(ctx, zoom, |g| {
             blade_glow(g, &cuts, style);
+            drill_glow(g, &drills, style);
             // the bolts' own glow first, in game pixels
             bolt_path(g, &bolts, true);
             g.set_shadow_color(&format!("rgba({},1)", style.glow));
@@ -1714,7 +1733,7 @@ fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st:
     if !walls {
         draw_flashes(ctx, st, style, time);
     }
-    cuts
+    Over { cuts, drills }
 }
 
 /// The blades' glow, in the glow layer: a few strengths, one blurred fill
@@ -1930,6 +1949,190 @@ fn blade(frame: [f64; 4], foot: (f64, f64), side: f64, size: f64, drawn: f64, al
     // the cut it leaves in the floor, opening as it lands and closing again
     let slit = (landed >= 0.0).then(|| (foot.0, foot.1, T * 0.34 * size * (1.0 - landed / 10.0).clamp(0.3, 1.0)));
     Cut { shape: outer, edge, front, tail, alpha, sparks, slit }
+}
+
+/// Ticks a drill takes to bore from a blast's centre to the end of its arm;
+/// the rest of the fire's life it fades there.
+const DRILL_TICKS: f64 = 16.0;
+/// How long one turn of a drill takes, in ms.
+const DRILL_TURN_MS: f64 = 150.0;
+/// One twist of its strands along the arm, and how far they swing out from
+/// it, in tiles.
+const DRILL_WAVE: f64 = 0.9;
+const DRILL_SWING: f64 = 0.2;
+
+/// One drill boring along an arm, in game pixels: where it set out from, its
+/// tip, the way it bores, how far it has turned (turns), how strongly it
+/// shows, and sparks flying back off it.
+struct Drill {
+    from: (f64, f64),
+    tip: (f64, f64),
+    dir: (f64, f64),
+    turn: f64,
+    alpha: f64,
+    sparks: Vec<((f64, f64), (f64, f64))>,
+}
+
+impl Drill {
+    /// Across the way it bores.
+    fn perp(&self) -> (f64, f64) {
+        (-self.dir.1, self.dir.0)
+    }
+
+    /// How far it has bored from where it set out.
+    fn bored(&self) -> f64 {
+        (self.tip.0 - self.from.0).hypot(self.tip.1 - self.from.1)
+    }
+
+    /// Where its glow sits: on the point up and down the screen, half a tile
+    /// back from it sideways.
+    fn glow_at(&self) -> (f64, f64) {
+        if self.dir.0 == 0.0 { self.tip } else { (self.tip.0 - self.dir.0 * T * 0.55, self.tip.1) }
+    }
+}
+
+/// The drills of the blasts: from each centre, out along every arm that
+/// burns, an energy drill bores to the arm's end, spinning, sparks flying back
+/// off it, then fades there.
+fn drills(st: &State, time: f64) -> Vec<Drill> {
+    let mut out = Vec::new();
+    for c in (0..CELLS).filter(|&c| st.flames[c] > 0 && st.flame_shape[c] & FLAME_CENTER != 0) {
+        let (tx, ty) = cell_grid(c);
+        let (cx, cy) = pos(tx as f64 + 0.5, ty as f64 + 0.5);
+        let from = (cx, cy - T * 0.08);
+        let age = FLAME_TICKS.saturating_sub(st.flames[c]) as f64;
+        let p = (age / DRILL_TICKS).min(1.0);
+        let fade = if age < DRILL_TICKS { 1.0 } else { 1.0 - (age - DRILL_TICKS) / (FLAME_TICKS as f64 - DRILL_TICKS) };
+        for d in Dir::ALL {
+            let (dx, dy) = d.delta();
+            let bits = if dx != 0 { FLAME_H } else { FLAME_V };
+            let mut reach = 0;
+            while burning(st, tx + dx * (reach + 1), ty + dy * (reach + 1), bits) {
+                reach += 1;
+            }
+            if reach == 0 {
+                continue;
+            }
+            let dir = (dx as f64, dy as f64);
+            let u = (p * (reach as f64 + 0.25) * T).max(T * 0.4);
+            let tip = (from.0 + dir.0 * u, from.1 + dir.1 * u);
+            let perp = (-dir.1, dir.0);
+            let sparks = if p < 1.0 {
+                (0..6)
+                    .map(|k| {
+                        let r = cell_hash(c * 8 + d as usize * 2 + k, age as u32);
+                        let side = if r & 1 == 0 { 1.0 } else { -1.0 };
+                        let back = T * (0.1 + (r >> 4) as f64 % 40.0 / 100.0);
+                        let spread = T * (0.15 + (r >> 9) as f64 % 30.0 / 100.0) * side;
+                        let len = T * (0.12 + (r >> 14) as f64 % 18.0 / 100.0);
+                        let at = (tip.0 - dir.0 * back + perp.0 * spread, tip.1 - dir.1 * back + perp.1 * spread - T * 0.05);
+                        let away = (-dir.0 * 0.6 + perp.0 * side, -dir.1 * 0.6 + perp.1 * side - 0.5);
+                        (at, (at.0 + away.0 * len, at.1 + away.1 * len))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            out.push(Drill { from, tip, dir, turn: time / DRILL_TURN_MS + c as f64 * 0.37, alpha: fade, sparks });
+        }
+    }
+    out
+}
+
+/// The drills' glow, in the glow layer: a soft light round each point and
+/// along the stretch it has bored.
+fn drill_glow(g: &CanvasRenderingContext2d, drills: &[Drill], style: &BlastStyle) {
+    let lit: Vec<&Drill> = drills.iter().filter(|d| d.alpha > 0.3).collect();
+    if lit.is_empty() {
+        return;
+    }
+    g.set_shadow_color(&format!("rgba({},1)", style.glow));
+    g.set_shadow_blur(16.0 / GLOW_SCALE);
+    g.set_fill_style_str(&format!("rgba({},0.8)", style.body));
+    g.begin_path();
+    for d in &lit {
+        let (x, y) = d.glow_at();
+        let r = T * 0.425;
+        g.move_to(x + r, y);
+        let _ = g.ellipse(x, y, r, r * if d.dir.0 == 0.0 { 0.9 } else { 0.75 }, 0.0, 0.0, TAU);
+    }
+    g.fill();
+    g.begin_path();
+    for d in &lit {
+        g.move_to(d.from.0, d.from.1);
+        g.line_to(d.tip.0, d.tip.1);
+    }
+    g.set_stroke_style_str(&format!("rgba({},0.7)", style.body));
+    g.set_line_width(T * 0.41);
+    g.stroke();
+    g.set_shadow_blur(0.0);
+}
+
+/// The drills in sharp: two strands twisting round the bored stretch,
+/// closing in on a small bright point at the front, turning as it goes, and
+/// the sparks as short streaks.
+fn draw_drills(ctx: &CanvasRenderingContext2d, drills: &[Drill], style: &BlastStyle) {
+    if drills.is_empty() {
+        return;
+    }
+    let body = format!("rgb({})", style.body);
+    let hot = format!("rgb({})", style.inner);
+    ctx.save();
+    ctx.set_line_cap("round");
+    ctx.set_line_join("round");
+    for d in drills {
+        let alpha = d.alpha.clamp(0.0, 1.0);
+        let perp = d.perp();
+        let len = d.bored();
+        let start = T * 0.3;
+        if len > start {
+            for strand in 0..2 {
+                ctx.begin_path();
+                let mut s = start;
+                while s <= len {
+                    let swing = T * DRILL_SWING * ((len - s) / (T * 0.5)).min(1.0) * ((s - start) / (T * 0.3)).min(1.0);
+                    let off = swing * (TAU * (s / (T * DRILL_WAVE) - d.turn) + strand as f64 * PI).sin();
+                    let (x, y) = (d.from.0 + d.dir.0 * s + perp.0 * off, d.from.1 + d.dir.1 * s + perp.1 * off);
+                    if s == start {
+                        ctx.move_to(x, y);
+                    } else {
+                        ctx.line_to(x, y);
+                    }
+                    s += 3.0;
+                }
+                ctx.set_global_alpha(alpha * if strand == 0 { 1.0 } else { 0.55 });
+                ctx.set_stroke_style_str(&body);
+                ctx.set_line_width(3.4);
+                ctx.stroke();
+                ctx.set_stroke_style_str(&hot);
+                ctx.set_line_width(1.3);
+                ctx.stroke();
+            }
+            ctx.set_global_alpha(alpha);
+            // the bright point it ends in
+            let (l, r) = (T * 0.42, T * 0.13);
+            let back = (d.tip.0 - d.dir.0 * l, d.tip.1 - d.dir.1 * l);
+            poly(ctx, &[(back.0 + perp.0 * r, back.1 + perp.1 * r), d.tip, (back.0 - perp.0 * r, back.1 - perp.1 * r)]);
+            ctx.set_fill_style_str(&hot);
+            ctx.fill();
+            star(ctx, d.tip.0, d.tip.1, 4.0, 4, "#ffffff", 0.0);
+        }
+        if !d.sparks.is_empty() {
+            ctx.set_global_alpha(alpha);
+            ctx.begin_path();
+            for &((x0, y0), (x1, y1)) in &d.sparks {
+                ctx.move_to(x0, y0);
+                ctx.line_to(x1, y1);
+            }
+            ctx.set_stroke_style_str(&format!("rgba({},0.9)", style.body));
+            ctx.set_line_width(2.0);
+            ctx.stroke();
+            ctx.set_stroke_style_str(&hot);
+            ctx.set_line_width(1.0);
+            ctx.stroke();
+        }
+    }
+    ctx.restore();
 }
 
 /// The slashes in sharp: red crescents, a white-hot line along each front, and
@@ -2259,7 +2462,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
             ctx.stroke();
         }
     }
-    let blades = draw_flame_floor(ctx, layers.as_deref(), st, v.time, zoom, false);
+    let over = draw_flame_floor(ctx, layers.as_deref(), st, v.time, zoom, false);
     draw_warnings(ctx, st, v.time);
     draw_homecomings(ctx, v);
 
@@ -2349,8 +2552,10 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
         }
     }
     draw_flame_floor(ctx, layers.as_deref(), st, v.time, zoom, true);
-    // blades fall from above: over the rows behind them too
-    draw_slashes(ctx, &blades, &BLAST_STYLES[BLAST_STYLE.with(Cell::get)]);
+    // blades fall from above and drills fly: over the rows behind them too
+    let style = &BLAST_STYLES[BLAST_STYLE.with(Cell::get)];
+    draw_slashes(ctx, &over.cuts, style);
+    draw_drills(ctx, &over.drills, style);
     draw_boss_moves(ctx, st, v.time);
     draw_raid(ctx, st, v.time);
     for s in &fx.sparkles {
@@ -3431,6 +3636,49 @@ mod tests {
             }
         }
         assert!(seen > 1000, "hardly any blades: {seen} points");
+    }
+
+    #[test]
+    fn drills_bore_each_arm_to_its_end() {
+        let mut st = bb_sim::new_game(bb_sim::maps::first(Mode::Battle), 7, &[bb_sim::PlayerSpec { team: 0, hero: 0, skin: 0 }]);
+        st.tiles.iter_mut().for_each(|t| *t = Tile::Floor);
+        let (bx, by) = (11i32, 7i32);
+        // arms of different lengths: left, right, up, down
+        let arms = [((-1, 0), 2), ((1, 0), 4), ((0, -1), 3), ((0, 1), 1)];
+        let (cx, cy) = pos(bx as f64 + 0.5, by as f64 + 0.5);
+        for age in 0..FLAME_TICKS {
+            let mut burn = |x: i32, y: i32, shape: u8| {
+                let c = (y * W + x) as usize;
+                st.flames[c] = FLAME_TICKS - age;
+                st.flame_shape[c] |= shape;
+            };
+            burn(bx, by, FLAME_CENTER);
+            for ((dx, dy), n) in arms {
+                for k in 1..=n {
+                    burn(bx + dx * k, by + dy * k, if dx != 0 { FLAME_H } else { FLAME_V });
+                }
+            }
+            // another blast's fire running up and down just past the left arm
+            burn(bx - 3, by, FLAME_V);
+            let drills = drills(&st, 1000.0);
+            assert_eq!(drills.len(), 4, "age {age}");
+            for d in &drills {
+                let n = arms.iter().find(|&&((dx, dy), _)| (dx as f64, dy as f64) == d.dir).map(|a| a.1).unwrap() as f64;
+                let (ax, ay) = (d.tip.0 - cx, d.tip.1 - cy);
+                let (along, across) = (ax * d.dir.0 + ay * d.dir.1, (ax * d.dir.1 - ay * d.dir.0).abs());
+                assert!(across < T * 0.1 && along <= (n + 0.5) * T, "age {age}: tip {along:.0} along, {across:.0} across, arm {n}");
+                // there in about a quarter of a second
+                if age >= 16 {
+                    assert!(along >= (n + 0.1) * T, "age {age}: stopped at {along:.0}, short of the arm's end ({n})");
+                    assert!(d.sparks.is_empty(), "age {age}: sparks once it has stopped");
+                }
+                for &(x, y) in d.sparks.iter().flat_map(|(a, b)| [a, b]) {
+                    let (sx, sy) = (x - cx, y - cy);
+                    let (along, across) = (sx * d.dir.0 + sy * d.dir.1, (sx * d.dir.1 - sy * d.dir.0).abs());
+                    assert!(across <= T && (-T * 0.5..=(n + 0.5) * T).contains(&along), "age {age}: spark at {along:.0} along, {across:.0} across, arm {n}");
+                }
+            }
+        }
     }
 
     #[test]
