@@ -24,6 +24,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement};
 
 use crate::ambient;
+use crate::bursts::{self, Burst};
 use crate::bombs::{Look, draw_bomb};
 use crate::heroes::{self, Arms, Eyes, Moment, Pose};
 use crate::item_art;
@@ -138,7 +139,7 @@ const ROW_BELOW: f64 = 13.0;
 
 /// How many pixels of the game one pixel of a glow covers. Blurring at full
 /// size cost more than the rest of a frame, and a blur hides the difference.
-const GLOW_SCALE: f64 = 4.0;
+pub(crate) const GLOW_SCALE: f64 = 4.0;
 
 /// Offscreen canvases. Most keep the scenery and are redrawn only when it
 /// changes: drawing the walls and crates anew took most of a frame.
@@ -316,7 +317,7 @@ pub fn units_to_tiles(u: i32) -> f64 {
 }
 
 /// The screen point of a floor point in grid space.
-fn pos(gx: f64, gy: f64) -> (f64, f64) {
+pub(crate) fn pos(gx: f64, gy: f64) -> (f64, f64) {
     (OX + gx * T, OY + gy * T)
 }
 
@@ -326,7 +327,7 @@ fn pos3(gx: f64, gy: f64, z: f64) -> (f64, f64) {
     (x, y - z)
 }
 
-fn cell_grid(c: usize) -> (i32, i32) {
+pub(crate) fn cell_grid(c: usize) -> (i32, i32) {
     (c as i32 % W, c as i32 / W)
 }
 
@@ -1524,7 +1525,7 @@ fn flame_scale(left: u8) -> f64 {
     0.35 + 0.65 * (age / 4.0).min(1.0).min(left as f64 / 8.0)
 }
 
-fn burning(st: &State, tx: i32, ty: i32, bits: u8) -> bool {
+pub(crate) fn burning(st: &State, tx: i32, ty: i32, bits: u8) -> bool {
     (0..W).contains(&tx) && (0..H).contains(&ty) && {
         let c = (ty * W + tx) as usize;
         st.flames[c] > 0 && st.flame_shape[c] & (bits | FLAME_CENTER) != 0
@@ -1638,26 +1639,30 @@ pub struct BlastStyle {
 }
 
 /// What a blast style puts on its laser: lightning on it at full width, or
-/// over a thin glowing scar crescent slashes (`slashes`) or drills (`drills`).
+/// over a thin glowing scar crescent slashes (`slashes`) or drills (`drills`);
+/// or no laser, a small explosion in every burning cell (`bursts`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum BlastFx {
     Bolts,
     Slash,
     Drill,
+    Burst,
 }
 
 /// What stands over the board after everything else is drawn: the red
-/// style's blades, the green one's drills.
+/// style's blades, the green one's drills, the explosions' fire and smoke.
 #[derive(Default)]
 struct Over {
     cuts: Vec<Cut>,
     drills: Vec<Drill>,
+    bursts: Vec<Burst>,
 }
 
-pub const BLAST_STYLES: [BlastStyle; 3] = [
+pub const BLAST_STYLES: [BlastStyle; 4] = [
     BlastStyle { name: "Xanh điện", glow: "0,170,255", body: "40,215,255", inner: "190,246,255", fx: BlastFx::Bolts },
     BlastStyle { name: "Vết chém đỏ", glow: "255,20,50", body: "255,50,60", inner: "255,205,200", fx: BlastFx::Slash },
     BlastStyle { name: "Mũi khoan xanh", glow: "0,230,120", body: "60,255,160", inner: "205,255,225", fx: BlastFx::Drill },
+    BlastStyle { name: "Nổ xung kích", glow: "255,110,20", body: "255,160,40", inner: "255,236,190", fx: BlastFx::Burst },
 ];
 
 thread_local! {
@@ -1689,6 +1694,18 @@ fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st:
         return Over::default();
     }
     let style = &BLAST_STYLES[BLAST_STYLE.with(Cell::get)];
+    if style.fx == BlastFx::Burst {
+        // no laser: the explosions stand over the walls anyway
+        if walls {
+            return Over::default();
+        }
+        let bursts = bursts::bursts(st);
+        if let Some(l) = layers {
+            l.paint_glow(ctx, zoom, |g| bursts::draw_glow(g, &bursts));
+        }
+        bursts::draw_floor(ctx, &bursts, time);
+        return Over { bursts, ..Over::default() };
+    }
     let fx = if walls { None } else { Some(style.fx) };
     let bolts = if fx == Some(BlastFx::Bolts) { lightning(st, time) } else { Vec::new() };
     let cuts = if fx == Some(BlastFx::Slash) { slashes(st) } else { Vec::new() };
@@ -1733,7 +1750,7 @@ fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st:
     if !walls {
         draw_flashes(ctx, st, style, time);
     }
-    Over { cuts, drills }
+    Over { cuts, drills, ..Over::default() }
 }
 
 /// The blades' glow, in the glow layer: a few strengths, one blurred fill
@@ -2556,6 +2573,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     let style = &BLAST_STYLES[BLAST_STYLE.with(Cell::get)];
     draw_slashes(ctx, &over.cuts, style);
     draw_drills(ctx, &over.drills, style);
+    bursts::draw_over(ctx, &over.bursts);
     draw_boss_moves(ctx, st, v.time);
     draw_raid(ctx, st, v.time);
     for s in &fx.sparkles {

@@ -8,6 +8,7 @@
 
 mod ambient;
 mod bombs;
+mod bursts;
 mod hero_art;
 mod item_art;
 mod heroes;
