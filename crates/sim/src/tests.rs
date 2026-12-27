@@ -244,25 +244,100 @@ fn bots_finish_rounds_on_every_map() {
 }
 
 
-/// Every map has a bot hero of its own among the maps of its mode, and the
-/// bots there have names of their own.
+/// Bots play random heroes, a different one each while some are free, and
+/// have names of their own.
 #[test]
-fn each_map_has_its_own_bot() {
-    let mut cast = Vec::new();
-    for map in 0..maps::MAPS.len() as u8 {
-        let mut names = vec!["Bot Hổ 2".to_string()];
-        for _ in 0..7 {
-            let (hero, name) = cast_bot(map, &names);
-            assert_eq!(hero, maps::get(map).bot);
-            assert!(name.starts_with(&format!("Bot {}", HEROES[hero as usize])), "{name}");
-            assert!(!names.contains(&name), "{name} twice");
-            names.push(name);
+fn bots_play_heroes_nobody_plays_yet() {
+    let mut rng = splitmix(5);
+    let (mut taken, mut names) = (vec![3u8], vec!["Bạn".to_string()]);
+    for _ in 0..HEROES.len() + 3 {
+        let (hero, name) = cast_bot(&taken, &names, rand_next(&mut rng));
+        if taken.len() < HEROES.len() {
+            assert!(!taken.contains(&hero), "{} twice", HEROES[hero as usize]);
         }
-        // a boss map may share the bot of the battle map of its theme
-        let (hero, mode) = (maps::get(map).bot, maps::get(map).mode);
-        assert!(!cast.contains(&(hero, mode)), "{} is the bot of two {mode:?} maps", HEROES[hero as usize]);
-        cast.push((hero, mode));
+        assert!(name.starts_with(&format!("Bot {}", HEROES[hero as usize])), "{name}");
+        assert!(!names.contains(&name), "{name} twice");
+        taken.push(hero);
+        names.push(name);
     }
+    let firsts: std::collections::HashSet<u8> = (0..40).map(|r| cast_bot(&[], &[], rand_next(&mut splitmix(r))).0).collect();
+    assert!(firsts.len() > 10, "a first bot is any hero, not always the same: {firsts:?}");
+}
+
+/// A bot does not bomb where its blast would catch a teammate, even with an
+/// enemy in reach; with the teammate away it does.
+#[test]
+fn bots_do_not_bomb_their_teammates() {
+    let bombs = |mate: (i32, i32)| {
+        let mut st = board(&[(5, 5, 0), (mate.0, mate.1, 0), (5, 7, 1)]);
+        st.players[0].range = 3;
+        (0..20).filter(|&seed| ai::think(&st, 0, &mut ai::Brain::new(seed)).bomb).count()
+    };
+    assert_eq!(bombs((6, 5)), 0, "a teammate next to it");
+    assert_eq!(bombs((5, 3)), 0, "a teammate up its blast");
+    assert!(bombs((12, 12)) > 0, "the teammate away");
+}
+
+/// Bots against a boss never drop a bomb whose blast covers a player of
+/// theirs standing still.
+#[test]
+fn bots_fighting_a_boss_leave_the_player_out_of_their_blasts() {
+    for map in (0..maps::MAPS.len() as u8).filter(|&m| maps::get(m).mode == Mode::Boss) {
+        let specs: Vec<PlayerSpec> = (0..4).map(|_| PlayerSpec { team: 0, hero: 0, skin: 0 }).collect();
+        let mut st = new_game(map, 11, &specs);
+        st.phase = Phase::Playing;
+        let mut brains: Vec<ai::Brain> = (0..4).map(|i| ai::Brain::new(90 + i)).collect();
+        let mut seen = 0;
+        for _ in 0..2400 {
+            let mut inputs = vec![Input::default(); 4];
+            for i in 1..4 {
+                inputs[i] = ai::think(&st, i, &mut brains[i - 1]);
+            }
+            step(&mut st, &inputs);
+            let me = &st.players[0];
+            let here = idx(tile_of(me.x), tile_of(me.y));
+            let mut cells = vec![false; CELLS];
+            for b in &st.bombs {
+                cells[idx(b.tx as i32, b.ty as i32)] = true;
+            }
+            for b in st.bombs.iter().filter(|b| b.id >= seen && b.owner != 0 && b.owner != BOSS_OWNER) {
+                let hit = ai::blast_cells(&st, b.tx as i32, b.ty as i32, b.range, &cells);
+                assert!(!me.alive || !hit.contains(&here), "map {map}: bot {} bombed the player", b.owner);
+            }
+            seen = st.next_bomb;
+        }
+    }
+}
+
+/// A remote bomb of a bot's, catching an enemy (or nobody, or a teammate):
+/// the tick its bot sets it off, if it does in 200 ticks.
+fn remote_press(other: (i32, i32, u8), seed: u64) -> Option<u16> {
+    let mut st = board(&[(5, 2, 0), other]);
+    st.players[0].remote = true;
+    st.bombs.push(Bomb { remote: true, range: 3, ..bomb_at_rest(1, 0, 2, 4) });
+    let mut brain = ai::Brain::new(seed);
+    (0..200).find(|&t| {
+        st.bombs[0].fuse = REMOTE_FUSE - t;
+        ai::think(&st, 0, &mut brain).needle
+    })
+}
+
+/// A bot sets off its remote bombs like a person: once they have lain a
+/// while, a reaction time after it sees an enemy in the blast, sooner or
+/// later each time; with nobody about only much later; never on a teammate.
+#[test]
+fn bots_set_off_remote_bombs_after_a_reaction() {
+    use ai::{REACT_MIN, REACT_SPREAD, REMOTE_AIM_AGE, REMOTE_IDLE_AGE};
+    let mut times = std::collections::HashSet::new();
+    for seed in 0..12 {
+        let t = remote_press((2, 6, 1), seed).expect("it sets it off at the enemy");
+        assert!((REMOTE_AIM_AGE + REACT_MIN..REMOTE_AIM_AGE + REACT_MIN + REACT_SPREAD).contains(&t), "pressed at {t}");
+        times.insert(t);
+        let t = remote_press((12, 12, 1), seed).expect("it clears it in the end");
+        assert!((REMOTE_IDLE_AGE + REACT_MIN..REMOTE_IDLE_AGE + REACT_MIN + REACT_SPREAD).contains(&t), "pressed at {t} with nobody about");
+        assert_eq!(remote_press((2, 6, 0), seed), None, "a teammate in the blast");
+    }
+    assert!(times.len() > 3, "the same reaction every time: {times:?}");
 }
 
 // ---------------------------------------------------------------- boss mode

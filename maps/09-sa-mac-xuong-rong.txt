@@ -1,7 +1,6 @@
 name: Sa Mạc Xương Rồng
 mode: battle
 theme: desert
-bot: Chồn
 crates: 72
 
 |1 .#....#  5  #....#. 2|

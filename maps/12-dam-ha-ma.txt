@@ -1,7 +1,6 @@
 name: Đầm Hà Mã
 mode: boss
 theme: lake
-bot: Vịt
 crates: 45
 
 |m...m....m...m....m...m|

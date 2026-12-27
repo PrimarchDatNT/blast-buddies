@@ -291,10 +291,12 @@ pub struct PlayerSpec {
     pub skin: u8,
 }
 
-/// Hero and name for one more bot on a map, next to players called `names`:
-/// all bots of a map are the same hero, told apart by a number.
-pub fn cast_bot(map: u8, names: &[String]) -> (u8, String) {
-    let hero = maps::get(map).bot;
+/// Hero and name for one more bot, next to players playing the heroes
+/// `taken` and called `names`: a hero picked by `roll`, one nobody plays yet
+/// while there is one, and named after it ("Bot Hổ", "Bot Hổ 2" if taken).
+pub fn cast_bot(taken: &[u8], names: &[String], roll: u32) -> (u8, String) {
+    let free: Vec<u8> = (0..HEROES.len() as u8).filter(|h| !taken.contains(h)).collect();
+    let hero = if free.is_empty() { (roll as usize % HEROES.len()) as u8 } else { free[roll as usize % free.len()] };
     let base = format!("Bot {}", HEROES[hero as usize]);
     let mut name = base.clone();
     let mut k = 2;

@@ -121,10 +121,13 @@ impl Room {
         self.slots.iter_mut().find(|s| s.client == Some(id))
     }
 
-    /// Gives the bot in slot `k` the map's bot hero, and a name.
-    fn cast_bot(&mut self, k: usize) {
-        let names: Vec<String> = self.slots.iter().enumerate().filter(|&(i, _)| i != k).map(|(_, s)| s.name.clone()).collect();
-        (self.slots[k].hero, self.slots[k].name) = bb_sim::cast_bot(self.map, &names);
+    /// Gives the bot in slot `k` a hero picked by `roll`, one nobody else in
+    /// the room plays while there is one, and a name.
+    fn cast_bot(&mut self, k: usize, roll: u32) {
+        let others = || self.slots.iter().enumerate().filter(|&(i, _)| i != k).map(|(_, s)| s);
+        let taken: Vec<u8> = others().map(|s| s.hero).collect();
+        let names: Vec<String> = others().map(|s| s.name.clone()).collect();
+        (self.slots[k].hero, self.slots[k].name) = bb_sim::cast_bot(&taken, &names, roll);
     }
 
     /// The first team nobody in the room uses yet, so new players start
@@ -344,11 +347,6 @@ impl Hub {
             }
             C2S::SetMap { map } if is_host => {
                 room.map = map % maps::MAPS.len() as u8;
-                for k in 0..room.slots.len() {
-                    if room.slots[k].client.is_none() {
-                        room.cast_bot(k);
-                    }
-                }
             }
             C2S::AddBot if is_host => {
                 if room.slots.len() >= MAX_PLAYERS {
@@ -357,7 +355,7 @@ impl Hub {
                 let mut bot = Slot::new(None, String::new(), 0, room.free_team());
                 bot.skin = ((seed >> 8) % BOMB_SKINS.len() as u64) as u8;
                 room.slots.push(bot);
-                room.cast_bot(room.slots.len() - 1);
+                room.cast_bot(room.slots.len() - 1, (seed >> 20) as u32);
             }
             C2S::RemoveSlot { slot } if is_host => {
                 let k = slot as usize;
@@ -633,9 +631,10 @@ mod tests {
         assert!(a.drain().iter().any(|m| matches!(m, S2C::GameStart { .. })));
     }
 
-    /// Bots change with the map; players keep the hero they picked.
+    /// Bots get heroes nobody in the room plays, and keep them when the
+    /// map changes.
     #[test]
-    fn a_new_map_brings_its_own_bots() {
+    fn bots_get_free_heroes_and_keep_them() {
         let mut hub = Hub::new(None, 1, None);
         let a = connect(&mut hub, 1, "An", "");
         say(&mut hub, &a, C2S::CreateRoom { name: String::new() });
@@ -643,13 +642,16 @@ mod tests {
         for _ in 0..3 {
             say(&mut hub, &a, C2S::AddBot);
         }
-        for map in [0, 5, 6, 0] {
+        let slots = |hub: &Hub| -> Vec<(String, u8)> { hub.room_of(1).unwrap().slots.iter().map(|s| (s.name.clone(), s.hero)).collect() };
+        let before = slots(&hub);
+        let heroes: std::collections::HashSet<u8> = before.iter().map(|s| s.1).collect();
+        assert_eq!(heroes.len(), 4, "four different heroes: {before:?}");
+        for (name, hero) in &before[1..] {
+            assert_eq!(*name, format!("Bot {}", HEROES[*hero as usize]));
+        }
+        for map in [5, 6, 0] {
             say(&mut hub, &a, C2S::SetMap { map });
-            let bot = maps::get(map).bot;
-            let name = HEROES[bot as usize];
-            let slots: Vec<(String, u8)> = hub.room_of(1).unwrap().slots.iter().map(|s| (s.name.clone(), s.hero)).collect();
-            let want = [("An".into(), 6), (format!("Bot {name}"), bot), (format!("Bot {name} 2"), bot), (format!("Bot {name} 3"), bot)];
-            assert_eq!(slots, want);
+            assert_eq!(slots(&hub), before);
         }
     }
 

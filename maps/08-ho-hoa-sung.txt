@@ -1,7 +1,6 @@
 name: Hồ Hoa Súng
 mode: battle
 theme: lake
-bot: Vịt
 crates: 72
 
 |1 ..X....  5  ....X.. 2|

@@ -1127,6 +1127,33 @@ fn draw_holes(ctx: &CanvasRenderingContext2d, th: &Theme, tiles: &[Tile]) {
     ctx.set_stroke_style_str("rgba(255,255,255,0.5)");
     ctx.set_line_width(1.6);
     ctx.stroke();
+    // a paper lantern at the water's edge: its light lies in the water below it,
+    // a warm glow and broken streaks, shorter and fainter further down
+    let lit = lanterns(tiles);
+    for &(_, tx, ty) in cells.iter().filter(|&&(_, tx, ty)| ty > 0 && lit.contains(&(((ty - 1) * W + tx) as usize))) {
+        let (x0, y0) = (OX + tx as f64 * T, OY + ty as f64 * T);
+        let cx = x0 + T / 2.0;
+        if let Ok(glow) = ctx.create_radial_gradient(cx, y0 + T * 0.3, 2.0, cx, y0 + T * 0.3, T * 0.62) {
+            let _ = glow.add_color_stop(0.0, "rgba(255,212,140,0.6)");
+            let _ = glow.add_color_stop(1.0, "rgba(255,200,120,0)");
+            ctx.set_fill_style_canvas_gradient(&glow);
+            ctx.fill_rect(x0, y0, T, T);
+        }
+        ctx.set_line_cap("round");
+        for k in 0..5 {
+            let r = cell_hash((ty * W + tx) as usize * 5 + k, 73);
+            let y = y0 + POLE + 6.0 + k as f64 * 7.0;
+            let half = T * (0.26 - k as f64 * 0.04);
+            let shift = (r % 9) as f64 - 4.0;
+            ctx.begin_path();
+            ctx.move_to(cx - half + shift, y);
+            ctx.line_to(cx + half + shift, y);
+            ctx.set_stroke_style_str(&format!("rgba(255,222,160,{:.2})", 0.95 - k as f64 * 0.15));
+            ctx.set_line_width(3.0 - k as f64 * 0.35);
+            ctx.stroke();
+        }
+        ctx.set_line_cap("butt");
+    }
     // the side of the raft's last pole along the far edge, its shadow on the water,
     // and a thinner shadow under the side edges
     for &(_, tx, ty) in &cells {
@@ -1638,10 +1665,12 @@ const ARC_MS: f64 = 70.0;
 /// Blasts are beams of light lying on the floor (`BlastStyle`). With `walls`,
 /// only the part crossing walls (an air raid's), drawn over them. Without the
 /// glow layer only the core and the arcs are drawn.
-fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st: &State, time: f64, zoom: f64, walls: bool) {
+/// Gives back the blades of the red style, to be drawn after everything
+/// standing on the board (their glow is already in, under it).
+fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st: &State, time: f64, zoom: f64, walls: bool) -> Vec<Cut> {
     let beams = beams(st, time, walls);
     if beams.is_empty() {
-        return;
+        return Vec::new();
     }
     let style = &BLAST_STYLES[BLAST_STYLE.with(Cell::get)];
     let bolts = if walls || style.slash { Vec::new() } else { lightning(st, time) };
@@ -1651,13 +1680,7 @@ fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st:
     let (halo_w, body_w, inner_w, core_w) = (HALO_W * k, BODY_W * k, INNER_W * k, CORE_W * k);
     if let Some(l) = layers {
         l.paint_glow(ctx, zoom, |g| {
-            for cut in &cuts {
-                poly(g, &cut.shape);
-                g.set_shadow_color(&format!("rgba({},1)", style.glow));
-                g.set_shadow_blur(18.0 / GLOW_SCALE);
-                g.set_fill_style_str(&format!("rgba({},{:.2})", style.body, 0.9 * cut.alpha));
-                g.fill();
-            }
+            blade_glow(g, &cuts, style);
             // the bolts' own glow first, in game pixels
             bolt_path(g, &bolts, true);
             g.set_shadow_color(&format!("rgba({},1)", style.glow));
@@ -1688,15 +1711,44 @@ fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st:
     fill_beams(ctx, &beams, core_w * pulse, "#ffffff");
     ctx.restore();
     draw_bolts(ctx, &bolts, style);
-    draw_slashes(ctx, &cuts, style);
     if !walls {
         draw_flashes(ctx, st, style, time);
     }
+    cuts
 }
 
-/// One crescent of a slash, in game pixels: its outline, the white-hot edge
-/// along its front, where its front and its trailing tips are (for its
-/// shading), how strongly it shows, and sparks flying off it.
+/// The blades' glow, in the glow layer: a few strengths, one blurred fill
+/// each, not one per blade.
+fn blade_glow(g: &CanvasRenderingContext2d, cuts: &[Cut], style: &BlastStyle) {
+    if cuts.is_empty() {
+        return;
+    }
+    g.set_shadow_color(&format!("rgba({},1)", style.glow));
+    g.set_shadow_blur(18.0 / GLOW_SCALE);
+    for band in 1..=3 {
+        let (lo, hi) = ((band - 1) as f64 / 3.0, band as f64 / 3.0);
+        g.begin_path();
+        let mut any = false;
+        for cut in cuts.iter().filter(|c| c.alpha > lo && c.alpha <= hi) {
+            let (first, rest) = cut.shape.split_first().expect("a blade has points");
+            g.move_to(first.0, first.1);
+            for &(x, y) in rest {
+                g.line_to(x, y);
+            }
+            g.close_path();
+            any = true;
+        }
+        if any {
+            g.set_fill_style_str(&format!("rgba({},{:.2})", style.body, 0.9 * hi));
+            g.fill();
+        }
+    }
+    g.set_shadow_blur(0.0);
+}
+
+/// One blade, in game pixels: its outline, the white-hot line along its
+/// bulging edge, two points across it for its shading (hot edge to cool
+/// inside), how strongly it shows, and sparks flying off it.
 struct Cut {
     shape: Vec<(f64, f64)>,
     edge: Vec<(f64, f64)>,
@@ -1704,22 +1756,38 @@ struct Cut {
     tail: (f64, f64),
     alpha: f64,
     sparks: Vec<((f64, f64), (f64, f64))>,
+    /// Where it cut the floor: centre and half its length.
+    slit: Option<(f64, f64, f64)>,
 }
 
-/// Ticks a slash takes to sweep from a blast's centre to the end of its arm;
+/// Ticks the cut at a blast's centre takes to fall from its top tip to the
+/// floor, and to fade once it has landed (after holding a tick).
+const FALL_TICKS: f64 = 4.0;
+const FADE_TICKS: f64 = 8.0;
+/// Ticks a blade takes to run from a blast's centre to the end of its arm;
 /// the rest of the fire's life it fades there.
-const SWEEP_TICKS: f64 = 12.0;
+const SWEEP_TICKS: f64 = 14.0;
 
-/// The slashes of the blasts: from each centre, out along every arm that burns,
-/// a red crescent sweeps to the arm's end, bulging forward, two fainter ones
-/// trailing it while it moves, sparks streaking off its tips; at the centre two
-/// short slashes cross in an X as the blast goes off.
+/// The blades of the blasts, standing up as the camera sees things: tall
+/// crescents, white-hot along their bulging edge. Where a blast goes off a
+/// cut falls from above, two blades back to back, sparks splashing where they
+/// land; then out along every arm that burns one blade runs from the centre
+/// to the arm's end, bulging the way it runs, two fainter ones trailing it,
+/// sparks grinding off the floor behind its foot.
 fn slashes(st: &State) -> Vec<Cut> {
     let mut out = Vec::new();
     for c in (0..CELLS).filter(|&c| st.flames[c] > 0 && st.flame_shape[c] & FLAME_CENTER != 0) {
         let (tx, ty) = cell_grid(c);
         let centre = pos(tx as f64 + 0.5, ty as f64 + 0.5);
         let age = FLAME_TICKS.saturating_sub(st.flames[c]) as f64;
+        let alpha = if age <= FALL_TICKS + 1.0 { 1.0 } else { 1.0 - (age - FALL_TICKS - 1.0) / FADE_TICKS };
+        if alpha > 0.0 {
+            let fall = (age / FALL_TICKS).min(1.0);
+            let drawn = 1.0 - (1.0 - fall) * (1.0 - fall);
+            for (k, side) in [1.0, -1.0].into_iter().enumerate() {
+                out.push(blade((centre.0, centre.1 + T * 0.12), side, 1.25, 1.0, drawn, alpha, age - FALL_TICKS, c * 2 + k));
+            }
+        }
         let p = (age / SWEEP_TICKS).min(1.0);
         let fade = if age < SWEEP_TICKS { 1.0 } else { 1.0 - (age - SWEEP_TICKS) / (FLAME_TICKS as f64 - SWEEP_TICKS) };
         for d in Dir::ALL {
@@ -1732,74 +1800,97 @@ fn slashes(st: &State) -> Vec<Cut> {
             if reach == 0 {
                 continue;
             }
-            let dir = (dx as f64, dy as f64);
+            // one running up or down the screen is seen more from its side
+            let (side, flat) = if dx != 0 { (dx as f64, 1.0) } else { (dy as f64, 0.8) };
+            let (fx, fy) = (dx as f64, dy as f64);
             let u = p * (reach as f64 + 0.3) * T;
             let ghosts = if p < 1.0 { 3 } else { 1 };
             for g in 0..ghosts {
-                let ug = u - g as f64 * 0.42 * T;
-                if ug < T * 0.45 {
-                    continue; // still in the X at the centre
+                let ug = u - g as f64 * 0.45 * T;
+                if ug < T * 0.4 {
+                    continue; // still in the cut at the centre
                 }
-                let alpha = fade * [1.0, 0.45, 0.2][g];
-                let mut cut = crescent(centre, dir, ug, T * 0.62, T * 0.3, alpha);
+                let foot = (centre.0 + fx * ug, centre.1 + fy * ug + T * 0.12);
+                let mut cut = blade(foot, side, 1.0, flat, 1.0, fade * [1.0, 0.45, 0.2][g], -1.0, 0);
                 if g == 0 && p < 1.0 {
-                    cut.sparks = (0..5)
+                    cut.sparks = (0..4)
                         .map(|k| {
-                            let r = cell_hash(c * 8 + d as usize * 2 + k, age as u32 / 2);
-                            let side = if r & 1 == 0 { 1.0 } else { -1.0 };
-                            let v = side * T * (0.3 + (r >> 4) as f64 % 20.0 / 100.0);
-                            let back = T * ((r >> 9) as f64 % 30.0 / 100.0);
-                            let at = local_to_screen(centre, dir, ug - back, v);
-                            let len = T * (0.25 + (r >> 14) as f64 % 25.0 / 100.0);
-                            let to = local_to_screen(centre, dir, ug - back + len, v + side * len * 0.35);
-                            (at, to)
+                            let r = cell_hash(c * 8 + d as usize * 2 + k, age as u32);
+                            let back = T * (0.05 + (r % 30) as f64 / 100.0);
+                            let len = T * (0.2 + ((r >> 8) % 25) as f64 / 100.0);
+                            let rise = 0.35 + ((r >> 16) % 50) as f64 / 100.0;
+                            let at = (foot.0 - fx * back, foot.1 - fy * back);
+                            (at, (at.0 - fx * len + if dx == 0 { side * len * 0.4 } else { 0.0 }, at.1 - fy * len - len * rise))
                         })
                         .collect();
                 }
                 out.push(cut);
             }
         }
-        if age < 6.0 {
-            // the X where it went off
-            let a = 1.0 - age / 6.0;
-            let h = std::f64::consts::FRAC_1_SQRT_2;
-            for dir in [(h, h), (h, -h)] {
-                out.push(crescent(centre, dir, T * 0.25, T * 0.6, T * 0.14, a));
-            }
-        }
     }
     out
 }
 
-/// (u along `dir` from `centre`, v across it) in game pixels.
-fn local_to_screen(centre: (f64, f64), dir: (f64, f64), u: f64, v: f64) -> (f64, f64) {
-    (centre.0 + u * dir.0 - v * dir.1, centre.1 + u * dir.1 + v * dir.0)
-}
-
-/// A crescent at `u` along `dir`, `half` wide each side across the arm and
-/// `thick` at its middle, its tips trailing behind: the outline, then its
-/// white-hot front edge.
-fn crescent(centre: (f64, f64), dir: (f64, f64), u: f64, half: f64, thick: f64, alpha: f64) -> Cut {
-    let bez = |p0: (f64, f64), p1: (f64, f64), p2: (f64, f64), t: f64| {
+/// One blade standing with its foot on `foot`, in game pixels: a crescent
+/// `size` cells tall bulging to `side` (1 right, -1 left), `flat` of its full
+/// bulge, drawn from its top tip `drawn` (0 to 1) of the way down; `landed`
+/// ticks after it reached the floor (if not negative), it cuts the floor
+/// there and sparks splash up.
+#[allow(clippy::too_many_arguments)]
+fn blade(foot: (f64, f64), side: f64, size: f64, flat: f64, drawn: f64, alpha: f64, landed: f64, seed: usize) -> Cut {
+    let top = (foot.0 + side * T * 0.12 * size, foot.1 - T * 1.45 * size);
+    let (cx, cy) = (foot.0 - top.0, foot.1 - top.1);
+    let len = cx.hypot(cy);
+    let bulge = T * 0.42 * size * flat;
+    let ctl = ((top.0 + foot.0) / 2.0 + cy / len * side * bulge * 2.0, (top.1 + foot.1) / 2.0 - cx / len * side * bulge * 2.0);
+    let at = |t: f64| {
         let m = 1.0 - t;
-        (m * m * p0.0 + 2.0 * m * t * p1.0 + t * t * p2.0, m * m * p0.1 + 2.0 * m * t * p1.1 + t * t * p2.1)
+        (m * m * top.0 + 2.0 * m * t * ctl.0 + t * t * foot.0, m * m * top.1 + 2.0 * m * t * ctl.1 + t * t * foot.1)
     };
-    let tips = u - half * 0.75;
-    let (a, b) = ((tips, -half), (tips, half));
-    let (front, back) = ((u + thick * 1.6, 0.0), (u - thick * 0.4, 0.0));
-    let n = 10;
-    let outer: Vec<(f64, f64)> = (0..=n).map(|i| bez(a, front, b, i as f64 / n as f64)).collect();
-    let inner: Vec<(f64, f64)> = (0..=n).rev().map(|i| bez(a, back, b, i as f64 / n as f64)).collect();
-    let to = |&(u, v): &(f64, f64)| local_to_screen(centre, dir, u, v);
-    let edge: Vec<(f64, f64)> = (2..=n - 2).map(|i| bez((tips + thick * 0.3, -half * 0.8), (u + thick * 1.25, 0.0), (tips + thick * 0.3, half * 0.8), i as f64 / n as f64)).collect();
-    Cut {
-        shape: outer.iter().chain(inner.iter()).map(to).collect(),
-        edge: edge.iter().map(to).collect(),
-        front: to(&front),
-        tail: to(&(tips, 0.0)),
-        alpha,
-        sparks: Vec::new(),
+    // the way out of the curve, toward its bulge
+    let out = |t: f64| {
+        let (dx, dy) = (2.0 * (1.0 - t) * (ctl.0 - top.0) + 2.0 * t * (foot.0 - ctl.0), 2.0 * (1.0 - t) * (ctl.1 - top.1) + 2.0 * t * (foot.1 - ctl.1));
+        let l = dx.hypot(dy).max(1e-6);
+        (dy / l * side, -dx / l * side)
+    };
+    let n = 14;
+    let wide = T * 0.32 * size * drawn.sqrt();
+    let mut outer = Vec::with_capacity(n + 1);
+    let mut inner = Vec::with_capacity(n + 1);
+    for i in 0..=n {
+        let u = i as f64 / n as f64;
+        let t = drawn * u;
+        let (p, o) = (at(t), out(t));
+        // thickest past the middle, sharp at both tips
+        let w = wide * (PI * u.powf(1.3)).sin();
+        outer.push(p);
+        inner.push((p.0 - o.0 * w, p.1 - o.1 * w));
     }
+    let edge = outer[2..n].to_vec();
+    let mid = (n * 3) / 5;
+    let o = out(drawn * mid as f64 / n as f64);
+    let front = (outer[mid].0 + o.0 * 2.0, outer[mid].1 + o.1 * 2.0);
+    let tail = (outer[mid].0 - o.0 * wide * 1.2, outer[mid].1 - o.1 * wide * 1.2);
+    inner.reverse();
+    outer.extend(inner);
+    let sparks = if (0.0..5.0).contains(&landed) {
+        let q = landed / 5.0;
+        (0..5)
+            .map(|k| {
+                let r = cell_hash(seed * 8 + k, 7);
+                let a = PI * (1.05 + 0.9 * (r % 100) as f64 / 100.0);
+                let (ux, uy) = (a.cos(), a.sin());
+                let r0 = T * (0.08 + 0.55 * q) * (0.7 + (r >> 8) as f64 % 60.0 / 100.0);
+                let l = T * (0.08 + 0.25 * (1.0 - q));
+                ((foot.0 + ux * r0, foot.1 + uy * r0), (foot.0 + ux * (r0 + l), foot.1 + uy * (r0 + l)))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    // the cut it leaves in the floor, opening as it lands and closing again
+    let slit = (landed >= 0.0).then(|| (foot.0, foot.1, T * 0.34 * size * (1.0 - landed / 10.0).clamp(0.3, 1.0)));
+    Cut { shape: outer, edge, front, tail, alpha, sparks, slit }
 }
 
 /// The slashes in sharp: red crescents, a white-hot line along each front, and
@@ -1808,15 +1899,25 @@ fn draw_slashes(ctx: &CanvasRenderingContext2d, cuts: &[Cut], style: &BlastStyle
     if cuts.is_empty() {
         return;
     }
+    let (hot, body, cool) = (format!("rgb({})", style.inner), format!("rgb({})", style.body), format!("rgba({},0.55)", style.glow));
+    let (slit, spark) = (format!("rgba({},0.85)", style.body), format!("rgba({},0.9)", style.glow));
     ctx.save();
     ctx.set_line_cap("round");
     for cut in cuts {
         ctx.set_global_alpha(cut.alpha.clamp(0.0, 1.0));
+        if let Some((x, y, r)) = cut.slit {
+            oval(ctx, x, y, r, r * 0.22, 0.0);
+            ctx.set_fill_style_str(&slit);
+            ctx.fill();
+            oval(ctx, x, y, r * 0.8, r * 0.07, 0.0);
+            ctx.set_fill_style_str("#ffffff");
+            ctx.fill();
+        }
         // hot at the front, cooling to deep red at the trailing tips
         let shade = ctx.create_linear_gradient(cut.front.0, cut.front.1, cut.tail.0, cut.tail.1);
-        let _ = shade.add_color_stop(0.0, &format!("rgb({})", style.inner));
-        let _ = shade.add_color_stop(0.35, &format!("rgb({})", style.body));
-        let _ = shade.add_color_stop(1.0, &format!("rgba({},0.55)", style.glow));
+        let _ = shade.add_color_stop(0.0, &hot);
+        let _ = shade.add_color_stop(0.35, &body);
+        let _ = shade.add_color_stop(1.0, &cool);
         poly(ctx, &cut.shape);
         ctx.set_fill_style_canvas_gradient(&shade);
         ctx.fill();
@@ -1828,7 +1929,7 @@ fn draw_slashes(ctx: &CanvasRenderingContext2d, cuts: &[Cut], style: &BlastStyle
                 ctx.line_to(x, y);
             }
         }
-        ctx.set_stroke_style_str(&format!("rgb({})", style.inner));
+        ctx.set_stroke_style_str(&hot);
         ctx.set_line_width(4.2);
         ctx.stroke();
         ctx.set_stroke_style_str("#ffffff");
@@ -1840,7 +1941,7 @@ fn draw_slashes(ctx: &CanvasRenderingContext2d, cuts: &[Cut], style: &BlastStyle
                 ctx.move_to(x0, y0);
                 ctx.line_to(x1, y1);
             }
-            ctx.set_stroke_style_str(&format!("rgba({},0.9)", style.glow));
+            ctx.set_stroke_style_str(&spark);
             ctx.set_line_width(2.4);
             ctx.stroke();
             ctx.set_stroke_style_str("rgba(255,240,235,0.95)");
@@ -2073,7 +2174,8 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     floor(ctx, layers.as_deref_mut(), kind, &st.tiles, zoom);
     begin(ctx, zoom);
     if kind == LAKE {
-        ambient::water(ctx, &st.tiles, art(LAKE), v.time);
+        let below_lanterns: Vec<usize> = lanterns(&st.tiles).into_iter().map(|c| c + W as usize).filter(|&c| c < CELLS && st.tiles[c] == Tile::Wall).collect();
+        ambient::water(ctx, &st.tiles, art(LAKE), &below_lanterns, v.time, |ctx| mirror_players(ctx, v, fx));
     }
 
     for b in &st.bombs {
@@ -2118,7 +2220,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
             ctx.stroke();
         }
     }
-    draw_flame_floor(ctx, layers.as_deref(), st, v.time, zoom, false);
+    let blades = draw_flame_floor(ctx, layers.as_deref(), st, v.time, zoom, false);
     draw_warnings(ctx, st, v.time);
     draw_homecomings(ctx, v);
 
@@ -2208,6 +2310,8 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
         }
     }
     draw_flame_floor(ctx, layers.as_deref(), st, v.time, zoom, true);
+    // blades fall from above: over the rows behind them too
+    draw_slashes(ctx, &blades, &BLAST_STYLES[BLAST_STYLE.with(Cell::get)]);
     draw_boss_moves(ctx, st, v.time);
     draw_raid(ctx, st, v.time);
     for s in &fx.sparkles {
@@ -2666,6 +2770,40 @@ fn player_pose(v: &View, fx: &Fx, i: usize) -> Pose {
         pose.walk = Some((p.walk % 28) as f64 / 28.0);
     }
     pose
+}
+
+/// The lake mirrors the players walking by: one standing just above a hole
+/// shows in it upside down from its feet, faint. Clipped to the few holes
+/// below each player, not to the whole lake.
+fn mirror_players(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx) {
+    let st = v.st;
+    let hole = |x: i32, y: i32| (0..W).contains(&x) && (0..H).contains(&y) && st.tiles[(y * W + x) as usize] == Tile::Wall;
+    for (i, p) in st.players.iter().enumerate() {
+        if !p.alive {
+            continue;
+        }
+        let (gx, gy) = player_grid(v, i);
+        let (tx, ty) = (gx.floor() as i32, gy.floor() as i32);
+        let below: Vec<(i32, i32)> = (ty + 1..=ty + 2).flat_map(|y| (tx - 1..=tx + 1).map(move |x| (x, y))).filter(|&(x, y)| hole(x, y)).collect();
+        if below.is_empty() {
+            continue;
+        }
+        let (x, y) = feet(gx, gy);
+        ctx.save();
+        ctx.begin_path();
+        for (hx, hy) in below {
+            // under the raft's last pole, not over it
+            let top = if hole(hx, hy - 1) { 0.0 } else { 7.0 };
+            ctx.rect(OX + hx as f64 * T, OY + hy as f64 * T + top, T, T - top);
+        }
+        ctx.clip();
+        let _ = ctx.translate(x, y);
+        let _ = ctx.scale(1.0, -1.0);
+        let _ = ctx.translate(-x, -y);
+        ctx.set_global_alpha(0.5);
+        heroes::draw_hero(ctx, p.hero as usize, x, y, 1.0, &player_pose(v, fx, i));
+        ctx.restore();
+    }
 }
 
 fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: usize) {

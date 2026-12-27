@@ -3,13 +3,26 @@
 //! mode) runs it.
 //!
 //! Each tick a bot: escapes if its cell is in a coming blast; otherwise
-//! bombs when it stands where a bomb hits something and it can still reach
-//! a safe cell; otherwise walks toward the best target it can reach without
-//! entering a blast zone (items, bubbles to pop or rescue, bombing spots).
-//! In the boss mode the monsters are the enemies, and bots keep a cell
-//! away from them.
+//! bombs when it stands where a bomb hits something, no teammate stands in
+//! its blast, and it can still reach a safe cell; otherwise walks toward the
+//! best target it can reach without entering a blast zone (items, bubbles
+//! to pop or rescue, bombing spots). In the boss mode the monsters are the
+//! enemies, every player is a teammate, and bots keep a cell away from the
+//! monsters. Remote bombs it sets off like a person would: not the moment
+//! they are down, and a reaction time after it sees its chance.
 
 use crate::*;
+
+/// A remote bomb lies this long before a bot sets it off at someone, and
+/// this long before it does so with nobody about (to clear crates and get
+/// the bomb back).
+pub const REMOTE_AIM_AGE: u16 = 40;
+pub const REMOTE_IDLE_AGE: u16 = 100;
+/// Ticks from a bot seeing its chance to its pressing the key, at least the
+/// first and up to the first plus the second: a person's reaction, so a
+/// quick player can still step out of the blast.
+pub const REACT_MIN: u16 = 14;
+pub const REACT_SPREAD: u16 = 24;
 
 /// `danger_map` value of a cell no blast reaches.
 pub const SAFE: u16 = u16::MAX;
@@ -21,11 +34,14 @@ pub struct Brain {
     needle_wait: u16,
     wander: Option<Dir>,
     wander_left: u16,
+    /// Ticks until it presses the key to set off its remote bombs; 0 when it
+    /// has not decided to.
+    trigger: u16,
 }
 
 impl Brain {
     pub fn new(seed: u64) -> Self {
-        Brain { rng: splitmix(seed), bomb_cooldown: 0, needle_wait: 0, wander: None, wander_left: 0 }
+        Brain { rng: splitmix(seed), bomb_cooldown: 0, needle_wait: 0, wander: None, wander_left: 0, trigger: 0 }
     }
 
     fn rand(&mut self) -> u32 {
@@ -257,9 +273,13 @@ fn escape(st: &State, me: usize, danger: &[u16], block: &[bool], threat: &[bool]
 
 /// What a bomb at (bx, by) would hit: crates and free enemies. Enemies
 /// further than two cells away have time to step aside, so they count only
-/// as long as the bot cannot get closer.
+/// as long as the bot cannot get closer. Nothing at all if a teammate stands
+/// in its blast: a bot does not bomb its own side.
 fn bomb_value(st: &State, me: usize, bx: i32, by: i32, bomb_cells: &[bool], enemies: &[usize]) -> i32 {
     let cells = blast_cells(st, bx, by, st.players[me].range, bomb_cells);
+    if teammate_in(st, me, &cells) {
+        return 0;
+    }
     let mut v = 0;
     for &c in &cells {
         if st.tiles[c] == Tile::Crate {
@@ -271,6 +291,12 @@ fn bomb_value(st: &State, me: usize, bx: i32, by: i32, bomb_cells: &[bool], enem
         }
     }
     v
+}
+
+/// Whether a living teammate of `me` (not `me`) stands on one of `cells`.
+fn teammate_in(st: &State, me: usize, cells: &[usize]) -> bool {
+    let team = st.players[me].team;
+    st.players.iter().enumerate().any(|(j, q)| j != me && q.alive && q.team == team && cells.contains(&idx(tile_of(q.x), tile_of(q.y))))
 }
 
 fn press(dir: Option<Dir>, bomb: bool) -> Input {
@@ -297,26 +323,36 @@ pub fn think(st: &State, me: usize, brain: &mut Brain) -> Input {
     }
     brain.needle_wait = 0;
 
-    // set off our remote bombs once none of them would catch us or a teammate
+    // Remote bombs: once ours have lain a while and catch an enemy (or have
+    // lain long with nobody about), press the key a reaction time later,
+    // then even if the enemy has stepped away; never while they would catch
+    // us or a teammate.
     let remote = |b: &&Bomb| b.owner as usize == me && b.remote && b.fly == 0;
-    if p.remote && !p.input.needle && st.bombs.iter().any(|b| remote(&b)) {
+    if !p.remote || !st.bombs.iter().any(|b| remote(&b)) {
+        brain.trigger = 0;
+    } else if !p.input.needle {
         let mut cells = vec![false; CELLS];
         for b in &st.bombs {
             cells[idx(b.tx as i32, b.ty as i32)] = true;
         }
-        let friends: Vec<usize> = st
-            .players
-            .iter()
-            .filter(|q| q.alive && q.team == p.team)
-            .map(|q| idx(tile_of(q.x), tile_of(q.y)))
-            .collect();
-        let clear = st
-            .bombs
-            .iter()
-            .filter(remote)
-            .all(|b| blast_cells(st, b.tx as i32, b.ty as i32, b.range, &cells).iter().all(|c| !friends.contains(c)));
-        if clear {
-            return Input { dir: None, bomb: false, needle: true };
+        let hit: Vec<usize> = st.bombs.iter().filter(remote).flat_map(|b| blast_cells(st, b.tx as i32, b.ty as i32, b.range, &cells)).collect();
+        let on = |x: i32, y: i32| hit.contains(&idx(x, y));
+        let clear = !on(tile_of(p.x), tile_of(p.y)) && !teammate_in(st, me, &hit);
+        if brain.trigger > 0 {
+            brain.trigger -= 1;
+            if brain.trigger == 0 && clear {
+                return Input { dir: None, bomb: false, needle: true };
+            }
+        } else if clear {
+            let youngest = st.bombs.iter().filter(remote).map(|b| REMOTE_FUSE.saturating_sub(b.fuse)).min().unwrap_or(0);
+            let target = if st.mode == Mode::Boss {
+                st.monsters.iter().filter(|m| m.solid() && m.hurtable()).flat_map(|m| m.cells()).any(|(x, y)| on(x, y))
+            } else {
+                st.players.iter().any(|q| q.alive && q.team != p.team && on(tile_of(q.x), tile_of(q.y)))
+            };
+            if (target && youngest >= REMOTE_AIM_AGE) || youngest >= REMOTE_IDLE_AGE {
+                brain.trigger = REACT_MIN + (brain.rand() % REACT_SPREAD as u32) as u16;
+            }
         }
     }
 

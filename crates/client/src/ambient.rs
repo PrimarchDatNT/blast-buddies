@@ -1,14 +1,15 @@
 //! Life and light that are only for looks. On the lake small fish swim in the
-//! raft's holes under the water lilies, the water shimmers like a mirror, and
-//! fireflies drift over the board and over the page round it; the paper lanterns'
-//! warm light and the dusk at the board's edges lie in the floor, drawn once
-//! (`floor_light`). The other maps have none yet. Nothing here touches the game.
+//! raft's holes under the water lilies, the water mirrors the players walking
+//! by, and fireflies drift over the board and over the page round it; the paper
+//! lanterns' warm light and the dusk at the board's edges lie in the floor,
+//! drawn once (`floor_light`). The other maps have none yet. Nothing here
+//! touches the game.
 //!
 //! Cheap on purpose: the lanterns' light wavering like candles every frame, the
 //! dusk laid over the whole board every frame, fireflies as gradients mirrored in
 //! the water under a clip, took the lake from 60 frames a second to about 24
-//! (headless Chrome, 2x). Each frame now draws no gradient but one, no clip,
-//! and only small pictures.
+//! (headless Chrome, 2x). Each frame now draws no gradient but one, no clip
+//! but a few cells under each player mirrored, and only small pictures.
 
 use std::f64::consts::TAU;
 
@@ -18,14 +19,16 @@ use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 
 use crate::render::{GAME_H, GAME_W, HUD, OX, OY, T, cell_hash};
 use crate::sprites::{self, Sheet};
-use crate::style::{oval, star};
+use crate::style::oval;
 
 /// The water in the lake's holes, each frame: fish swimming round, a pale sheen
-/// sliding slowly across the whole lake, the water lilies on top (`lilies`, the
-/// lake's wall pictures, once loaded), and here and there a glint that flares
-/// and fades. Under everything that stands. Each hole is filled on its own
-/// rather than clipped to: a clip of all of them every frame was slow.
-pub fn water(ctx: &CanvasRenderingContext2d, tiles: &[Tile], lilies: Option<Sheet>, time: f64) {
+/// sliding slowly across the whole lake, what it mirrors (`mirror`), and the
+/// water lilies on top (`lilies`, the lake's wall pictures, once loaded), none
+/// on the holes in `open` (a lantern's light lies there). Under
+/// everything that stands. Each hole is filled on its own rather than clipped
+/// to: a clip of all of them every frame was slow. Glints that flared and faded
+/// on it read as flicker and are gone.
+pub fn water(ctx: &CanvasRenderingContext2d, tiles: &[Tile], lilies: Option<Sheet>, open: &[usize], time: f64, mirror: impl FnOnce(&CanvasRenderingContext2d)) {
     let holes: Vec<(usize, f64, f64)> = (0..tiles.len())
         .filter(|&c| tiles[c] == Tile::Wall)
         .map(|c| (c, OX + (c % W as usize) as f64 * T, OY + (c / W as usize) as f64 * T))
@@ -51,33 +54,20 @@ pub fn water(ctx: &CanvasRenderingContext2d, tiles: &[Tile], lilies: Option<Shee
             ctx.fill_rect(x, y, T, T);
         }
     }
+    mirror(ctx);
     if let Some(sheet) = lilies {
         for &(c, x, y) in &holes {
             let r = cell_hash(c, 59);
-            if r % 4 == 3 {
+            if r % 4 == 3 || open.contains(&c) {
                 continue; // open water
             }
-            let side = T * 0.78;
-            let (lx, ly) = (x + T * 0.5 + (r >> 4) as f64 % 9.0 - 4.0, y + T * 0.56 + (r >> 9) as f64 % 7.0 - 3.0);
+            // under the raft's edge the water stays open, to mirror who walks by
+            let edge = c < W as usize || tiles[c - W as usize] != Tile::Wall;
+            let (side, down) = if edge { (T * 0.6, 0.76) } else { (T * 0.78, 0.56) };
+            let (lx, ly) = (x + T * 0.5 + (r >> 4) as f64 % 9.0 - 4.0, y + T * down + (r >> 9) as f64 % 5.0 - 2.0);
             sprites::draw(ctx, sheet, (r >> 2) as usize % 3, false, (lx - side / 2.0, ly - side / 2.0, side, side));
         }
     }
-    // glints: two a hole, each flaring for a moment every few seconds
-    for &(c, x, y) in &holes {
-        for k in 0..2 {
-            let r = cell_hash(c * 2 + k, 61);
-            let period = 2600.0 + (r % 1800) as f64;
-            let phase = (time / period + (r >> 11) as f64 / 997.0).fract();
-            let flare = (1.0 - (phase * 9.0 - 1.0).abs()).max(0.0);
-            if flare <= 0.0 {
-                continue;
-            }
-            let (gx, gy) = (x + 8.0 + ((r >> 3) % 32) as f64, y + 12.0 + ((r >> 7) % 28) as f64);
-            ctx.set_global_alpha(flare);
-            star(ctx, gx, gy, 2.0 + flare * 3.5, 4, "#ffffff", 0.0);
-        }
-    }
-    ctx.set_global_alpha(1.0);
 }
 
 /// The fish of the hole round (`cx`, `cy`), if it has any: one or two, each
