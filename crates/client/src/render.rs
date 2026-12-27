@@ -1743,6 +1743,20 @@ fn blade_glow(g: &CanvasRenderingContext2d, cuts: &[Cut], style: &BlastStyle) {
             g.fill();
         }
     }
+    // a red halo along each blade's edge, thin blades had almost none
+    g.begin_path();
+    for cut in cuts.iter().filter(|c| c.alpha > 0.5) {
+        if let Some((first, rest)) = cut.edge.split_first() {
+            g.move_to(first.0, first.1);
+            for &(x, y) in rest {
+                g.line_to(x, y);
+            }
+        }
+    }
+    g.set_stroke_style_str(&format!("rgba({},0.85)", style.body));
+    g.set_line_width(6.0);
+    g.set_line_cap("round");
+    g.stroke();
     g.set_shadow_blur(0.0);
 }
 
@@ -1768,12 +1782,36 @@ const FADE_TICKS: f64 = 8.0;
 /// the rest of the fire's life it fades there.
 const SWEEP_TICKS: f64 = 14.0;
 
-/// The blades of the blasts, standing up as the camera sees things: tall
-/// crescents, white-hot along their bulging edge. Where a blast goes off a
-/// cut falls from above, two blades back to back, sparks splashing where they
-/// land; then out along every arm that burns one blade runs from the centre
-/// to the arm's end, bulging the way it runs, two fainter ones trailing it,
-/// sparks grinding off the floor behind its foot.
+/// How the blades look (picked from five, 2026-12-27): `BLADE_H` tall,
+/// bulging `BLADE_BULGE` at the middle, a red body `BLADE_WIDE` across (all in
+/// tiles), its top tipped `BLADE_LEAN` (radians, 25 degrees) the way it
+/// bulges, its tips drawn out sharp by `BLADE_TAPER`; `BLADE_EDGE` is the width
+/// of its hot edge and of that edge's white core (game pixels); `GHOSTS`
+/// fainter copies trail a running one, `GHOST_GAP` tiles apart.
+const BLADE_H: f64 = 1.55;
+const BLADE_BULGE: f64 = 0.34;
+const BLADE_WIDE: f64 = 0.17;
+const BLADE_LEAN: f64 = 0.44;
+const BLADE_TAPER: f64 = 1.25;
+const BLADE_EDGE: (f64, f64) = (2.2, 1.0);
+const GHOSTS: usize = 2;
+const GHOST_GAP: f64 = 0.6;
+
+/// A blade's shape, standing with its foot at the origin (x its bulge, y up
+/// negative), onto the screen: its top tipped toward `side`.
+fn tipped(side: f64) -> [f64; 4] {
+    let (sin, cos) = (BLADE_LEAN * side).sin_cos();
+    [cos, -sin, sin, cos]
+}
+
+/// The blades of the blasts, crescents white-hot along their bulging edge.
+/// Where a blast goes off a cut falls from above, two blades back to back,
+/// sparks splashing where they land; then out along every arm that burns one
+/// blade runs from the centre to the arm's end, bulging the way it runs and
+/// leaning that way, fainter ones trailing it, sparks grinding off the floor
+/// behind its foot. Up and down the screen a standing blade would be seen
+/// edge on, a bare line: there it lies across the fire instead, bulging the
+/// way it runs, flattened as the camera sees the floor.
 fn slashes(st: &State) -> Vec<Cut> {
     let mut out = Vec::new();
     for c in (0..CELLS).filter(|&c| st.flames[c] > 0 && st.flame_shape[c] & FLAME_CENTER != 0) {
@@ -1785,7 +1823,7 @@ fn slashes(st: &State) -> Vec<Cut> {
             let fall = (age / FALL_TICKS).min(1.0);
             let drawn = 1.0 - (1.0 - fall) * (1.0 - fall);
             for (k, side) in [1.0, -1.0].into_iter().enumerate() {
-                out.push(blade((centre.0, centre.1 + T * 0.12), side, 1.25, 1.0, drawn, alpha, age - FALL_TICKS, c * 2 + k));
+                out.push(blade(tipped(side), (centre.0, centre.1 + T * 0.12), side, 1.2, drawn, alpha, age - FALL_TICKS, c * 2 + k));
             }
         }
         let p = (age / SWEEP_TICKS).min(1.0);
@@ -1800,18 +1838,19 @@ fn slashes(st: &State) -> Vec<Cut> {
             if reach == 0 {
                 continue;
             }
-            // one running up or down the screen is seen more from its side
-            let (side, flat) = if dx != 0 { (dx as f64, 1.0) } else { (dy as f64, 0.8) };
             let (fx, fy) = (dx as f64, dy as f64);
+            // up and down: lying across the fire, its middle on it
+            let (side, frame, shift) = if dx != 0 { (fx, tipped(fx), 0.0) } else { (1.0, [0.0, -0.8, fy * 0.6, 0.0], -T * BLADE_H * 0.4) };
             let u = p * (reach as f64 + 0.3) * T;
-            let ghosts = if p < 1.0 { 3 } else { 1 };
+            let ghosts = if p < 1.0 { GHOSTS + 1 } else { 1 };
             for g in 0..ghosts {
-                let ug = u - g as f64 * 0.45 * T;
+                let ug = u - g as f64 * GHOST_GAP * T;
                 if ug < T * 0.4 {
                     continue; // still in the cut at the centre
                 }
-                let foot = (centre.0 + fx * ug, centre.1 + fy * ug + T * 0.12);
-                let mut cut = blade(foot, side, 1.0, flat, 1.0, fade * [1.0, 0.45, 0.2][g], -1.0, 0);
+                let foot = (centre.0 + fx * ug + shift, centre.1 + fy * ug + T * 0.12);
+                let strength = fade * 0.4_f64.powi(g as i32);
+                let mut cut = blade(frame, foot, side, 1.0, 1.0, strength, -1.0, 0);
                 if g == 0 && p < 1.0 {
                     cut.sparks = (0..4)
                         .map(|k| {
@@ -1819,7 +1858,7 @@ fn slashes(st: &State) -> Vec<Cut> {
                             let back = T * (0.05 + (r % 30) as f64 / 100.0);
                             let len = T * (0.2 + ((r >> 8) % 25) as f64 / 100.0);
                             let rise = 0.35 + ((r >> 16) % 50) as f64 / 100.0;
-                            let at = (foot.0 - fx * back, foot.1 - fy * back);
+                            let at = (foot.0 - shift - fx * back, foot.1 - fy * back);
                             (at, (at.0 - fx * len + if dx == 0 { side * len * 0.4 } else { 0.0 }, at.1 - fy * len - len * rise))
                         })
                         .collect();
@@ -1831,46 +1870,46 @@ fn slashes(st: &State) -> Vec<Cut> {
     out
 }
 
-/// One blade standing with its foot on `foot`, in game pixels: a crescent
-/// `size` cells tall bulging to `side` (1 right, -1 left), `flat` of its full
-/// bulge, drawn from its top tip `drawn` (0 to 1) of the way down; `landed`
-/// ticks after it reached the floor (if not negative), it cuts the floor
-/// there and sparks splash up.
+/// One blade with its foot on `foot`, in game pixels: a crescent `size`
+/// times the usual, standing and bulging to `side` (1 right, -1 left)
+/// and then put on the screen by `frame` (x and y to screen x, x and y to
+/// screen y), drawn from its top tip `drawn` (0 to 1) of the way down;
+/// `landed` ticks after it reached the floor (if not negative), it cuts the
+/// floor there and sparks splash up.
 #[allow(clippy::too_many_arguments)]
-fn blade(foot: (f64, f64), side: f64, size: f64, flat: f64, drawn: f64, alpha: f64, landed: f64, seed: usize) -> Cut {
-    let top = (foot.0 + side * T * 0.12 * size, foot.1 - T * 1.45 * size);
-    let (cx, cy) = (foot.0 - top.0, foot.1 - top.1);
-    let len = cx.hypot(cy);
-    let bulge = T * 0.42 * size * flat;
-    let ctl = ((top.0 + foot.0) / 2.0 + cy / len * side * bulge * 2.0, (top.1 + foot.1) / 2.0 - cx / len * side * bulge * 2.0);
+fn blade(frame: [f64; 4], foot: (f64, f64), side: f64, size: f64, drawn: f64, alpha: f64, landed: f64, seed: usize) -> Cut {
+    // drawn standing with its foot at the origin, then put on the screen
+    let h = T * BLADE_H * size;
+    let bulge = T * BLADE_BULGE * size;
+    let (top, ctl) = ((0.0, -h), (side * bulge * 2.0, -h / 2.0));
     let at = |t: f64| {
         let m = 1.0 - t;
-        (m * m * top.0 + 2.0 * m * t * ctl.0 + t * t * foot.0, m * m * top.1 + 2.0 * m * t * ctl.1 + t * t * foot.1)
+        (2.0 * m * t * ctl.0 + m * m * top.0, m * m * top.1 + 2.0 * m * t * ctl.1)
     };
-    // the way out of the curve, toward its bulge
     let out = |t: f64| {
-        let (dx, dy) = (2.0 * (1.0 - t) * (ctl.0 - top.0) + 2.0 * t * (foot.0 - ctl.0), 2.0 * (1.0 - t) * (ctl.1 - top.1) + 2.0 * t * (foot.1 - ctl.1));
+        let (dx, dy) = (2.0 * (1.0 - t) * (ctl.0 - top.0) - 2.0 * t * ctl.0, 2.0 * (1.0 - t) * (ctl.1 - top.1) - 2.0 * t * ctl.1);
         let l = dx.hypot(dy).max(1e-6);
         (dy / l * side, -dx / l * side)
     };
-    let n = 14;
-    let wide = T * 0.32 * size * drawn.sqrt();
+    let place = |(x, y): (f64, f64)| (foot.0 + frame[0] * x + frame[1] * y, foot.1 + frame[2] * x + frame[3] * y);
+    let n = 16;
+    let wide = T * BLADE_WIDE * size * drawn.sqrt();
     let mut outer = Vec::with_capacity(n + 1);
     let mut inner = Vec::with_capacity(n + 1);
     for i in 0..=n {
         let u = i as f64 / n as f64;
         let t = drawn * u;
         let (p, o) = (at(t), out(t));
-        // thickest past the middle, sharp at both tips
-        let w = wide * (PI * u.powf(1.3)).sin();
-        outer.push(p);
-        inner.push((p.0 - o.0 * w, p.1 - o.1 * w));
+        // thickest past the middle, the tips drawn out sharp
+        let w = wide * (PI * u.powf(1.3)).sin().powf(BLADE_TAPER);
+        outer.push(place(p));
+        inner.push(place((p.0 - o.0 * w, p.1 - o.1 * w)));
     }
-    let edge = outer[2..n].to_vec();
+    let edge = outer[1..n].to_vec();
     let mid = (n * 3) / 5;
-    let o = out(drawn * mid as f64 / n as f64);
-    let front = (outer[mid].0 + o.0 * 2.0, outer[mid].1 + o.1 * 2.0);
-    let tail = (outer[mid].0 - o.0 * wide * 1.2, outer[mid].1 - o.1 * wide * 1.2);
+    let (o, i) = (outer[mid], inner[mid]);
+    let front = (o.0 + (o.0 - i.0) * 0.3, o.1 + (o.1 - i.1) * 0.3);
+    let tail = (o.0 + (i.0 - o.0) * 1.6, o.1 + (i.1 - o.1) * 1.6);
     inner.reverse();
     outer.extend(inner);
     let sparks = if (0.0..5.0).contains(&landed) {
@@ -1930,10 +1969,10 @@ fn draw_slashes(ctx: &CanvasRenderingContext2d, cuts: &[Cut], style: &BlastStyle
             }
         }
         ctx.set_stroke_style_str(&hot);
-        ctx.set_line_width(4.2);
+        ctx.set_line_width(BLADE_EDGE.0);
         ctx.stroke();
         ctx.set_stroke_style_str("#ffffff");
-        ctx.set_line_width(2.2);
+        ctx.set_line_width(BLADE_EDGE.1);
         ctx.stroke();
         if !cut.sparks.is_empty() {
             ctx.begin_path();
@@ -3359,6 +3398,41 @@ mod tests {
     use super::*;
 
     /// However the bolts jump, none strays past the beam's glow and a tenth.
+    #[test]
+    fn blades_stay_on_the_cross() {
+        let mut st = bb_sim::new_game(bb_sim::maps::first(Mode::Battle), 7, &[bb_sim::PlayerSpec { team: 0, hero: 0, skin: 0 }]);
+        st.tiles.iter_mut().for_each(|t| *t = Tile::Floor);
+        let (bx, by, r) = (11i32, 7i32, 4i32);
+        let (cx, cy) = pos(bx as f64 + 0.5, by as f64 + 0.5);
+        let rf = r as f64;
+        let mut seen = 0;
+        for age in 0..FLAME_TICKS {
+            let mut burn = |x: i32, y: i32, shape: u8| {
+                let c = (y * W + x) as usize;
+                st.flames[c] = FLAME_TICKS - age;
+                st.flame_shape[c] |= shape;
+            };
+            burn(bx, by, FLAME_CENTER);
+            for k in 1..=r {
+                burn(bx - k, by, FLAME_H);
+                burn(bx + k, by, FLAME_H);
+                burn(bx, by - k, FLAME_V);
+                burn(bx, by + k, FLAME_V);
+            }
+            for cut in slashes(&st) {
+                for &(x, y) in cut.shape.iter().chain(cut.sparks.iter().flat_map(|(a, b)| [a, b])) {
+                    let (dx, dy) = (x - cx, y - cy);
+                    // standing on a sideways arm, or lying across an up and down one
+                    let side_arm = dx.abs() <= (rf + 1.2) * T && (-2.0 * T..=0.6 * T).contains(&dy);
+                    let up_down = dx.abs() <= 0.7 * T && dy.abs() <= (rf + 1.0) * T;
+                    assert!(side_arm || up_down, "age {age}: ({dx:.1}, {dy:.1}) is off the cross");
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 1000, "hardly any blades: {seen} points");
+    }
+
     #[test]
     fn lightning_stays_on_the_beams() {
         let mut st = bb_sim::new_game(bb_sim::maps::first(Mode::Battle), 7, &[bb_sim::PlayerSpec { team: 0, hero: 0, skin: 0 }]);
