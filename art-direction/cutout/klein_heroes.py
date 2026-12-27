@@ -14,10 +14,12 @@ same character:
     python3 art-direction/cutout/klein_heroes.py fronts [HERO...] [--seed 7]
     python3 art-direction/cutout/klein_heroes.py states [HERO...] [--states walk_side_a,place] [--seed 7]
     python3 art-direction/cutout/klein_heroes.py sheet STATE [--seed 7]   # every hero's renders of a state, to pick from
+    python3 art-direction/cutout/klein_heroes.py touchup                  # TOUCHUPS on the picked renders
     python3 art-direction/cutout/klein_heroes.py pick                     # PICKS into art-direction/heroes/
 
 Renders go to art-direction/build/klein/heroes/<hero>_<state>_s<seed>.png; ones already
-there are skipped. `pick` saves the chosen ones as art-direction/heroes/<hero>_<state>.webp
+there are skipped. A touched-up render is saved beside it as <hero>_<state>_s<seed>_fix.png
+and picked instead of it. `pick` saves the chosen ones as art-direction/heroes/<hero>_<state>.webp
 (a WebP is a tenth of the PNG), where hero_atlas.py builds the sheet from. A state is drawn from the picked picture
 of the state in REF, so pick fronts before the rest, and sides and backs before their
 steps.
@@ -107,6 +109,12 @@ STATES = {
     "walk_side_b": ("side", ("The same {desc} in full side profile facing left, walking to the left, the passing step: both "
                             "legs close together under the body, the far foot lifted off the ground, arms close to the "
                             "body. {same}")),
+    # side on with its feet together: how a hero stands side on, and the picture
+    # whose legs swing when it walks side on (hero_atlas.py); walk_side_a and _b
+    # came out in the side view's mid-stride and are no longer used
+    "side_stand": ("side", ("The same {desc} in full side profile facing left, standing still and upright: both legs "
+                           "straight and close together, both feet flat on the ground side by side under its body, arms "
+                           "resting at its sides. {same}")),
     "walk_back_a": ("back", ("The same {desc} seen from behind, walking away from the camera, mid-step: its left foot lifted "
                             "off the ground, its right arm swinging forward and its left arm back; we see {back}. {same}")),
     "walk_back_b": ("back", ("The same {desc} seen from behind, walking away from the camera, mid-step: its right foot "
@@ -138,16 +146,26 @@ MOVES = tuple(s for s in STATES if s not in POSES)
 # seeds picked by eye: {hero: {state: seed}}; a picked state without an entry takes seed 7
 PICKS: dict[int, dict[str, int]] = {
     # fronts: without the scarf, long ears or sleeves of the style picture;
-    # kicks and shivers: redrawn with the second wording of their prompt
+    # kicks and shivers: redrawn with the second wording of their prompt;
+    # standing side on: the cow's first two still stepped
     5: {"frozen": 8},
     7: {"frozen": 8},
     8: {"kick_side": 8},
     9: {"front": 8},
-    10: {"kick_side": 9},
+    10: {"kick_side": 9, "side_stand": 9},
     11: {"front": 8, "kick_side": 8},
     12: {"front": 10},
     14: {"front": 7, "kick_side": 8},
     15: {"front": 8},
+}
+
+# small changes to a picked render, drawn as an edit of it: {hero: {state: words}}
+NO_DAISY = ("Exactly the same picture of the same cartoon cow in the same pose, with the small white daisy flower by "
+            "its horn removed: no flower on its head at all. Keep everything else exactly the same: same pose, same "
+            "colours, same size, same place in the picture, plain light grey background.")
+TOUCHUPS: dict[int, dict[str, str]] = {
+    # its other side views have the daisy by the far horn, out of sight
+    10: {"side_stand": NO_DAISY},
 }
 
 
@@ -231,12 +249,25 @@ def sheet(state: str, seed: int | None) -> None:
     print(dest)
 
 
+def touchup() -> None:
+    for hero, fixes in TOUCHUPS.items():
+        for state, words in fixes.items():
+            src = OUT / f"{hero}_{state}_s{PICKS.get(hero, {}).get(state, 7)}.png"
+            dest = src.with_name(f"{src.stem}_fix.png")
+            if dest.exists():
+                continue
+            t = time.time()
+            klein([src], words, dest, SIDE, 7)
+            print(f"{dest.name}: {time.time() - t:.0f}s", flush=True)
+
+
 def pick() -> None:
     PICKED.mkdir(exist_ok=True)
     for path in sorted(OUT.glob("*_s7.png")):
         hero, state = int(path.name.split("_")[0]), path.stem.split("_", 1)[1].rsplit("_s", 1)[0]
         seed = PICKS.get(hero, {}).get(state, 7)
         src = OUT / f"{hero}_{state}_s{seed}.png"
+        src = next((p for p in (src.with_name(f"{src.stem}_fix.png"), src) if p.exists()), src)
         if src.exists():
             Image.open(src).convert("RGB").save(PICKED / f"{hero}_{state}.webp", quality=92, method=6)
             # an earlier pick saved PNGs
@@ -246,7 +277,7 @@ def pick() -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["fronts", "states", "sheet", "pick"])
+    ap.add_argument("what", choices=["fronts", "states", "sheet", "touchup", "pick"])
     ap.add_argument("args", nargs="*")
     ap.add_argument("--states", default=",".join(STATES))
     ap.add_argument("--seed", type=int, help="7 when drawing; every seed in a sheet")
@@ -260,6 +291,8 @@ def main() -> None:
         states(heroes, a.states.split(","), seed)
     elif a.what == "sheet":
         sheet(a.args[0], a.seed)
+    elif a.what == "touchup":
+        touchup()
     else:
         pick()
 

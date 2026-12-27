@@ -512,8 +512,13 @@ pub fn draw_hero(ctx: &Ctx, hero: usize, x: f64, y: f64, k: f64, pose: &Pose) {
         7 => m.swing *= 0.6,
         _ => {}
     }
-    if let Some((img, art)) = picture(hero, art_state(pose, hero)) {
-        draw_art(ctx, &img, &art, (x, y), k, pose, &m);
+    let state = art_state(pose, hero);
+    if let Some((img, art)) = picture(hero, state) {
+        let legs = (state == hero_art::SIDE_BODY).then(|| {
+            let row = &hero_art::ART[hero];
+            (row[hero_art::SIDE_LEGS], row[hero_art::SIDE_LEGS_FAR])
+        });
+        draw_art(ctx, &img, (&art, legs), (x, y), k, pose, &m);
         return;
     }
     let mut eyes = pose.eyes;
@@ -567,12 +572,16 @@ fn blinking(pose: &Pose, hero: usize) -> bool {
     pose.blink && pose.eyes == Eyes::Open && (pose.time + hero as f64 * 911.0).rem_euclid(3400.0) < 130.0
 }
 
-/// The frames of a walk, a quarter of the cycle each: toward the camera and
-/// away, a step on each foot with the standing picture between; side on, the
-/// stride, the passing step, the other stride, the passing step again.
+/// The frames of a walk toward the camera and away, a quarter of a cycle
+/// (two steps) each: a step on each foot with the standing picture between.
+/// Side on there are no frames: the legs swing (`draw_art`).
 const WALK_FRONT: [usize; 4] = [hero_art::WALK_FRONT_A, hero_art::FRONT, hero_art::WALK_FRONT_B, hero_art::FRONT];
 const WALK_BACK: [usize; 4] = [hero_art::WALK_BACK_A, hero_art::BACK, hero_art::WALK_BACK_B, hero_art::BACK];
-const WALK_SIDE: [usize; 4] = [hero_art::WALK_SIDE_A, hero_art::WALK_SIDE_B, hero_art::SIDE, hero_art::WALK_SIDE_B];
+
+/// How far a leg swings forward and back from straight down, radians, and
+/// how high the swinging foot lifts at most, as a share of the leg.
+const LEG_SWING: f64 = 0.65;
+const FOOT_LIFT: f64 = 0.28;
 
 /// Which of a hero's pictures shows `pose`.
 fn art_state(pose: &Pose, hero: usize) -> usize {
@@ -593,26 +602,43 @@ fn art_state(pose: &Pose, hero: usize) -> usize {
         (_, Arms::Forward) => return hero_art::PLACE,
         _ => {}
     }
-    let frames = if pose.back {
-        WALK_BACK
-    } else if pose.side {
-        WALK_SIDE
-    } else {
-        WALK_FRONT
-    };
     match pose.walk {
-        // each frame centred on its quarter: the strides on the footfalls,
-        // when the body is lowest
-        Some(p) => frames[(p * 4.0 + 0.5) as usize % 4],
-        None if frames == WALK_FRONT && blinking(pose, hero) => hero_art::BLINK,
-        None => frames[1 + pose.side as usize],
+        Some(_) if pose.back => WALK_BACK[walk_frame(pose)],
+        // its legs are drawn swinging under it
+        Some(_) if pose.side => hero_art::SIDE_BODY,
+        Some(_) => WALK_FRONT[walk_frame(pose)],
+        None if pose.back => hero_art::BACK,
+        // standing side on: feet together, not caught in mid-stride
+        None if pose.side => hero_art::SIDE_STAND,
+        None if blinking(pose, hero) => hero_art::BLINK,
+        None => hero_art::FRONT,
     }
 }
 
+/// Which of the four frames of a walk up or down the screen shows: each
+/// centred on its quarter, the steps on the footfalls, when the body is lowest.
+fn walk_frame(pose: &Pose) -> usize {
+    (pose.walk.unwrap_or(0.0) * 4.0 + 0.5) as usize % 4
+}
+
+/// The legs of a hero walking side on, at `p` in the cycle: how far each has
+/// swung forward (radians; near leg, far leg), how high each foot is lifted
+/// (as a share of the leg) and how far the hip drops so the feet stay on the
+/// ground (as a share of the leg). The legs swing in turn; the one swinging
+/// forward lifts its foot, most as it passes the other.
+fn leg_swing(p: f64) -> ([f64; 2], [f64; 2], f64) {
+    let a = p * TAU;
+    let near = LEG_SWING * a.sin();
+    let lift = FOOT_LIFT * a.cos();
+    ([near, -near], [lift.max(0.0), (-lift).max(0.0)], 1.0 - near.cos())
+}
+
 /// Draws a hero's picture `a` from its sheet with its feet at (x, y). A walk
-/// is its frames, one after another, with the body rising on the passing
-/// steps, a little squash at each footfall and a slight sway.
-fn draw_art(ctx: &Ctx, img: &HtmlImageElement, a: &Art, (x, y): (f64, f64), k: f64, pose: &Pose, m: &Motion) {
+/// up or down the screen is its frames, one after another, with the body
+/// rising on the passing steps, a little squash at each footfall and a slight
+/// sway. Side on `a` is the body without its legs and `legs` the legs, near
+/// and far (in shade): they swing from the hip under it.
+fn draw_art(ctx: &Ctx, img: &HtmlImageElement, (a, legs): (&Art, Option<(Art, Art)>), (x, y): (f64, f64), k: f64, pose: &Pose, m: &Motion) {
     let s = hero_art::SCALE;
     ctx.save();
     let _ = ctx.translate(x, y - pose.lift * k);
@@ -623,26 +649,47 @@ fn draw_art(ctx: &Ctx, img: &HtmlImageElement, a: &Art, (x, y): (f64, f64), k: f
         let lean = if pose.side { -0.04 } else { 0.0 };
         let _ = ctx.rotate(m.rock * 0.03 + lean);
     }
-    // the frames show the steps: only half the squash the still pictures had
-    let squash = m.squash * 0.5;
+    // the frames show the steps: only half the squash the still pictures
+    // had, and none on swinging legs
+    let squash = if legs.is_some() { 0.0 } else { m.squash * 0.5 };
     let wide = 1.0 + (1.0 - pose.squash) * 0.7;
     let sx = (1.0 + squash * 0.8) * wide * k;
     let sy = (1.0 - squash) * pose.squash * k;
     let _ = ctx.scale(if pose.flip { -sx } else { sx }, sy);
     smooth(ctx, "high");
-    let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
-        img,
-        a.x,
-        a.y,
-        a.w,
-        a.h,
-        -a.ax * s,
-        -a.ay * s - m.bob,
-        a.w * s,
-        a.h * s,
-    );
+    let draw = |p: &Art, bob: f64| {
+        let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+            img,
+            p.x,
+            p.y,
+            p.w,
+            p.h,
+            -a.ax * s,
+            -a.ay * s - bob,
+            p.w * s,
+            p.h * s,
+        );
+    };
+    let mut bob = m.bob;
+    if let Some((near, far)) = legs {
+        // the far leg first, then the near one, then the body over their tops
+        let leg = (a.ay - near.top) * s;
+        let (swing, lift, drop) = leg_swing(pose.walk.unwrap_or(0.0));
+        bob = -drop * leg;
+        let hip = ((near.ax - a.ax) * s, (near.top - a.ay) * s - bob);
+        for (pic, turn, up) in [(&far, swing[1], lift[1]), (&near, swing[0], lift[0])] {
+            ctx.save();
+            let _ = ctx.translate(hip.0, hip.1 - up * leg);
+            // the picture faces left: turning clockwise swings the foot forward
+            let _ = ctx.rotate(turn);
+            let _ = ctx.translate(-hip.0, -hip.1);
+            draw(pic, bob);
+            ctx.restore();
+        }
+    }
+    draw(a, bob);
     // dizzy stars and a sweat drop around the top of the head
-    let top = -(a.ay - a.top) * s - m.bob;
+    let top = -(a.ay - a.top) * s - bob;
     let lw = LW / k;
     if pose.eyes == Eyes::Dizzy {
         for i in 0..3 {
@@ -1655,4 +1702,55 @@ pub fn portrait(ctx: &CanvasRenderingContext2d, hero: usize, cx: f64, cy: f64, s
     let k = size / 36.0;
     let pose = Pose { blink: false, ..Pose::default() };
     draw_hero(ctx, hero, cx, cy + 31.0 * k + size * 0.08, k, &pose);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn a_hero_walking_side_on_swings_its_legs() {
+        let side = Pose { side: true, ..Pose::default() };
+        assert_eq!(art_state(&Pose { walk: Some(0.3), ..side }, 0), hero_art::SIDE_BODY, "walking side on");
+        assert_eq!(art_state(&side, 0), hero_art::SIDE_STAND, "standing side on");
+        let (mut ahead, mut behind) = (0.0f64, 0.0f64);
+        for k in 0..112 {
+            let p = k as f64 / 112.0;
+            let (swing, lift, drop) = leg_swing(p);
+            assert_eq!(swing[0], -swing[1], "at {p}: the legs swing in turn");
+            ahead = ahead.max(swing[0]);
+            behind = behind.min(swing[0]);
+            for leg in 0..2 {
+                // the foot's height above the ground, in legs: the hip is a leg up, less the drop
+                let foot = 1.0 - drop - swing[leg].cos() + lift[leg];
+                if lift[leg] == 0.0 {
+                    assert!(foot.abs() < 1e-9, "at {p}: the standing foot is {foot} off the ground");
+                } else {
+                    assert!(foot > 0.0, "at {p}: the swinging foot drags");
+                }
+            }
+            assert!(lift[0] == 0.0 || lift[1] == 0.0, "at {p}: both feet in the air");
+        }
+        assert!(ahead >= 0.6 && behind <= -0.6, "the legs hardly swing: {behind:.2}..{ahead:.2}");
+        // passing: legs straight down, the one swinging forward lifted
+        let (swing, lift, _) = leg_swing(0.0);
+        assert!(swing[0].abs() < 1e-9 && lift[0] > 0.2, "{swing:?} {lift:?}");
+    }
+
+    #[test]
+    fn every_hero_can_swing_its_legs() {
+        for (h, row) in hero_art::ART.iter().enumerate() {
+            let at = |s: usize| (row[s].x as i64, row[s].y as i64);
+            let own: BTreeSet<_> =
+                [hero_art::FRONT, hero_art::SIDE_STAND, hero_art::SIDE_BODY, hero_art::SIDE_LEGS, hero_art::SIDE_LEGS_FAR].into_iter().map(at).collect();
+            assert_eq!(own.len(), 5, "hero {h}: a side picture falls back to another");
+            let (stand, body, legs) = (row[hero_art::SIDE_STAND], row[hero_art::SIDE_BODY], row[hero_art::SIDE_LEGS]);
+            assert_eq!((body.ax, body.ay), (stand.ax, stand.ay), "hero {h}: the body is not where it stood");
+            let hip = (legs.top - stand.top) / (stand.ay - stand.top);
+            assert!((0.65..0.95).contains(&hip), "hero {h}: hip {hip:.2} of the way down");
+            assert!((legs.ax - stand.ax).abs() < stand.w * 0.2, "hero {h}: hip {:.0} px off the middle", legs.ax - stand.ax);
+            assert_eq!(row[hero_art::SIDE_LEGS_FAR].top, legs.top, "hero {h}: the far leg swings from elsewhere");
+        }
+    }
 }
