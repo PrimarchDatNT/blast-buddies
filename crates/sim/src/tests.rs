@@ -25,12 +25,12 @@ fn go(d: Dir) -> Input {
     Input { dir: Some(d), ..Input::default() }
 }
 
-const BOMB: Input = Input { dir: None, bomb: true, needle: false };
-const IDLE: Input = Input { dir: None, bomb: false, needle: false };
+const BOMB: Input = Input { dir: None, bomb: true, needle: false, blink: false };
+const IDLE: Input = Input { dir: None, bomb: false, needle: false, blink: false };
 
 #[test]
 fn input_bytes_round_trip() {
-    for b in 0..32u8 {
+    for b in 0..64u8 {
         let i = Input::from_byte(b);
         if b & 7 <= 4 {
             assert_eq!(i.to_byte(), b);
@@ -178,12 +178,237 @@ fn flames_trap_and_enemies_pop() {
 }
 
 #[test]
+fn power_ups_do_what_they_say() {
+    let mut st = board(&[(2, 2, 0), (12, 12, 1)]);
+    let take = |st: &mut State, item: Item| {
+        st.items[idx(2, 2)] = Some(item);
+        hold(st, 0, IDLE, 1);
+        assert_eq!(st.items[idx(2, 2)], None, "{item:?} is still there");
+    };
+    // speed shoes and kicking shoes are two things
+    take(&mut st, Item::Kick);
+    assert_eq!((st.players[0].kick, st.players[0].speed), (true, 0));
+    take(&mut st, Item::SpeedUp);
+    assert_eq!((st.players[0].speed, st.players[0].needles), (1, 0));
+    // a second one of a kind is one more bomb, never speed
+    for (item, bombs) in [(Item::Kick, 2), (Item::Glove, 2), (Item::Glove, 3), (Item::Remote, 3), (Item::Remote, 4)] {
+        take(&mut st, item);
+        assert_eq!((st.players[0].bombs, st.players[0].speed), (bombs, 1), "after {item:?}");
+    }
+    for (item, most) in [(Item::Shield, MAX_SHIELDS), (Item::Blink, MAX_BLINKS)] {
+        st.players[0].bombs = 1;
+        for n in 1..=most + 1 {
+            take(&mut st, item);
+            let p = &st.players[0];
+            let has = if item == Item::Shield { p.shield } else { p.blinks };
+            assert_eq!((has, p.bombs), (n.min(most), 1 + n.saturating_sub(most)), "{n} of {item:?}");
+        }
+    }
+    // and a needle when it has all the bombs
+    st.players[0].bombs = MAX_BOMBS;
+    take(&mut st, Item::Kick);
+    assert_eq!((st.players[0].bombs, st.players[0].needles), (MAX_BOMBS, 1));
+}
+
+#[test]
+fn two_shields_take_two_hits() {
+    let mut st = board(&[(2, 2, 0), (12, 12, 1)]);
+    st.players[0].shield = 2;
+    for left in [1, 0] {
+        st.players[0].invuln = 0;
+        st.flames[idx(2, 2)] = 2;
+        hold(&mut st, 0, IDLE, 3);
+        assert_eq!((st.players[0].shield, st.players[0].trapped), (left, 0));
+    }
+    st.players[0].invuln = 0;
+    st.flames[idx(2, 2)] = 2;
+    hold(&mut st, 0, IDLE, 1);
+    assert!(st.players[0].trapped > 0);
+}
+
+#[test]
+fn full_range_wears_off_and_leaves_the_range_as_it_was() {
+    let mut st = board(&[(2, 2, 0), (12, 12, 1)]);
+    st.players[0].bombs = 2;
+    st.items[idx(2, 2)] = Some(Item::RangeMax);
+    hold(&mut st, 0, IDLE, 1);
+    hold(&mut st, 0, BOMB, 1);
+    assert_eq!((st.bombs[0].range, st.players[0].range), (MAX_RANGE, START_RANGE));
+    st.bombs.clear();
+    hold(&mut st, 0, IDLE, BOOST_TICKS as u32);
+    hold(&mut st, 0, BOMB, 1);
+    assert_eq!(st.bombs[0].range, START_RANGE);
+}
+
+#[test]
+fn a_jump_goes_over_anything_to_the_furthest_free_cell() {
+    let jump = Input { blink: true, ..IDLE };
+    let mut st = board(&[(2, 2, 0), (12, 12, 1)]);
+    hold(&mut st, 0, jump, 1);
+    assert_eq!(st.player_tile(0), (2, 2), "without one nothing happens");
+    hold(&mut st, 0, IDLE, 1);
+    st.players[0].blinks = 2;
+    st.players[0].facing = Dir::Right;
+    st.tiles[idx(3, 2)] = Tile::Wall;
+    st.tiles[idx(4, 2)] = Tile::Crate;
+    st.tiles[idx(6, 2)] = Tile::Wall;
+    // held down, it is one jump
+    hold(&mut st, 0, jump, 10);
+    assert_eq!((st.player_tile(0), st.players[0].blinks), ((5, 2), 1));
+    assert_eq!((st.players[0].x, st.players[0].y), (center(5), center(2)));
+    // nowhere to land: it is not spent
+    st.players[0].facing = Dir::Up;
+    hold(&mut st, 0, IDLE, 1);
+    hold(&mut st, 0, jump, 1);
+    assert_eq!((st.player_tile(0), st.players[0].blinks), ((5, 0), 0), "two cells up is the edge");
+    st.players[0].blinks = 1;
+    hold(&mut st, 0, IDLE, 1);
+    hold(&mut st, 0, jump, 1);
+    assert_eq!((st.player_tile(0), st.players[0].blinks), ((5, 0), 1));
+    // nor out of a bubble, nor into fire
+    st.players[0].facing = Dir::Down;
+    for y in 1..=5 {
+        st.flames[idx(5, y)] = FLAME_TICKS;
+    }
+    hold(&mut st, 0, IDLE, 1);
+    hold(&mut st, 0, jump, 1);
+    assert_eq!(st.players[0].blinks, 1);
+    st.flames.fill(0);
+    st.players[0].trapped = 100;
+    hold(&mut st, 0, IDLE, 1);
+    hold(&mut st, 0, jump, 1);
+    assert_eq!(st.players[0].blinks, 1);
+    st.players[0].trapped = 0;
+    st.players[0].frozen = 100;
+    hold(&mut st, 0, IDLE, 1);
+    hold(&mut st, 0, jump, 1);
+    assert_eq!(st.players[0].blinks, 1, "nor out of ice");
+    st.players[0].frozen = 0;
+    hold(&mut st, 0, IDLE, 1);
+    hold(&mut st, 0, jump, 1);
+    assert_eq!((st.player_tile(0), st.players[0].blinks), ((5, 4), 0));
+}
+
+#[test]
+fn a_skull_slows_its_taker_or_turns_its_keys_round() {
+    let mut seen = [0; 2];
+    for seed in 0..12 {
+        let mut st = board(&[(8, 6, 0), (20, 12, 1)]);
+        st.rng = splitmix(seed);
+        st.items[idx(8, 6)] = Some(Item::Skull);
+        hold(&mut st, 0, IDLE, 1);
+        let p = &st.players[0];
+        assert!((p.slow > 0) != (p.dizzy > 0));
+        let dizzy = p.dizzy > 0;
+        seen[dizzy as usize] += 1;
+        hold(&mut st, 0, go(Dir::Right), 20);
+        let went = st.players[0].x - center(8);
+        if dizzy {
+            assert_eq!(went, -20 * speed_units(0));
+            assert_eq!(st.players[0].input.dir, Some(Dir::Right), "the input stays as pressed");
+        } else {
+            assert!(went > 0 && went < 20 * speed_units(0) * 2 / 3, "slowed, it went {went}");
+        }
+        hold(&mut st, 0, IDLE, CURSE_TICKS as u32);
+        let x = st.players[0].x;
+        hold(&mut st, 0, go(Dir::Right), 5);
+        assert_eq!(st.players[0].x - x, 5 * speed_units(0), "the curse is over");
+    }
+    assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
+}
+
+#[test]
+fn who_is_out_for_good_drops_some_of_its_power_ups() {
+    let count = |st: &State| st.items.iter().flatten().count();
+    let mut st = board(&[(8, 6, 0), (20, 12, 1), (2, 12, 2)]);
+    let p = &mut st.players[0];
+    (p.bombs, p.range, p.speed, p.kick, p.boost, p.trapped) = (3, 4, 2, true, 500, 1);
+    hold(&mut st, 0, IDLE, 1);
+    assert!(!st.players[0].alive && st.players[0].boost == 0);
+    assert_eq!(count(&st), DEATH_DROPS);
+    for (c, item) in st.items.iter().enumerate().filter_map(|(c, i)| i.map(|i| (c, i))) {
+        assert!(matches!(item, Item::BombUp | Item::RangeUp | Item::SpeedUp | Item::Kick), "it never had {item:?}");
+        assert!((c as i32 % W - 8).abs() <= 3 && (c as i32 / W - 6).abs() <= 3);
+    }
+    hold(&mut st, 0, IDLE, 30);
+    assert_eq!(count(&st), DEATH_DROPS, "once only");
+    // with nothing on it nothing falls
+    st.items.fill(None);
+    st.players[1].trapped = 1;
+    st.players[2].trapped = 0;
+    st.players[1].team = 3;
+    hold(&mut st, 0, IDLE, 1);
+    assert_eq!(count(&st), 0);
+
+    // against a boss it keeps everything until its last life
+    let mut st = arena(&[(8, 6), (2, 2)]);
+    st.players[0].bombs = 4;
+    st.players[0].trapped = 1;
+    hold(&mut st, 0, IDLE, 1);
+    assert_eq!((count(&st), st.players[0].bombs), (0, 4));
+    st.players[0].alive = true;
+    st.players[0].respawn = 0;
+    st.players[0].lives = 1;
+    st.players[0].trapped = 1;
+    hold(&mut st, 0, IDLE, 1);
+    assert_eq!(count(&st), 3);
+}
+
+#[test]
+fn each_mode_has_its_own_odds() {
+    for odds in [BATTLE_ODDS, BOSS_ODDS] {
+        assert_eq!(odds.iter().map(|o| o.1).sum::<u32>(), 100);
+    }
+    let mut st = arena(&[(2, 2)]);
+    for _ in 0..4000 {
+        assert_ne!(roll_item_with(&mut st, 100), Some(Item::Skull), "no traps against a boss");
+    }
+    let mut st = board(&[(2, 2, 0)]);
+    let skulls = (0..4000).filter(|_| roll_item_with(&mut st, 100) == Some(Item::Skull)).count();
+    assert!((120..=280).contains(&skulls), "{skulls} skulls in 4000");
+}
+
+#[test]
+fn bots_leave_skulls_alone_and_jump_out_of_a_dead_end() {
+    // a skull in a corridor, a power-up beyond it
+    let mut st = board(&[(2, 2, 0), (20, 12, 1)]);
+    for x in 0..W {
+        st.tiles[idx(x, 1)] = Tile::Wall;
+        st.tiles[idx(x, 3)] = Tile::Wall;
+    }
+    st.tiles[idx(1, 2)] = Tile::Wall;
+    st.items[idx(4, 2)] = Some(Item::Skull);
+    let mut brain = ai::Brain::new(1);
+    st.players[0].bombs = 0;
+    for _ in 0..300 {
+        let input = ai::think(&st, 0, &mut brain);
+        step(&mut st, &[input]);
+    }
+    assert_eq!(st.items[idx(4, 2)], Some(Item::Skull));
+    // shut in with a bomb: over the wall
+    let mut st = board(&[(2, 2, 0), (20, 12, 1)]);
+    for (x, y) in [(1, 2), (2, 1), (2, 3), (4, 2)] {
+        st.tiles[idx(x, y)] = Tile::Wall;
+    }
+    st.tiles[idx(3, 1)] = Tile::Wall;
+    st.tiles[idx(3, 3)] = Tile::Wall;
+    st.players[0].blinks = 1;
+    hold(&mut st, 0, BOMB, 1);
+    for _ in 0..FUSE_TICKS + 5 {
+        let input = ai::think(&st, 0, &mut brain);
+        step(&mut st, &[input]);
+    }
+    assert!(st.players[0].blinks == 0 && st.players[0].trapped == 0, "it is at {:?}", st.player_tile(0));
+}
+
+#[test]
 fn the_dead_fly_over_everything_and_touch_nothing() {
     let mut st = board(&[(2, 2, 0), (10, 10, 1), (20, 12, 2)]);
     st.players[0].alive = false;
     st.players[0].lives = 0;
     st.players[0].glove = true;
     st.players[0].kick = true;
+    st.players[0].blinks = 1;
     st.tiles[idx(3, 2)] = Tile::Wall;
     st.tiles[idx(4, 2)] = Tile::Crate;
     st.items[idx(5, 2)] = Some(Item::BombUp);
@@ -195,7 +420,7 @@ fn the_dead_fly_over_everything_and_touch_nothing() {
     st.players[1].x = center(8);
     st.players[1].trapped = TRAP_TICKS;
     let bomb = st.bombs[0].clone();
-    let act = Input { dir: Some(Dir::Right), bomb: true, needle: true };
+    let act = Input { dir: Some(Dir::Right), bomb: true, needle: true, blink: true };
     hold(&mut st, 0, act, (6 * TILE / GHOST_SPEED) as u32);
     let ghost = &st.players[0];
     assert!((ghost.x - center(8)).abs() < TILE / 4 && ghost.y == center(2) && ghost.moving, "it flew straight on, to {}", ghost.x);
@@ -636,11 +861,11 @@ fn air_raids_burn_their_line_through_walls() {
 #[test]
 fn a_shield_takes_one_hit() {
     let mut st = board(&[(2, 2, 0), (12, 10, 1)]);
-    st.players[0].shield = true;
+    st.players[0].shield = 1;
     st.flames[idx(2, 2)] = FLAME_TICKS;
     hold(&mut st, 0, IDLE, 1);
     let p = &st.players[0];
-    assert!(p.trapped == 0 && !p.shield && p.invuln > 0, "the shield breaks instead");
+    assert!(p.trapped == 0 && p.shield == 0 && p.invuln > 0, "the shield breaks instead");
     hold(&mut st, 0, IDLE, INVULN_TICKS as u32);
     st.flames[idx(2, 2)] = FLAME_TICKS;
     hold(&mut st, 0, IDLE, 1);
@@ -795,7 +1020,7 @@ fn a_crab_down_to_a_third_reaches_one_cell_further() {
 #[test]
 fn spikes_spare_bubbles_and_the_safe_and_break_a_shield() {
     let mut st = arena(&[(7, 6), (7, 7), (10, 6)]);
-    st.players[0].shield = true;
+    st.players[0].shield = 1;
     st.players[1].invuln = 200;
     st.players[2].trapped = 200;
     boss_at(&mut st, 8, 6);
@@ -803,7 +1028,7 @@ fn spikes_spare_bubbles_and_the_safe_and_break_a_shield() {
     hold(&mut st, 0, IDLE, monsters::spike_at(1) as u32);
     assert_eq!(frozen(&st), [false, false, false]);
     let p = &st.players[0];
-    assert!(!p.shield && p.invuln > 0 && p.trapped == 0, "the shield takes the spike");
+    assert!(p.shield == 0 && p.invuln > 0 && p.trapped == 0, "the shield takes the spike");
 }
 
 #[test]
@@ -813,7 +1038,7 @@ fn frozen_players_stand_still_until_they_thaw() {
     st.players[0].bombs = 2;
     st.bombs.push(Bomb { remote: true, ..bomb_at_rest(1, 0, 6, 6) });
     st.players[0].frozen = FROZEN_TICKS;
-    hold(&mut st, 0, Input { dir: Some(Dir::Right), bomb: true, needle: true }, 1);
+    hold(&mut st, 0, Input { dir: Some(Dir::Right), bomb: true, needle: true, blink: true }, 1);
     hold(&mut st, 0, go(Dir::Right), FROZEN_TICKS as u32 - 2);
     assert_eq!((st.players[0].x, st.bombs.len()), (center(2), 1), "no move, no bomb, no remote");
     assert!(st.players[0].frozen > 0);

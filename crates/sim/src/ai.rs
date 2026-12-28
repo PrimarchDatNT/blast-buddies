@@ -219,7 +219,7 @@ fn monster_zones(st: &State) -> (Vec<bool>, Vec<bool>) {
 }
 
 fn ticks_per_tile(st: &State, me: usize) -> u32 {
-    let s = speed_units(st.players[me].speed) as u32;
+    let s = st.players[me].pace() as u32;
     TILE as u32 / s + 1
 }
 
@@ -276,7 +276,7 @@ fn escape(st: &State, me: usize, danger: &[u16], block: &[bool], threat: &[bool]
 /// as long as the bot cannot get closer. Nothing at all if a teammate stands
 /// in its blast: a bot does not bomb its own side.
 fn bomb_value(st: &State, me: usize, bx: i32, by: i32, bomb_cells: &[bool], enemies: &[usize]) -> i32 {
-    let cells = blast_cells(st, bx, by, st.players[me].range, bomb_cells);
+    let cells = blast_cells(st, bx, by, st.players[me].reach(), bomb_cells);
     if teammate_in(st, me, &cells) {
         return 0;
     }
@@ -300,11 +300,47 @@ fn teammate_in(st: &State, me: usize, cells: &[usize]) -> bool {
 }
 
 fn press(dir: Option<Dir>, bomb: bool) -> Input {
-    Input { dir, bomb, needle: false }
+    Input { dir, bomb, ..Input::default() }
 }
 
-/// The input bot `me` gives this tick.
+/// The input bot `me` gives this tick. Under a curse that turns its keys round
+/// it presses the opposite ones.
 pub fn think(st: &State, me: usize, brain: &mut Brain) -> Input {
+    let mut input = decide(st, me, brain);
+    if st.players[me].alive && st.players[me].dizzy > 0 {
+        input.dir = input.dir.map(Dir::opposite);
+    }
+    input
+}
+
+/// What a power-up is worth to `p`, in the points `decide` weighs targets by.
+fn item_value(p: &Player, item: Item) -> i32 {
+    match item {
+        Item::Skull => 0,
+        Item::BombUp if p.bombs >= MAX_BOMBS => 0,
+        Item::RangeUp if p.range >= MAX_RANGE => 0,
+        Item::SpeedUp if p.speed >= MAX_SPEED => 0,
+        Item::Needle if p.needles >= MAX_NEEDLES => 0,
+        _ => 40,
+    }
+}
+
+/// With no way out of a blast on foot: turns to where a jump ends in safety,
+/// then jumps.
+fn jump_out(st: &State, me: usize, danger: &[u16], block: &[bool]) -> Option<Input> {
+    let p = &st.players[me];
+    if p.blinks == 0 || p.trapped > 0 {
+        return None;
+    }
+    let safe = |d: &Dir| blink_cell(st, me, *d).is_some_and(|(x, y)| danger[idx(x, y)] == SAFE && !block[idx(x, y)]);
+    if safe(&p.facing) {
+        return Some(Input { blink: !p.input.blink, ..Input::default() });
+    }
+    Dir::ALL.into_iter().find(safe).map(|d| press(Some(d), false))
+}
+
+/// The way bot `me` wants to go this tick, and what it wants to do.
+fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
     let p = &st.players[me];
     if !matches!(st.phase, Phase::Playing) {
         return Input::default();
@@ -319,7 +355,7 @@ pub fn think(st: &State, me: usize, brain: &mut Brain) -> Input {
             brain.needle_wait += 1;
             if brain.needle_wait > 40 && !p.input.needle {
                 brain.needle_wait = 0;
-                return Input { dir: None, bomb: false, needle: true };
+                return Input { needle: true, ..Input::default() };
             }
         }
         return Input::default();
@@ -344,7 +380,7 @@ pub fn think(st: &State, me: usize, brain: &mut Brain) -> Input {
         if brain.trigger > 0 {
             brain.trigger -= 1;
             if brain.trigger == 0 && clear {
-                return Input { dir: None, bomb: false, needle: true };
+                return Input { needle: true, ..Input::default() };
             }
         } else if clear {
             let youngest = st.bombs.iter().filter(remote).map(|b| REMOTE_FUSE.saturating_sub(b.fuse)).min().unwrap_or(0);
@@ -380,7 +416,10 @@ pub fn think(st: &State, me: usize, brain: &mut Brain) -> Input {
     };
 
     if danger[here] != SAFE {
-        return press(escape(st, me, &danger, &block, &threat).or_else(|| random_step(st, me, brain, None)), false);
+        if let Some(d) = escape(st, me, &danger, &block, &threat) {
+            return press(Some(d), false);
+        }
+        return jump_out(st, me, &danger, &block).unwrap_or_else(|| press(random_step(st, me, brain, None), false));
     }
 
     let can_bomb = brain.bomb_cooldown == 0
@@ -388,7 +427,7 @@ pub fn think(st: &State, me: usize, brain: &mut Brain) -> Input {
         && st.bomb_at(tx, ty).is_none()
         && st.active_bombs(me) < p.bombs as usize;
     if can_bomb && bomb_value(st, me, tx, ty, &bomb_cells, &enemies) > 0 && brain.rand() % 100 < 85 {
-        let with_bomb = danger_map(st, Some((tx, ty, p.range)));
+        let with_bomb = danger_map(st, Some((tx, ty, p.reach())));
         if let Some(d) = escape(st, me, &with_bomb, &block, &threat) {
             brain.bomb_cooldown = 20;
             return press(Some(d), true);
@@ -400,13 +439,14 @@ pub fn think(st: &State, me: usize, brain: &mut Brain) -> Input {
         return press(Some(d), false);
     }
 
-    // Walk toward the best target reachable without entering a blast zone.
-    let s = search(st, me, |n, _| danger[n] == SAFE && !threat[n]);
+    // Walk toward the best target reachable without entering a blast zone or
+    // stepping on a skull.
+    let s = search(st, me, |n, _| danger[n] == SAFE && !threat[n] && st.items[n] != Some(Item::Skull));
     let mut best: Option<(i32, usize)> = None;
     for &c in s.order.iter().skip(1) {
         let mut v = 0;
-        if st.items[c].is_some() {
-            v += 40;
+        if let Some(item) = st.items[c] {
+            v += item_value(p, item);
         }
         for (j, q) in st.players.iter().enumerate() {
             if j == me || !q.alive || idx(tile_of(q.x), tile_of(q.y)) != c {
@@ -483,7 +523,7 @@ fn random_step(st: &State, me: usize, brain: &mut Brain, danger: Option<&[u16]>)
         .filter(|d| {
             let (dx, dy) = d.delta();
             let (x, y) = (tx + dx, ty + dy);
-            !st.solid_for(x, y, me) && danger.is_none_or(|dm| dm[idx(x, y)] == SAFE)
+            !st.solid_for(x, y, me) && danger.is_none_or(|dm| dm[idx(x, y)] == SAFE && st.items[idx(x, y)] != Some(Item::Skull))
         })
         .collect();
     if open.is_empty() {

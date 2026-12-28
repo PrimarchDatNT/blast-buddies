@@ -25,7 +25,7 @@ macro_rules! sounds {
 
 sounds! {
     Place "place", Blast "blast", Kick "kick", Throw "throw", Land "land", Whistle "whistle", Crate "crate",
-    Item "item", Power "power", Trap "trap", Free "free", Out "out", Shield "shield", Freeze "freeze", Back "back",
+    Item "item", Power "power", Trap "trap", Free "free", Out "out", Shield "shield", Freeze "freeze", Back "back", Blink "blink", Curse "curse",
     Count "count", Go "go", Tick "tick", Win "win", Lose "lose", Draw "draw",
     Siren "siren", Plane "plane",
     Squish "squish", Hit "hit", BossDown "bossdown", Alarm "alarm", Charge "charge", Slam "slam", Rumble "rumble",
@@ -223,9 +223,10 @@ impl Ears {
                 };
                 let far = |i: &usize| (st.players[*i].x - center(x)).abs() + (st.players[*i].y - center(y)).abs();
                 if let Some(i) = (0..st.players.len()).filter(near).min_by_key(far) {
-                    let rare = matches!(item, Item::RangeMax | Item::Kick | Item::Shield | Item::Glove | Item::Remote);
+                    let rare = matches!(item, Item::RangeMax | Item::Kick | Item::Shield | Item::Glove | Item::Remote | Item::Blink);
                     let gain = if i == me { 1.0 } else { OTHERS * 0.7 };
-                    self.say(st, if rare { Sound::Power } else { Sound::Item }, c as u32, gain, pan);
+                    let sound = if item == Item::Skull { Sound::Curse } else if rare { Sound::Power } else { Sound::Item };
+                    self.say(st, sound, c as u32, gain, pan);
                 }
             }
         }
@@ -281,8 +282,11 @@ impl Ears {
             if o.trapped > 0 && p.trapped == 0 {
                 self.say(st, Sound::Free, key, gain, pan);
             }
-            if o.shield && !p.shield {
+            if p.shield < o.shield {
                 self.say(st, Sound::Shield, key, gain, pan);
+            }
+            if p.blinks < o.blinks {
+                self.say(st, Sound::Blink, key, gain, pan);
             }
             if o.frozen == 0 && p.frozen > 0 {
                 self.say(st, Sound::Freeze, key, gain, pan);

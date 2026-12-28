@@ -16,7 +16,7 @@ use bb_sim::monsters::{
 };
 use bb_sim::raid::{RAID_FALL, RAID_WARN};
 use bb_sim::{
-    Act, BOSS_LIVES, BOSS_OWNER, BOSS_ROUND_TICKS, CELLS, COUNTDOWN_TICKS, Dir, FLAME_CENTER, FLAME_H, FLAME_TICKS, FLAME_V, H, Item, Kind, Mode, Monster, Phase,
+    Act, BOSS_LIVES, BOSS_OWNER, BOSS_ROUND_TICKS, CELLS, COUNTDOWN_TICKS, Dir, FLAME_CENTER, FLAME_H, FLAME_TICKS, FLAME_V, H, Item, Kind, Mode, Monster, Phase, Player,
     ROUND_TICKS, Raid, State, THROW_TICKS, TICK_HZ, TILE, TRAP_TICKS, Tile, W,
 };
 use wasm_bindgen::JsCast;
@@ -71,6 +71,8 @@ const PLACE_MS: f64 = 320.0;
 const KICK_MS: f64 = 260.0;
 const THROW_MS: f64 = 340.0;
 const SPARKLE_MS: f64 = 380.0;
+/// How long the puffs and the streak of a jump are seen.
+const BLINK_MS: f64 = 420.0;
 /// How long a bomb the boss throws takes to fall.
 const DROP_MS: f64 = 380.0;
 const DROP_HEIGHT: f64 = 260.0;
@@ -408,6 +410,10 @@ pub struct Fx {
     /// When each player last kicked a bomb, and last threw one.
     kicked: Vec<f64>,
     thrown: Vec<f64>,
+    /// Where each player stood and how many jumps it had, last frame.
+    stood: Vec<(f64, f64, u8)>,
+    /// Jumps lately made: from where, to where, and when.
+    blinks: Vec<((f64, f64), (f64, f64), f64)>,
     /// Bombs last frame: id, rolling, in the air.
     moves: Vec<(u32, bool, bool)>,
     sparkles: Vec<(f64, f64, f64)>,
@@ -423,6 +429,7 @@ impl Fx {
             self.deaths.clear();
             self.sparkles.clear();
             self.drops.clear();
+            self.blinks.clear();
             self.placed = vec![f64::MIN; st.players.len()];
             self.kicked = vec![f64::MIN; st.players.len()];
             self.thrown = vec![f64::MIN; st.players.len()];
@@ -434,6 +441,12 @@ impl Fx {
                 if self.items[c].is_some() && st.items[c].is_none() && st.flames[c] == 0 {
                     let (gx, gy) = cell_center(c);
                     self.sparkles.push((gx, gy, now));
+                }
+            }
+            for (p, &(gx, gy, had)) in st.players.iter().zip(&self.stood) {
+                let to = (units_to_tiles(p.x), units_to_tiles(p.y));
+                if p.alive && p.blinks < had && (to.0 - gx).abs() + (to.1 - gy).abs() > 1.0 {
+                    self.blinks.push(((gx, gy), to, now));
                 }
             }
             for (i, p) in st.players.iter().enumerate() {
@@ -476,6 +489,8 @@ impl Fx {
         self.tiles.clone_from(&st.tiles);
         self.items.clone_from(&st.items);
         self.alive = st.players.iter().map(|p| p.alive).collect();
+        self.stood = st.players.iter().map(|p| (units_to_tiles(p.x), units_to_tiles(p.y), p.blinks)).collect();
+        self.blinks.retain(|b| now - b.2 < BLINK_MS);
         self.bombs = st.bombs.iter().map(|b| b.id).collect();
         self.moves = st.bombs.iter().map(|b| (b.id, b.slide.is_some(), b.fly > 0)).collect();
         self.breaks.retain(|b| now - b.1 < BREAK_MS);
@@ -862,6 +877,8 @@ fn item_fill(item: Item) -> &'static str {
         Item::Shield => "#f06aa8",
         Item::Glove => "#f28a2e",
         Item::Remote => "#55657f",
+        Item::Blink => "#ff4fb0",
+        Item::Skull => "#6b6478",
     }
 }
 
@@ -953,6 +970,21 @@ fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, s: f64
             inked(ctx, "#e8413a", 1.2);
             circle(ctx, x - s * 0.05, y + s * 0.25, s * 0.28);
             inked(ctx, GOLD, 1.0);
+        }
+        Item::Blink => {
+            for k in 0..2 {
+                let ax = x + (k as f64 - 0.5) * s * 0.8;
+                poly(ctx, &[(ax - s * 0.45, y - s * 0.7), (ax + s * 0.45, y), (ax - s * 0.45, y + s * 0.7)]);
+                inked(ctx, "#ff8fd0", 1.2);
+            }
+        }
+        Item::Skull => {
+            rrect(ctx, x - s * 0.4, y + s * 0.2, s * 0.8, s * 0.6, s * 0.15);
+            inked(ctx, PAPER, 1.2);
+            circle(ctx, x, y - s * 0.15, s * 0.7);
+            inked(ctx, PAPER, 1.2);
+            blob(ctx, INK, x - s * 0.28, y - s * 0.08, s * 0.18, s * 0.22);
+            blob(ctx, INK, x + s * 0.28, y - s * 0.08, s * 0.18, s * 0.22);
         }
         Item::Kick => {
             // a sneaker seen from the side, toe to the right
@@ -1138,8 +1170,8 @@ fn draw_badge(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, r: f64
 
 /// The shield around a hero: a turning dashed ring of light with two
 /// sparkles, unlike the soap bubble of a trapped one.
-fn shield_ring(ctx: &CanvasRenderingContext2d, x: f64, y: f64, time: f64) {
-    let r = 27.0 + (time / 180.0).sin() * 1.5;
+fn shield_ring(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, time: f64) {
+    let r = r + (time / 180.0).sin() * 1.5;
     ctx.save();
     ctx.set_shadow_color("#7fe3ff");
     ctx.set_shadow_blur(8.0);
@@ -2973,6 +3005,9 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     draw_boss_moves(ctx, st, v.time);
     draw_raid(ctx, st, v.time);
     draw_ghosts(ctx, v, fx);
+    for b in &fx.blinks {
+        draw_blink(ctx, b.0, b.1, (v.time - b.2) / BLINK_MS);
+    }
     for s in &fx.sparkles {
         let t = (v.time - s.2) / SPARKLE_MS;
         let (x, y) = pos3(s.0, s.1, 6.0);
@@ -3465,6 +3500,65 @@ fn mirror_players(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx) {
     }
 }
 
+/// A jump: a ring of stars where it began and where it ended, and between them
+/// a streak that fades from the start on. `t` runs from 0 to 1.
+fn draw_blink(ctx: &CanvasRenderingContext2d, from: (f64, f64), to: (f64, f64), t: f64) {
+    let ((ax, ay), (bx, by)) = (feet(from.0, from.1), feet(to.0, to.1));
+    let left = (1.0 - t).clamp(0.0, 1.0);
+    ctx.set_global_alpha(left);
+    for k in 0..7 {
+        let f = k as f64 / 6.0;
+        let r = 9.0 * (left * 1.4 - (1.0 - f) * 0.6).clamp(0.0, 1.0);
+        if r > 0.5 {
+            blob(ctx, if k % 2 == 0 { "#ffc0ea" } else { "#ff4fb0" }, ax + (bx - ax) * f, ay + (by - ay) * f - 20.0, r, r);
+        }
+    }
+    for ((x, y), out) in [((ax, ay), 26.0), ((bx, by), 34.0)] {
+        for k in 0..8 {
+            let a = k as f64 / 8.0 * TAU + t * 1.5;
+            let r = 8.0 + t * out;
+            star(ctx, x + a.cos() * r, y - 20.0 + a.sin() * r * 0.8, 5.0 * left + 1.0, 4, if k % 2 == 0 { "#ff8fd0" } else { PAPER }, 1.0);
+        }
+    }
+    ctx.set_global_alpha(1.0);
+}
+
+/// Whether a skull's curse is to be seen over the player's head.
+fn cursed(p: &Player) -> bool {
+    p.alive && p.trapped == 0 && p.slow.max(p.dizzy) > 0
+}
+
+/// Over the head of a player under a curse: the skull, nodding, and the way
+/// its keys go: a snail's two dots for slow, two arrows for turned round.
+fn draw_curse(ctx: &CanvasRenderingContext2d, p: &Player, x: f64, y: f64, time: f64) {
+    let left = p.slow.max(p.dizzy);
+    // it blinks when nearly over
+    if left < TICK_HZ as u16 && (left / 6) % 2 == 1 {
+        return;
+    }
+    let y = y + (time / 160.0).sin() * 2.0;
+    let side = 22.0;
+    if !item_icon(ctx, Item::Skull, x, y, side) {
+        item_glyph(ctx, Item::Skull, x, y, side / 2.7);
+    }
+    let sway = (time / 120.0).sin() * 1.5;
+    for d in [-1.0, 1.0] {
+        let ax = x + d * (17.0 + sway);
+        if p.dizzy > 0 {
+            // arrows that point back at each other
+            poly(ctx, &[(ax + d * 4.0, y - 5.0), (ax - d * 4.0, y), (ax + d * 4.0, y + 5.0)]);
+            inked(ctx, "#ff5db1", 1.3);
+        } else {
+            // two bars sinking
+            for k in 0..2 {
+                let ky = y - 3.0 + k as f64 * 6.0;
+                poly(ctx, &[(ax - 5.0, ky - 2.5), (ax + 5.0, ky - 2.5), (ax, ky + 2.5)]);
+                inked(ctx, "#6fb7ff", 1.2);
+            }
+        }
+    }
+}
+
 fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: usize) {
     let st = v.st;
     let p = &st.players[i];
@@ -3481,8 +3575,16 @@ fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: usize) {
         let shake = if p.frozen < 24 { (v.time / 25.0).sin() * 1.8 } else { 0.0 };
         ice_block(ctx, x + shake, y);
     }
-    if p.shield && p.trapped == 0 {
-        shield_ring(ctx, x, y - pose.lift - 22.0, v.time);
+    if p.shield > 0 && p.trapped == 0 {
+        shield_ring(ctx, x, y - pose.lift - 22.0, 27.0, v.time);
+        if p.shield > 1 {
+            shield_ring(ctx, x, y - pose.lift - 22.0, 34.0, -v.time);
+        }
+    }
+    if cursed(p) {
+        // under the name when there is no room above the head
+        let above = y - pose.lift - 66.0;
+        draw_curse(ctx, p, x, if above >= HUD + 14.0 { above } else { y + 40.0 }, v.time);
     }
 
     if p.trapped > 0 {
@@ -3561,7 +3663,7 @@ fn draw_labels(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, teams: bool) {
         let p = &st.players[i];
         let (gx, gy) = player_grid(v, i);
         let (cx, fy) = feet(gx, gy);
-        let lift = if !p.alive { -10.0 } else if p.trapped > 0 { -26.0 } else { 0.0 };
+        let lift = if !p.alive { -10.0 } else if p.trapped > 0 || cursed(p) { -26.0 } else { 0.0 };
         // under the hero when there is no room above it
         let above = fy - 70.0 + lift;
         let base = if above >= HUD + 14.0 { above } else { fy + 16.0 };
@@ -3652,21 +3754,35 @@ fn draw_hud(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
         }
         // name and stats
         let (sx, room) = (px + ps + 7.0, w - ps - 16.0);
-        let stats = [(Item::BombUp, p.bombs), (Item::RangeUp, p.range), (Item::SpeedUp, p.speed + 1), (Item::Needle, p.needles)];
+        // the range shows the full-range arrows while they last, and blinks between
+        // the two when they are nearly over
+        let boost = p.boost > 3 * TICK_HZ as u16 || (p.boost / 10) % 2 == 1;
+        let stats = [(Item::BombUp, p.bombs), (if boost { Item::RangeMax } else { Item::RangeUp }, p.reach()), (Item::SpeedUp, p.speed + 1), (Item::Needle, p.needles)];
         if room >= 58.0 {
-            let has = [(Item::Kick, p.kick), (Item::Shield, p.shield), (Item::Glove, p.glove), (Item::Remote, p.remote)];
-            let has: Vec<Item> = has.iter().filter(|h| h.1).map(|h| h.0).collect();
-            for (k, item) in has.iter().rev().enumerate() {
-                let hx = x + w - 11.0 - k as f64 * 15.0;
+            let has = [
+                (Item::Kick, p.kick as u8),
+                (Item::Shield, p.shield),
+                (Item::Glove, p.glove as u8),
+                (Item::Remote, p.remote as u8),
+                (Item::Blink, p.blinks),
+            ];
+            let has: Vec<(Item, u8)> = has.into_iter().filter(|h| h.1 > 0).collect();
+            // closer together when there are too many beside the player's dot
+            let gap = ((room - 21.0) / (has.len() as f64 - 1.0).max(1.0)).min(15.0);
+            for (k, (item, count)) in has.iter().rev().enumerate() {
+                let hx = x + w - 11.0 - k as f64 * gap;
                 if !item_icon(ctx, *item, hx, y + 13.0, 16.0) {
                     circle(ctx, hx, y + 13.0, 7.0);
                     inked(ctx, item_fill(*item), 1.3);
                     item_glyph(ctx, *item, hx, y + 13.0, 4.6);
                 }
+                if *count > 1 {
+                    ink_text(ctx, &count.to_string(), (hx + 5.0, y + 20.0), 9.0, 800, INK, "center");
+                }
             }
             let name = v.names.get(i).map(String::as_str).unwrap_or("?");
             // a long name gets smaller letters (0.6 em wide each), then is cut
-            let left = room - 11.0 - has.len() as f64 * 15.0;
+            let left = room - 11.0 - has.len() as f64 * gap;
             let size = (left / (name.chars().count() as f64 * 0.6)).clamp(8.5, 11.0);
             let max = (left / (size * 0.6) + 0.01).max(3.0) as usize;
             dot(ctx, sx + 4.0, y + 13.0, 3.5, player_color(st, i, teams));

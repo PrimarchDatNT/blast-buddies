@@ -184,9 +184,23 @@ def flask():
     return i.part([(232, 146), (408, 146), (408, 200), (232, 200)], CREAM, 14).done()
 
 
-def bolt():
-    p = [(400, 30), (104, 372), (280, 372), (196, 612), (540, 246), (366, 246), (500, 30)]
-    return Icon().part(p, YELLOW, 17, round_=.14, glints=[(330, 160, 15, 66, 41), (262, 244, 13, 15, 41)]).done()
+def runner():
+    """The speed shoe: a low green trainer with a wing at its heel, leaning forward."""
+    i = Icon()
+    lean = lambda pts, soft=False: [(*q, *p[2:]) for q, p in zip(turn(pts, -9), pts)]
+    for k, (tip, low) in enumerate((((96, 60), (250, 236)), ((40, 156), (222, 290)), ((34, 262), (206, 336)))):
+        x0, y0 = tip
+        x1, y1 = low
+        i.part(curve(lean([(x0, y0), (x0 + 96, y0 + 14), (x1 + 60, y1 - 44), (x1 + 40, y1 + 34), (x0 + 62, y0 + 96)])), SILVER, 0, edge=17, round_=.16)
+    i.part(curve(lean([(96, 520), (590, 520), (628, 566), (590, 612), (112, 612), (70, 566)])), CREAM, 0)
+    i.part(curve(lean([(178, 292, 1), (330, 262, 1), (376, 330), (470, 384), (588, 412), (626, 480), (606, 540, 1), (96, 540, 1), (100, 430), (160, 380)])), GREEN, 12, round_=.18,
+           inside=[(curve(lean([(498, 380), (640, 400), (660, 560, 1), (486, 560, 1), (470, 450)])), H("#fff4dc")),
+                   (curve(lean([(170, 470), (330, 440), (460, 500), (330, 498)])), H("#fff59a"))],
+           glints=[(176, 412, 13, 40, 22)])
+    for k in range(2):
+        x, y = 352 + k * 56, 316 + k * 40
+        i.part(rope(turn([(x - 74, y + 30), (x + 14, y - 4)], -9), 26), CREAM, 0, edge=13)
+    return i.done()
 
 
 def needle():
@@ -207,15 +221,19 @@ def burst():
 
 
 def boot():
+    """The kicking shoe: a red boot swung up into a bomb."""
     i = Icon()
-    i.part(curve([(60, 490), (580, 480), (612, 530), (580, 588), (90, 592), (52, 545)]), CREAM, 0)
-    i.part(curve([(140, 130, 1), (376, 130, 1), (380, 250), (446, 306), (566, 336), (616, 430), (590, 502, 1), (76, 502, 1), (76, 380), (140, 270)]), RED, 12, round_=.2,
-           inside=[(curve([(452, 330), (570, 340), (640, 430), (620, 520, 1), (430, 520, 1), (420, 400)]), H("#fff4dc"))],
-           glints=[(176, 268, 14, 48, 10)])
+    i.part(ring(500, 196, 122), NAVY, 0, glints=[(452, 146, 34, 20, -42)])
+    i.part(rope([(566, 96), (590, 56), (624, 44)], 26), CREAM, 0, edge=15)
+    lean = lambda pts: [(*q, *p[2:]) for q, p in zip(turn(pts, -26, (300, 420)), pts)]
+    i.part(curve(lean([(98, 520), (500, 512), (526, 554), (498, 602), (120, 606), (88, 564)])), CREAM, 0)
+    i.part(curve(lean([(158, 226, 1), (344, 226, 1), (348, 322), (402, 368), (492, 394), (532, 468), (508, 530, 1), (106, 530, 1), (106, 430), (158, 342)])), RED, 12, round_=.2,
+           inside=[(curve(lean([(408, 386), (500, 396), (560, 470), (540, 546, 1), (390, 546, 1), (380, 444)])), H("#fff4dc"))],
+           glints=[(*turn([(186, 330)], -26, (300, 420))[0], 13, 42, -14)])
     for k in range(2):
-        x, y = 372 + k * 44, 266 + k * 50
-        i.part(rope([(x - 96, y + 14), (x + 10, y - 8)], 28), CREAM, 0, edge=13)
-    return i.part(curve([(136, 60), (384, 60), (412, 112), (384, 166), (136, 166), (106, 112)]), CREAM, 0, glints=[(190, 92, 40, 10, 0)]).done()
+        x, y = 342 + k * 38, 336 + k * 42
+        i.part(rope(lean([(x - 84, y + 12), (x + 8, y - 8)]), 25), CREAM, 0, edge=13)
+    return i.part(curve(lean([(154, 168), (352, 168), (376, 212), (352, 256), (154, 256), (130, 212)])), CREAM, 0).done()
 
 
 def shield():
@@ -251,8 +269,42 @@ def remote():
     return i.done()
 
 
+PINK = (H("#ff4fb0"), H("#ffc0ea"), H("#c51c8e"), H("#64104f"))
+BONE = (H("#f4ecff"), WHITE, H("#b9a6dc"), H("#2f2147"))
+
+
+def blink():
+    """The jump: a whirl one steps into, a star flying out of it."""
+    i = Icon()
+    i.part(ring(290, 350, 258), PINK, 0, round_=.16, glints=[(120, 236, 18, 50, 38)])
+    whirl = [(290 + (24 + 27 * a) * math.cos(a * 1.0 + .6), 350 + (24 + 27 * a) * math.sin(a * 1.0 + .6)) for a in np.linspace(0, 6.6, 26)]
+    i.lay(shape(rope(whirl, 46)), H("#fff0fa"))
+    i.lay(shape(ring(290, 350, 40)), PINK[3])
+    return i.part(star(492, 158, 142, .5, -1.2), YELLOW, 14, glints=[(462, 124, 12, 28, 35)]).done()
+
+
+def skull():
+    """The trap: a grinning skull before crossed bones."""
+    i = Icon()
+    for a, b in (((82, 420), (558, 590)), ((558, 420), (82, 590))):
+        i.part(rope([a, b], 54), BONE, 0, round_=.2)
+        for x, y in (a, b):
+            i.part(ring(x, y - 24, 40), BONE, 0, edge=16)
+            i.part(ring(x, y + 24, 40), BONE, 0, edge=16)
+    i.part([(208, 380), (432, 380), (420, 540), (220, 540)], BONE, 24)
+    i.part(curve([(320, 40), (500, 96), (560, 250), (504, 400), (396, 452), (244, 452), (136, 400), (80, 250), (140, 96)]), BONE, 0, round_=.2, glints=[(170, 170, 22, 54, 32)])
+    i.lay(shape([(214, 420), (426, 420), (418, 470), (222, 470)], 8), BONE[0])
+    for d in (-1, 1):
+        i.lay(shape(turn(ring(320 + d * 104, 282, 70, 80), d * 14, (320 + d * 104, 282))), BONE[3])
+        i.lay(shape(ring(320 + d * 98, 296, 24)), H("#ff3b5c"))
+    i.lay(shape([(320, 350), (352, 408), (288, 408)], 6), BONE[3])
+    for x in (272, 320, 368):
+        i.lay(shape(rope([(x, 468), (x, 526)], 15)), BONE[3])
+    return i.done()
+
+
 # in the order of bb_sim::Item
-ICONS = (bomb, flask, bolt, needle, burst, boot, shield, glove, remote)
+ICONS = (bomb, flask, runner, needle, burst, boot, shield, glove, remote, blink, skull)
 
 
 def main() -> None:

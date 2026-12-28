@@ -54,6 +54,21 @@ pub const REMOTE_FUSE: u16 = 600;
 /// Ticks a thrown bomb is in the air, and the cells it flies at least.
 pub const THROW_TICKS: u8 = 30;
 pub const THROW_CELLS: i32 = 3;
+/// Shields a player can have on at once.
+pub const MAX_SHIELDS: u8 = 2;
+/// Ticks a full-range flask lasts.
+pub const BOOST_TICKS: u16 = 15 * TICK_HZ as u16;
+/// Ticks a skull's curse lasts, and the units per tick a slowed player walks.
+pub const CURSE_TICKS: u16 = 6 * TICK_HZ as u16;
+const SLOW_SPEED: i32 = 30;
+/// Jumps a player can carry, and the cells one goes at most and at least.
+pub const MAX_BLINKS: u8 = 2;
+pub const BLINK_CELLS: i32 = 4;
+const BLINK_MIN: i32 = 2;
+/// Power-ups that fall from a player who is out for good, at most, and how
+/// many cells away.
+pub const DEATH_DROPS: usize = 4;
+const DEATH_REACH: i32 = 3;
 /// `Bomb::owner` of the bombs the boss rains down.
 pub const BOSS_OWNER: u8 = u8::MAX;
 
@@ -92,6 +107,15 @@ pub enum Dir {
 impl Dir {
     pub const ALL: [Dir; 4] = [Dir::Up, Dir::Down, Dir::Left, Dir::Right];
 
+    pub fn opposite(self) -> Dir {
+        match self {
+            Dir::Down => Dir::Up,
+            Dir::Up => Dir::Down,
+            Dir::Left => Dir::Right,
+            Dir::Right => Dir::Left,
+        }
+    }
+
     pub fn delta(self) -> (i32, i32) {
         match self {
             Dir::Down => (0, 1),
@@ -102,17 +126,19 @@ impl Dir {
     }
 }
 
-/// One tick of player intent. `bomb` and `needle` act on the press, not
-/// while held.
+/// One tick of player intent. `bomb`, `needle` and `blink` act on the press,
+/// not while held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Input {
     pub dir: Option<Dir>,
     pub bomb: bool,
     pub needle: bool,
+    pub blink: bool,
 }
 
 const BTN_BOMB: u8 = 1;
 const BTN_NEEDLE: u8 = 2;
+const BTN_BLINK: u8 = 4;
 
 impl Input {
     pub fn to_byte(self) -> u8 {
@@ -123,7 +149,7 @@ impl Input {
             Some(Dir::Left) => 3,
             Some(Dir::Right) => 4,
         };
-        d | ((self.bomb as u8) << 3) | ((self.needle as u8) << 4)
+        d | ((self.bomb as u8) << 3) | ((self.needle as u8) << 4) | ((self.blink as u8) << 5)
     }
 
     pub fn from_byte(b: u8) -> Self {
@@ -134,11 +160,11 @@ impl Input {
             4 => Some(Dir::Right),
             _ => None,
         };
-        Input { dir, bomb: b & 8 != 0, needle: b & 16 != 0 }
+        Input { dir, bomb: b & 8 != 0, needle: b & 16 != 0, blink: b & 32 != 0 }
     }
 
     fn buttons(self) -> u8 {
-        ((self.bomb as u8) * BTN_BOMB) | ((self.needle as u8) * BTN_NEEDLE)
+        ((self.bomb as u8) * BTN_BOMB) | ((self.needle as u8) * BTN_NEEDLE) | ((self.blink as u8) * BTN_BLINK)
     }
 }
 
@@ -174,6 +200,10 @@ pub enum Item {
     Glove,
     /// Bombs go off when their owner presses the needle key.
     Remote,
+    /// Jumps some cells ahead, over anything, on its own key.
+    Blink,
+    /// A trap: for a while its taker walks slowly, or the wrong way.
+    Skull,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -227,12 +257,19 @@ pub struct Player {
     pub needles: u8,
     /// Picked up the kick: walking into a bomb sends it rolling.
     pub kick: bool,
-    /// Picked up a shield, not used yet.
-    pub shield: bool,
+    /// Shields picked up and not used yet.
+    pub shield: u8,
     /// Picked up the glove: can throw bombs.
     pub glove: bool,
     /// Picked up the remote: sets off its bombs with the needle key.
     pub remote: bool,
+    /// Jumps left.
+    pub blinks: u8,
+    /// Ticks left in which its bombs have the full range (`reach`).
+    pub boost: u16,
+    /// Ticks left of a skull's curse: walking slowly, or the wrong way.
+    pub slow: u16,
+    pub dizzy: u16,
     /// Lives left, counting the current one; a player who loses one with
     /// more left comes back at `home` after RESPAWN_TICKS.
     pub lives: u8,
@@ -380,9 +417,13 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
                 speed: 0,
                 needles: 0,
                 kick: false,
-                shield: false,
+                shield: 0,
                 glove: false,
                 remote: false,
+                blinks: 0,
+                boost: 0,
+                slow: 0,
+                dizzy: 0,
                 lives: if boss { BOSS_LIVES } else { 1 },
                 respawn: 0,
                 home: (tx as u8, ty as u8),
@@ -465,6 +506,86 @@ impl State {
 }
 
 impl Player {
+    /// The range of a bomb it places now.
+    pub fn reach(&self) -> u8 {
+        if self.boost > 0 { MAX_RANGE } else { self.range }
+    }
+
+    /// Units it walks per tick when free.
+    pub fn pace(&self) -> i32 {
+        if self.slow > 0 { SLOW_SPEED } else { speed_units(self.speed) }
+    }
+
+    /// Where its keys take it. `input` itself stays as pressed: prediction
+    /// repeats it, and would turn it round again each time.
+    fn heading(&self) -> Option<Dir> {
+        if self.dizzy > 0 { self.input.dir.map(Dir::opposite) } else { self.input.dir }
+    }
+
+    /// Takes a power-up. One of a kind it has already, or cannot carry more
+    /// of, is one more bomb instead, or a needle when it has all the bombs.
+    fn gain(&mut self, item: Item, luck: u32) {
+        let spare = match item {
+            Item::BombUp => {
+                self.bombs = (self.bombs + 1).min(MAX_BOMBS);
+                false
+            }
+            Item::RangeUp => {
+                self.range = (self.range + 1).min(MAX_RANGE);
+                false
+            }
+            Item::SpeedUp => {
+                self.speed = (self.speed + 1).min(MAX_SPEED);
+                false
+            }
+            Item::Needle => {
+                self.needles = (self.needles + 1).min(MAX_NEEDLES);
+                false
+            }
+            Item::RangeMax => {
+                self.boost = BOOST_TICKS;
+                false
+            }
+            Item::Kick => std::mem::replace(&mut self.kick, true),
+            Item::Glove => std::mem::replace(&mut self.glove, true),
+            Item::Remote => std::mem::replace(&mut self.remote, true),
+            Item::Shield if self.shield < MAX_SHIELDS => {
+                self.shield += 1;
+                false
+            }
+            Item::Blink if self.blinks < MAX_BLINKS => {
+                self.blinks += 1;
+                false
+            }
+            Item::Shield | Item::Blink => true,
+            Item::Skull => {
+                (self.slow, self.dizzy) = if luck % 2 == 0 { (CURSE_TICKS, 0) } else { (0, CURSE_TICKS) };
+                false
+            }
+        };
+        if spare && self.bombs < MAX_BOMBS {
+            self.bombs += 1;
+        } else if spare {
+            self.needles = (self.needles + 1).min(MAX_NEEDLES);
+        }
+    }
+
+    /// Everything it has picked up and still has.
+    fn belongings(&self) -> Vec<Item> {
+        let many = [
+            (Item::BombUp, self.bombs.saturating_sub(1)),
+            (Item::RangeUp, self.range.saturating_sub(START_RANGE)),
+            (Item::SpeedUp, self.speed),
+            (Item::Needle, self.needles),
+            (Item::Shield, self.shield),
+            (Item::Blink, self.blinks),
+            (Item::Kick, self.kick as u8),
+            (Item::Glove, self.glove as u8),
+            (Item::Remote, self.remote as u8),
+        ];
+        many.into_iter().flat_map(|(item, n)| std::iter::repeat_n(item, n as usize)).collect()
+    }
+
     /// Fire or a monster got the player: it is trapped, unless its shield
     /// takes the hit and gives it a moment to get away.
     pub(crate) fn hit(&mut self) {
@@ -473,8 +594,8 @@ impl Player {
             self.frozen = 0;
             self.thaw = THAW_TICKS;
         }
-        if self.shield {
-            self.shield = false;
+        if self.shield > 0 {
+            self.shield -= 1;
             self.invuln = INVULN_TICKS;
         } else {
             self.trapped = TRAP_TICKS;
@@ -487,7 +608,7 @@ impl Player {
         if self.frozen > 0 || self.thaw > 0 {
             return;
         }
-        if self.shield {
+        if self.shield > 0 {
             self.hit();
         } else {
             self.frozen = FROZEN_TICKS;
@@ -591,7 +712,12 @@ fn update_player(st: &mut State, i: usize) {
         }
     }
 
-    if let Some(d) = input.dir
+    if st.players[i].trapped == 0 && pressed & BTN_BLINK != 0 {
+        blink(st, i);
+    }
+
+    let dir = st.players[i].heading();
+    if let Some(d) = dir
         && st.players[i].kick
         && st.players[i].trapped == 0
     {
@@ -599,13 +725,13 @@ fn update_player(st: &mut State, i: usize) {
     }
 
     let p = &st.players[i];
-    let speed = if p.trapped > 0 { TRAPPED_SPEED } else { speed_units(p.speed) };
+    let speed = if p.trapped > 0 { TRAPPED_SPEED } else { p.pace() };
     let (mut nx, mut ny) = (p.x, p.y);
-    if let Some(d) = input.dir {
+    if let Some(d) = dir {
         (nx, ny) = compute_move(st, i, d, speed);
     }
     let p = &mut st.players[i];
-    if let Some(d) = input.dir {
+    if let Some(d) = dir {
         p.facing = d;
     }
     p.moving = (nx, ny) != (p.x, p.y);
@@ -627,6 +753,33 @@ fn haunt(p: &mut Player) {
         p.y = (p.y + dy * GHOST_SPEED).clamp(center(0), center(H - 1));
     }
     p.moving = (p.x, p.y) != from;
+}
+
+/// Player `i` jumps the way it faces, over anything, to the furthest cell
+/// within BLINK_CELLS it can stand on. With none it keeps the jump.
+fn blink(st: &mut State, i: usize) -> bool {
+    if st.players[i].blinks == 0 {
+        return false;
+    }
+    let Some((x, y)) = blink_cell(st, i, st.players[i].facing) else { return false };
+    let p = &mut st.players[i];
+    p.blinks -= 1;
+    p.x = center(x);
+    p.y = center(y);
+    true
+}
+
+/// Where a jump of player `i` in direction `d` would end.
+pub(crate) fn blink_cell(st: &State, i: usize, d: Dir) -> Option<(i32, i32)> {
+    let (tx, ty) = st.player_tile(i);
+    let (dx, dy) = d.delta();
+    (BLINK_MIN..=BLINK_CELLS).rev().map(|n| (tx + dx * n, ty + dy * n)).find(|&(x, y)| {
+        in_bounds(x, y)
+            && st.tile(x, y) == Tile::Floor
+            && st.bomb_at(x, y).is_none()
+            && st.flames[idx(x, y)] == 0
+            && !st.monsters.iter().any(|m| m.solid() && m.cells().contains(&(x, y)))
+    })
 }
 
 /// Places a bomb where player `i` stands, if it can.
@@ -651,7 +804,7 @@ fn place_bomb(st: &mut State, i: usize) -> bool {
         tx: tx as u8,
         ty: ty as u8,
         fuse: if p.remote { REMOTE_FUSE } else { FUSE_TICKS },
-        range: p.range,
+        range: p.reach(),
         pass,
         slide: None,
         off: 0,
@@ -847,6 +1000,36 @@ fn release_bomb_passes(st: &mut State) {
     }
 }
 
+/// What a power-up is, out of 100, in a battle.
+pub const BATTLE_ODDS: [(Item, u32); 11] = [
+    (Item::BombUp, 22),
+    (Item::RangeUp, 20),
+    (Item::SpeedUp, 13),
+    (Item::Needle, 8),
+    (Item::Kick, 8),
+    (Item::Shield, 5),
+    (Item::Glove, 5),
+    (Item::RangeMax, 6),
+    (Item::Remote, 5),
+    (Item::Blink, 3),
+    (Item::Skull, 5),
+];
+/// Against a boss: firepower and shields, no traps, fewer tricks to play on
+/// one another.
+pub const BOSS_ODDS: [(Item, u32); 11] = [
+    (Item::BombUp, 24),
+    (Item::RangeUp, 20),
+    (Item::SpeedUp, 14),
+    (Item::Needle, 8),
+    (Item::Kick, 4),
+    (Item::Shield, 12),
+    (Item::Glove, 3),
+    (Item::RangeMax, 8),
+    (Item::Remote, 4),
+    (Item::Blink, 3),
+    (Item::Skull, 0),
+];
+
 fn roll_item(st: &mut State) -> Option<Item> {
     roll_item_with(st, 45)
 }
@@ -856,17 +1039,15 @@ fn roll_item_with(st: &mut State, chance: u32) -> Option<Item> {
     if st.rand() % 100 >= chance {
         return None;
     }
-    Some(match st.rand() % 100 {
-        0..24 => Item::BombUp,
-        24..47 => Item::RangeUp,
-        47..62 => Item::SpeedUp,
-        62..72 => Item::Needle,
-        72..80 => Item::Kick,
-        80..86 => Item::RangeMax,
-        86..92 => Item::Shield,
-        92..96 => Item::Glove,
-        _ => Item::Remote,
-    })
+    let odds = if st.mode == Mode::Boss { &BOSS_ODDS } else { &BATTLE_ODDS };
+    let mut roll = st.rand() % 100;
+    for &(item, share) in odds {
+        if roll < share {
+            return Some(item);
+        }
+        roll -= share;
+    }
+    None
 }
 
 fn explode_bombs(st: &mut State) {
@@ -946,6 +1127,9 @@ fn ignite(st: &mut State, c: usize, shape: u8, foe: bool, revealed: &[bool]) {
 fn resolve_players(st: &mut State) {
     for p in st.players.iter_mut().filter(|p| p.alive) {
         p.invuln = p.invuln.saturating_sub(1);
+        p.boost = p.boost.saturating_sub(1);
+        p.slow = p.slow.saturating_sub(1);
+        p.dizzy = p.dizzy.saturating_sub(1);
         if p.frozen > 0 {
             p.frozen -= 1;
             if p.frozen == 0 {
@@ -971,18 +1155,8 @@ fn resolve_players(st: &mut State) {
         }
         let c = idx(tile_of(p.x), tile_of(p.y));
         if let Some(item) = st.items[c].take() {
-            let p = &mut st.players[i];
-            match item {
-                Item::BombUp => p.bombs = (p.bombs + 1).min(MAX_BOMBS),
-                Item::RangeUp => p.range = (p.range + 1).min(MAX_RANGE),
-                Item::SpeedUp => p.speed = (p.speed + 1).min(MAX_SPEED),
-                Item::Needle => p.needles = (p.needles + 1).min(MAX_NEEDLES),
-                Item::RangeMax => p.range = MAX_RANGE,
-                Item::Kick => p.kick = true,
-                Item::Shield => p.shield = true,
-                Item::Glove => p.glove = true,
-                Item::Remote => p.remote = true,
-            }
+            let luck = if item == Item::Skull { st.rand() } else { 0 };
+            st.players[i].gain(item, luck);
         }
     }
     // A free enemy touching a bubble pops it; a free teammate frees the player.
@@ -1014,13 +1188,42 @@ fn resolve_players(st: &mut State) {
 
 /// A player who just lost a life with more left waits to come back.
 fn count_lives(st: &mut State) {
-    for p in st.players.iter_mut() {
+    for i in 0..st.players.len() {
+        let p = &mut st.players[i];
         if !p.alive && p.respawn == 0 && p.lives > 0 {
             p.lives -= 1;
+            (p.boost, p.slow, p.dizzy) = (0, 0, 0);
             if p.lives > 0 {
                 p.respawn = RESPAWN_TICKS;
+            } else {
+                scatter(st, i);
             }
         }
+    }
+}
+
+/// Some of what player `i`, now out for good, had picked up falls on the
+/// free cells around it.
+fn scatter(st: &mut State, i: usize) {
+    let mut bag = st.players[i].belongings();
+    let (tx, ty) = st.player_tile(i);
+    let mut cells: Vec<(i32, u32, usize)> = Vec::new();
+    for (dy, dx) in (-DEATH_REACH..=DEATH_REACH).flat_map(|dy| (-DEATH_REACH..=DEATH_REACH).map(move |dx| (dy, dx))) {
+        let (x, y) = (tx + dx, ty + dy);
+        if in_bounds(x, y) && st.tile(x, y) == Tile::Floor && st.bomb_at(x, y).is_none() {
+            let c = idx(x, y);
+            if st.items[c].is_none() && st.flames[c] == 0 {
+                cells.push((dx * dx + dy * dy, st.rand(), c));
+            }
+        }
+    }
+    cells.sort_unstable();
+    for (_, _, c) in cells.into_iter().take(DEATH_DROPS) {
+        if bag.is_empty() {
+            break;
+        }
+        let k = st.rand() as usize % bag.len();
+        st.items[c] = Some(bag.swap_remove(k));
     }
 }
 

@@ -45,10 +45,12 @@ struct Keys {
     dirs: Vec<Dir>,
     bomb: bool,
     needle: bool,
+    blink: bool,
     /// Presses since the last tick, so a tap shorter than a tick still
     /// counts.
     bomb_tap: bool,
     needle_tap: bool,
+    blink_tap: bool,
 }
 
 impl Keys {
@@ -58,9 +60,11 @@ impl Keys {
             dir: self.dirs.last().copied(),
             bomb: self.bomb || self.bomb_tap,
             needle: self.needle || self.needle_tap,
+            blink: self.blink || self.blink_tap,
         };
         self.bomb_tap = false;
         self.needle_tap = false;
+        self.blink_tap = false;
         input
     }
 }
@@ -214,6 +218,10 @@ impl App {
             "ShiftLeft" | "ShiftRight" | "KeyK" | "KeyE" => {
                 self.keys.needle_tap |= down && !self.keys.needle;
                 self.keys.needle = down;
+            }
+            "KeyL" | "KeyQ" => {
+                self.keys.blink_tap |= down && !self.keys.blink;
+                self.keys.blink = down;
             }
             "Enter" if down => {
                 if let Mode::Offline(o) = &self.mode
@@ -654,7 +662,8 @@ impl App {
             let (Some(old), Some(o)) = (n.st.players.get(i), self.offsets.get_mut(i)) else { continue };
             o.0 += render::units_to_tiles(old.x - p.x);
             o.1 += render::units_to_tiles(old.y - p.y);
-            if o.0.abs() > 2.0 || o.1.abs() > 2.0 {
+            // a jump is not a correction, however short
+            if o.0.abs() > 2.0 || o.1.abs() > 2.0 || p.blinks < old.blinks {
                 *o = (0.0, 0.0);
             }
         }

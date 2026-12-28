@@ -214,6 +214,11 @@ export const SOUNDS = {
     .tone({ dur: 0.18, f0: 500, f1: 240, vol: 0.5, d: 0.06 }).done(0.19),
   // ice closing up: thin glass, higher and higher
   freeze: () => tune(clip(0.7, 16).noise({ dur: 0.3, f0: 3500, f1: 7500, q: 3, vol: 0.5, a: 0.02, d: 0.09 }), 'bell', 'E6 G6 A6 D7 E7', 0.035, 0.5, 0.07).done(0.16),
+  // gone here, there again: a swish up that ends in a bright pop
+  blink: () => clip(0.5, 18).noise({ dur: 0.16, f0: 900, f1: 5200, q: 2.2, vol: 0.7, a: 0.03, d: 0.07 }).tone({ dur: 0.15, f0: 320, f1: 1500, bend: 0.6, vol: 0.5, a: 0.02, d: 0.09 })
+    .bubble(0.15, 700, 1500, 0.05, 0.8).bell(0.16, note('E7'), 0.45, 0.1).done(0.18),
+  // the skull: two low wooden notes sinking, with a wobble
+  curse: () => tune(clip(0.8, 19), 'bar', 'D#4 A3', 0.13, 0.8, 0.11).tone({ at: 0.24, dur: 0.45, f0: 311, f1: 147, bend: 0.8, wave: 'tri', vol: 0.6, a: 0.01, d: 0.22, vib: 0.06, rate: 8 }).done(0.2),
   back: () => tune(clip(0.85, 17).bubble(0, 240, 620, 0.12, 0.8), 'bar', '- C5 G5 C6', 0.075, 0.8, 0.12).done(0.18),
 
   // ---- the round
