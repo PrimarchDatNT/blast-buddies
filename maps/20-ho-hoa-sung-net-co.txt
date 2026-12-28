@@ -1,4 +1,4 @@
-name: Hồ Hoa Súng · Nét Cọ
+name: Hồ Hoa Súng · Đồ Chơi
 mode: battle
 theme: lake-brush
 crates: 72

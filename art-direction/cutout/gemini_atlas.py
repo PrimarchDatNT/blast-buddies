@@ -209,11 +209,13 @@ def bombs() -> None:
     pack("bombs", [fit(cut(ART / "bombs" / "gemini-bombs.webp", n, 3, 2), 128, True) for n in range(6)], ((255, 40, 30), 0.6))
 
 
-def brush(theme: str, name: str) -> None:
-    """A theme's brush-painted set (arcane_paint.py), its cells ready to pack: the
-    sheet `name` (`<theme>-brush`, or Christmas Eve's own)."""
-    sheet = Image.open(ART / "arcane" / f"{theme}.webp").convert("RGBA")
-    pack(name, [sheet.crop((n * 160, 0, (n + 1) * 160, 160)) for n in range(9)], None)
+def toy(theme: str, name: str) -> None:
+    """A theme's toy set (toy_paint.py; arcane_paint.py's, once painted with the brush,
+    are still in art-direction/arcane/), its cells ready to pack: the sheet `name`
+    (`<theme>-brush`, or Christmas Eve's own). The second row is the first in other
+    colours."""
+    sheet = Image.open(ART / "toy" / f"{theme}.webp").convert("RGBA")
+    pack(name, [sheet.crop((n * 160, v * 160, (n + 1) * 160, (v + 1) * 160)) for v in (0, 1) for n in range(9)], None, 9)
 
 
 def tiles(theme: str, body: float = 0.8, spill: float = 0, lone: tuple[int, ...] = (), extra: tuple[int, ...] = ()) -> None:
@@ -249,9 +251,9 @@ if __name__ == "__main__":
               # klein-meadow.webp only: no Gemini picture of the meadow
               "meadow": partial(tiles, "meadow", 0.7, 0.1), "frost": partial(tiles, "frost", 0.7, 0.1),
               "workshop": partial(tiles, "workshop", 0.7, 0.1), "lava": partial(tiles, "lava", 0.7, 0.1),
-              # arcane_paint.py's only: never drawn by Gemini or klein
-              "christmas": partial(brush, "christmas", "christmas")}
-    # the brush-painted sets, each on maps of its own
-    sheets |= {f"{t}-brush": partial(brush, t, f"{t}-brush") for t in ("meadow", "frost", "workshop", "lava", "jungle", "lake", "desert")}
+              # toy_paint.py's only: never drawn by Gemini or klein
+              "christmas": partial(toy, "christmas", "christmas")}
+    # the toy sets, each on maps of its own
+    sheets |= {f"{t}-brush": partial(toy, t, f"{t}-brush") for t in ("meadow", "frost", "workshop", "lava", "jungle", "lake", "desert")}
     for name in sys.argv[1:] or sheets:
         sheets[name]()

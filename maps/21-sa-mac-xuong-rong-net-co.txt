@@ -1,4 +1,4 @@
-name: Sa Mạc Xương Rồng · Nét Cọ
+name: Sa Mạc Xương Rồng · Đồ Chơi
 mode: battle
 theme: desert-brush
 crates: 72

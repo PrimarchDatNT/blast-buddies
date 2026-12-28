@@ -53,8 +53,8 @@ const FEET: f64 = 2.0;
 /// Outline width of the scenery.
 const LW: f64 = 2.6;
 const SHADOW: &str = "rgba(42,37,33,0.2)";
-/// The blocks' shadows, violet like the shade painted on them.
-const BLOCK_SHADOW: &str = "rgba(24,18,58,0.4)";
+/// The toy blocks' shadows.
+const TOY_SHADOW: &str = "rgba(30,24,60,0.26)";
 /// How far below the cell's centre a bomb rests, so it sits in its cell.
 const BOMB_DROP: f64 = 4.0;
 
@@ -277,6 +277,9 @@ fn lanterns(tiles: &[Tile]) -> Vec<usize> {
 }
 
 fn draw_block_shadows(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile]) {
+    if toy(kind) {
+        return draw_toy_shadows(ctx, kind, tiles);
+    }
     ctx.begin_path();
     for (c, tile) in tiles.iter().enumerate() {
         let (tx, ty) = cell_grid(c);
@@ -289,7 +292,30 @@ fn draw_block_shadows(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile
         };
         add_block_shadow(ctx, tx as f64 + 1.0 - m, ty as f64 + m, ty as f64 + 1.0 - m, reach);
     }
-    ctx.set_fill_style_str(if brush(kind) { BLOCK_SHADOW } else { SHADOW });
+    ctx.set_fill_style_str(SHADOW);
+    ctx.fill();
+}
+
+/// The shadows of the toy sets' blocks, which are round things as often as boxes:
+/// a rounded patch under each, out to its right and a little below it.
+fn draw_toy_shadows(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile]) {
+    ctx.begin_path();
+    for (c, tile) in tiles.iter().enumerate() {
+        if *tile == Tile::Floor || *tile == Tile::Wall && base(kind) == LAKE {
+            continue;
+        }
+        let (tx, ty) = cell_grid(c);
+        let (l, t) = (OX + (tx as f64 + 0.1) * T, OY + (ty as f64 + 0.22) * T);
+        // not over the edge of the board
+        let (r, b) = ((l + 1.05 * T).min(OX + W as f64 * T), (t + 0.86 * T).min(OY + H as f64 * T));
+        let round = 0.24 * T;
+        ctx.move_to(l + round, t);
+        for (x1, y1, x2, y2) in [(r, t, r, b), (r, b, l, b), (l, b, l, t), (l, t, r, t)] {
+            let _ = ctx.arc_to(x1, y1, x2, y2, round);
+        }
+        ctx.close_path();
+    }
+    ctx.set_fill_style_str(TOY_SHADOW);
     ctx.fill();
 }
 
@@ -463,7 +489,7 @@ impl Fx {
 struct Theme {
     /// Checkerboard floor colours.
     floor: [&'static str; 2],
-    /// Light and dark of the brush strokes on the floor (`draw_strokes`).
+    /// Light and dark of what is drawn on a toy set's floor (`draw_toy_floor`).
     strokes: [&'static str; 2],
     seam: &'static str,
     /// The front of the slab.
@@ -478,8 +504,8 @@ struct Theme {
 
 /// In the order of `THEMES` in crates/sim/build.rs: meadow, frost, workshop,
 /// lava, jungle, lake, desert, christmas. The first seven are the sets the maps
-/// were made with (only the brush sets draw `strokes`); Christmas Eve is
-/// painted with the brush only.
+/// were made with (only the toy sets draw `strokes`); Christmas Eve has a toy
+/// set only.
 const THEMES: [Theme; 8] = [
     Theme {
         floor: ["#c0ea8c", "#b1e077"],
@@ -559,127 +585,124 @@ const THEMES: [Theme; 8] = [
     },
     // snow at dusk, violet where the frost's ice is pale blue
     Theme {
-        floor: ["#8f93c6", "#8287bd"],
-        strokes: ["#f0e4f0", "#4c4a94"],
-        seam: "#5c5fa0",
-        side: "#3a3878",
+        floor: ["#b9c4f6", "#acb8f0"],
+        strokes: ["#ffffff", "#7a86d4"],
+        seam: "#8f9ce2",
+        side: "#5a62b8",
         wall: ["#6fb054", "#2f7d45", "#17523f"],
-        // gingerbread, Santa's red and the fur on it
-        crate_: ["#b8662c", "#c8323c", "#fff4e4"],
+        // gingerbread, a present's red and the icing
+        crate_: ["#c07a3e", "#f8413c", "#fff4e4"],
         trim: "#ffc648",
         decor: "#ffffff",
     },
 ];
 
-/// The brush-painted sets of the first seven themes (art-direction/cutout/arcane_paint.py),
-/// themes BRUSH + 0 to BRUSH + 6: their own floors, strokes on them, violet shade.
-const BRUSH_THEMES: [Theme; 7] = [
+/// The toy sets of the first seven themes (art-direction/cutout/toy_paint.py), themes
+/// BRUSH + 0 to BRUSH + 6: bright floors of their own, and the colours of their crates.
+const TOY_THEMES: [Theme; 7] = [
     Theme {
-        floor: ["#a3b85a", "#93ad55"],
-        strokes: ["#ecdf8a", "#4f8a62"],
-        seam: "#64853f",
-        side: "#6e4a3a",
+        floor: ["#94de4c", "#86d440"],
+        strokes: ["#d2f98c", "#3f9e2c"],
+        seam: "#6cbc34",
+        side: "#a8703c",
         wall: ["#8ed74b", "#5fa637", "#418624"],
-        crate_: ["#e0a040", "#b5672f", "#5a2a3a"],
+        crate_: ["#f0a83c", "#f8413c", "#fff0d2"],
         trim: "#8e571c",
         decor: "#53982d",
     },
     Theme {
-        floor: ["#a9c4e2", "#98b6da"],
-        strokes: ["#fbfaf0", "#6f86c8"],
-        seam: "#6c86bc",
-        side: "#4a64a8",
+        floor: ["#abe8ff", "#9ae0fc"],
+        strokes: ["#ffffff", "#58b2ea"],
+        seam: "#74c8f0",
+        side: "#3f8fd8",
         wall: ["#a1ccff", "#5da4f6", "#3780e0"],
-        crate_: ["#c42a48", "#1f8a6c", "#e0a02c"],
+        crate_: ["#ff9526", "#d98a45", "#eef8ff"],
         trim: "#ee1f10",
         decor: "#ffffff",
     },
-    // slate paving, blue iron pillars framed in brass, steel cabinets, wooden crates
-    // and red boxes: the shards of a crate are of both
     Theme {
-        floor: ["#6f7f92", "#667488"],
-        strokes: ["#b9c9c4", "#4a4a78"],
-        seam: "#3f4663",
-        side: "#2f3450",
+        floor: ["#c6cddb", "#b9c1d1"],
+        strokes: ["#f2f5fb", "#7f8aa6"],
+        seam: "#98a3ba",
+        side: "#5f7096",
         wall: ["#45464b", "#2c2d31", "#1c1d20"],
-        crate_: ["#b5672f", "#d0503a", "#5a2a3a"],
+        crate_: ["#ffc62e", "#f8413c", "#7a4208"],
         trim: "#f3d9a4",
         decor: "#8f9396",
     },
     Theme {
-        floor: ["#8f7080", "#836676"],
-        strokes: ["#e0a890", "#4c3560"],
-        seam: "#54384f",
-        side: "#4a2438",
+        floor: ["#d99a80", "#cf8d73"],
+        strokes: ["#f8c8ac", "#94523f"],
+        seam: "#b0705a",
+        side: "#6e3a4a",
         wall: ["#7c759e", "#534e75", "#373356"],
-        crate_: ["#ff9a2c", "#c87440", "#6a2a48"],
+        crate_: ["#d98a45", "#25c6bd", "#ffd02a"],
         trim: "#563321",
         decor: "#e63f0e",
     },
     Theme {
-        floor: ["#7a9a5a", "#6d8f56"],
-        strokes: ["#d8d488", "#2f6458"],
-        seam: "#466848",
-        side: "#4a4238",
+        floor: ["#6fca50", "#62be46"],
+        strokes: ["#b4f07c", "#2c8a38"],
+        seam: "#48a03a",
+        side: "#8a5a30",
         wall: ["#a9b39a", "#7c886f", "#4f5b46"],
-        crate_: ["#d09a34", "#b5672f", "#74402c"],
+        crate_: ["#86d92e", "#f0a83c", "#b4bccb"],
         trim: "#7a4a1c",
         decor: "#3f7d2f",
     },
-    // a raft of bamboo poles on a lake: the slab's front is water, and the walls
-    // are holes in the raft down to it, emerald from light to deep
+    // a raft on a lake, like the lake's own: green bamboo, with lanterns lit on it
     Theme {
-        // the deep green of a jungle lagoon at night
-        floor: ["#3c4a3e", "#35433c"],
-        strokes: ["#8f9a62", "#1c3440"],
-        seam: "#1e2a2a",
+        floor: ["#5d6f42", "#55663c"],
+        strokes: ["#a8b872", "#2a3f34"],
+        seam: "#33442c",
         side: "#168f77",
         wall: ["#a4f6de", "#52d8b8", "#1ca58c"],
-        // white paper, warm light and dark wood: the shards of a lantern or a crate
-        crate_: ["#f6f1e2", "#f2c98a", "#5a3a22"],
+        crate_: ["#fff0b8", "#f8413c", "#25c6bd"],
         trim: "#6e4519",
         decor: "#7a6038",
     },
     Theme {
-        floor: ["#dcb87a", "#d3ad72"],
-        strokes: ["#ffecb0", "#a8686a"],
-        seam: "#a87a56",
-        side: "#8a4f46",
+        floor: ["#fcdc94", "#f6d286"],
+        strokes: ["#fff4c4", "#cf9650"],
+        seam: "#e2b466",
+        side: "#b87a40",
         wall: ["#d99a62", "#b4713f", "#86502c"],
-        crate_: ["#c89a5c", "#c23a3a", "#1f9aa0"],
+        crate_: ["#d98a45", "#e07a45", "#25c6bd"],
         trim: "#f3d9a4",
-        decor: "#b3925a",
+        decor: "#d9a45c",
     },
 ];
 const MEADOW: usize = bb_sim::maps::MEADOW as usize;
 const FROST: usize = bb_sim::maps::FROST as usize;
+const WORKSHOP: usize = bb_sim::maps::WORKSHOP as usize;
 const LAVA: usize = bb_sim::maps::LAVA as usize;
 const JUNGLE: usize = bb_sim::maps::JUNGLE as usize;
 const LAKE: usize = bb_sim::maps::LAKE as usize;
 const DESERT: usize = bb_sim::maps::DESERT as usize;
 const CHRISTMAS: usize = bb_sim::maps::CHRISTMAS as usize;
-/// A theme's brush-painted set is the theme plus BRUSH.
+/// A theme's toy set is the theme plus BRUSH (they were painted with a brush once,
+/// and the maps' files still name them `<theme>-brush`).
 const BRUSH: usize = bb_sim::maps::BRUSH as usize;
 
-/// The theme whose rules, floor and layout `kind` has: itself, or for a brush
-/// set the theme it is painted from.
+/// The theme whose rules and layout `kind` has: itself, or for a toy set the
+/// theme it is of.
 fn base(kind: usize) -> usize {
     if kind >= BRUSH { kind - BRUSH } else { kind }
 }
 
-/// Whether `kind` is painted with the brush: a brush set, or Christmas Eve.
-fn brush(kind: usize) -> bool {
+/// Whether `kind` is a toy set: one of the seven, or Christmas Eve.
+fn toy(kind: usize) -> bool {
     kind >= BRUSH || kind == CHRISTMAS
 }
 
 fn theme(kind: usize) -> &'static Theme {
-    if kind >= BRUSH { &BRUSH_THEMES[kind - BRUSH] } else { &THEMES[kind] }
+    if kind >= BRUSH { &TOY_THEMES[kind - BRUSH] } else { &THEMES[kind] }
 }
 
 /// The kind of a game's `theme`, the meadow for one this client does not know.
 fn theme_kind(theme: u8) -> usize {
     let kind = theme as usize;
-    if kind < BRUSH + BRUSH_THEMES.len() { kind } else { MEADOW }
+    if kind < BRUSH + TOY_THEMES.len() { kind } else { MEADOW }
 }
 
 /// The generated blocks and floor things of a theme: every theme has them now.
@@ -688,8 +711,8 @@ fn theme_kind(theme: u8) -> usize {
 fn tile_sheet(kind: usize) -> Option<Sheet> {
     use Sheet::*;
     const CLASSIC: [Sheet; 8] = [Meadow, Frost, Workshop, Lava, Jungle, Lake, Desert, Christmas];
-    const BRUSHED: [Sheet; 7] = [MeadowBrush, FrostBrush, WorkshopBrush, LavaBrush, JungleBrush, LakeBrush, DesertBrush];
-    if kind >= BRUSH { BRUSHED.get(kind - BRUSH).copied() } else { CLASSIC.get(kind).copied() }
+    const TOYS: [Sheet; 7] = [MeadowBrush, FrostBrush, WorkshopBrush, LavaBrush, JungleBrush, LakeBrush, DesertBrush];
+    if kind >= BRUSH { TOYS.get(kind - BRUSH).copied() } else { CLASSIC.get(kind).copied() }
 }
 
 /// `tile_sheet`, once it has loaded.
@@ -697,6 +720,9 @@ fn art(kind: usize) -> Option<Sheet> {
     tile_sheet(kind).filter(|&s| sprites::loaded(s))
 }
 
+/// Cells in a row of a tile sheet. A toy set has a second row: the same things in
+/// other colours, half of the blocks each (`look`).
+const ART_ROW: usize = 9;
 const ART_CRATES: usize = 3;
 const ART_FLOOR: usize = 5;
 
@@ -716,6 +742,11 @@ fn floor_things(kind: usize) -> &'static [usize] {
         LAVA => &[1, 2],
         _ => &[0, 1, 2, 3],
     }
+}
+
+/// The cell of a tile sheet that block `n` on cell `c` is drawn from.
+pub(crate) fn look(sheet: Sheet, n: usize, c: usize) -> usize {
+    sprites::or_below(sheet, n, ART_ROW, cell_hash(c, 83) & 8 != 0)
 }
 
 /// A generated block over cells x0..x1 × y0..y1, `h` tall, like `block`.
@@ -806,6 +837,9 @@ thread_local! {
     static ITEM_ART: RefCell<Option<HtmlImageElement>> = const { RefCell::new(None) };
 }
 
+/// How large a power-up on the floor is drawn, in game px.
+const ITEM_SIZE: f64 = 44.0;
+
 /// Switches the power-up icons from vectors to the generated art in `img`.
 pub fn set_item_art(img: HtmlImageElement) {
     ITEM_ART.with(|a| *a.borrow_mut() = Some(img));
@@ -854,15 +888,21 @@ fn rainbow_glyph(ctx: &CanvasRenderingContext2d, x: f64, y: f64, s: f64) {
     }
 }
 
-/// The picture of a power-up within radius `s` (badges and the HUD).
+/// The painted icon of a power-up, `side` px large. False if it has not loaded.
+fn item_icon(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, side: f64) -> bool {
+    let Some(img) = ITEM_ART.with(|a| a.borrow().clone()) else { return false };
+    let (sx, sy) = item_art::cell(item as usize);
+    heroes::smooth(ctx, "high");
+    let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+        &img, sx, sy, item_art::CELL, item_art::CELL, x - side / 2.0, y - side / 2.0, side, side,
+    );
+    true
+}
+
+/// The picture of a power-up within radius `s`, on the HUD and on the badges that
+/// stand in for missing art.
 fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, s: f64) {
-    if let Some(img) = ITEM_ART.with(|a| a.borrow().clone()) {
-        let (sx, sy) = item_art::cell(item as usize);
-        let side = s * 2.4;
-        heroes::smooth(ctx, "high");
-        let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
-            &img, sx, sy, item_art::CELL, item_art::CELL, x - side / 2.0, y - side / 2.0, side, side,
-        );
+    if item_icon(ctx, item, x, y, s * 2.7) {
         return;
     }
     match item {
@@ -1073,7 +1113,14 @@ fn draw_streaks(ctx: &CanvasRenderingContext2d, x: f64, y: f64, d: Dir, time: f6
     }
 }
 
-/// A power-up badge with a hard ink shadow.
+/// A power-up on the floor: its icon alone, nearly as large as the cell.
+fn draw_item(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64) {
+    if !item_icon(ctx, item, x, y, ITEM_SIZE) {
+        draw_badge(ctx, item, x, y, 15.0);
+    }
+}
+
+/// A power-up's vector icon on a badge with a hard ink shadow, for want of the art.
 fn draw_badge(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, r: f64) {
     circle(ctx, x, y + 2.5, r);
     ctx.set_fill_style_str(INK);
@@ -1152,14 +1199,15 @@ fn draw_board(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
     ctx.set_fill_style_str(th.floor[1]);
     ctx.fill();
 
-    if brush(kind) {
-        draw_strokes(ctx, th, kind);
+    if toy(kind) {
+        draw_toy_floor(ctx, th, kind);
     }
     match base(kind) {
         LAKE => draw_raft(ctx, th),
         DESERT => draw_sand(ctx, th),
-        // the brush sets' seams are drawn heavier, like their blocks' outlines
-        _ => draw_seams(ctx, th, if brush(kind) { 1.8 } else { 1.0 }),
+        // two greens are enough to tell the cells of a toy meadow apart
+        MEADOW | JUNGLE if toy(kind) => {}
+        _ => draw_seams(ctx, th),
     }
     draw_decor(ctx, th, kind);
 
@@ -1170,36 +1218,80 @@ fn draw_board(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
     ctx.stroke();
 }
 
-/// The floor as painted as the blocks on it (art-direction/cutout/arcane_paint.py):
-/// each cell a shade of its own, a few broad slanting strokes on it, and light
-/// caught along its far edge. Faint, so that heroes, bombs and the red of a coming
-/// blast stand out. Drawn once, with the ground.
-fn draw_strokes(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
+/// What makes a toy set's floor: a few small, faint marks in some cells, blades in
+/// grass, glints in ice, screws in iron, cracks in rock, sparkles in snow. Heroes,
+/// bombs and the red of a coming blast must stand out on it. Drawn once, with the
+/// ground.
+fn draw_toy_floor(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
+    let [light, dark] = th.strokes;
+    ctx.set_line_cap("round");
     for c in 0..CELLS {
         let (tx, ty) = cell_grid(c);
         let (x0, y0) = pos(tx as f64, ty as f64);
-        let r = cell_hash(c, 97);
-        ctx.set_global_alpha(((r >> 1) % 20) as f64 / 100.0);
-        rect(ctx, th.strokes[(r & 1) as usize], x0, y0, T, T);
-        for k in 0..5 {
-            let r = cell_hash(c * 5 + k, 101);
-            let x = x0 + (0.05 + ((r >> 1) % 52) as f64 / 100.0) * T;
-            let y = y0 + (0.14 + ((r >> 8) % 78) as f64 / 100.0) * T;
-            let long = (0.2 + ((r >> 15) % 18) as f64 / 100.0) * T;
-            ctx.set_global_alpha(0.08 + ((r >> 20) % 14) as f64 / 100.0);
-            line(ctx, (x, y), (x + long, y - long * 0.22), 2.0 + ((r >> 25) % 4) as f64, th.strokes[(r & 1) as usize]);
+        for k in 0..3 {
+            let r = cell_hash(c * 3 + k, 101);
+            let x = x0 + (0.14 + ((r >> 1) % 70) as f64 / 100.0) * T;
+            let y = y0 + (0.18 + ((r >> 8) % 68) as f64 / 100.0) * T;
+            match base(kind) {
+                MEADOW | JUNGLE => {
+                    ctx.set_global_alpha(0.3);
+                    line(ctx, (x, y), (x - 2.0, y - 4.5), 1.6, dark);
+                    line(ctx, (x + 1.0, y), (x + 3.0, y - 4.0), 1.6, dark);
+                    ctx.set_global_alpha(0.55);
+                    line(ctx, (x + 8.0, y + 3.0), (x + 9.5, y + 0.5), 1.6, light);
+                }
+                FROST if k == 0 => {
+                    let long = 7.0 + ((r >> 15) % 7) as f64;
+                    ctx.set_global_alpha(0.6);
+                    line(ctx, (x, y), (x + long, y - long), 2.6, light);
+                    line(ctx, (x + 6.0, y + 1.0), (x + 6.0 + long * 0.5, y + 1.0 - long * 0.5), 1.6, light);
+                }
+                FROST if k == 1 && r.is_multiple_of(3) => {
+                    ctx.set_global_alpha(0.4);
+                    line(ctx, (x, y), (x + 6.0, y + 3.0), 1.2, dark);
+                    line(ctx, (x + 6.0, y + 3.0), (x + 9.0, y + 9.0), 1.2, dark);
+                    line(ctx, (x + 6.0, y + 3.0), (x + 12.0, y), 1.2, dark);
+                }
+                LAVA if k == 0 && r.is_multiple_of(2) => {
+                    ctx.set_global_alpha(0.4);
+                    line(ctx, (x, y), (x + 5.0, y + 3.0), 1.6, dark);
+                    line(ctx, (x + 5.0, y + 3.0), (x + 11.0, y + 1.0), 1.6, dark);
+                }
+                LAVA | DESERT => {
+                    ctx.set_global_alpha(0.5);
+                    blob(ctx, if k == 1 { dark } else { light }, x, y, 1.5, 1.2);
+                }
+                CHRISTMAS if k == 0 && r.is_multiple_of(3) => {
+                    ctx.set_global_alpha(0.75);
+                    star(ctx, x, y, 3.4, 4, light, 0.0);
+                }
+                CHRISTMAS => {
+                    ctx.set_global_alpha(0.6);
+                    blob(ctx, light, x, y, 1.7, 1.4);
+                }
+                _ => {}
+            }
         }
-        // the lake's floor is poles, not slabs, and the desert's is loose sand
-        if base(kind) != LAKE && base(kind) != DESERT {
+        if !matches!(base(kind), FROST | LAKE | DESERT | MEADOW | JUNGLE) {
+            // slabs: light along their far edges
+            ctx.set_global_alpha(0.5);
+            line(ctx, (x0 + 3.0, y0 + 2.2), (x0 + T - 3.0, y0 + 2.2), 1.4, light);
+            line(ctx, (x0 + 2.2, y0 + 3.0), (x0 + 2.2, y0 + T - 3.0), 1.4, light);
+        }
+        if kind == BRUSH + WORKSHOP && (tx + ty) % 2 == 0 {
             ctx.set_global_alpha(0.45);
-            line(ctx, (x0 + 2.0, y0 + 2.0), (x0 + (0.3 + ((r >> 8) % 50) as f64 / 100.0) * T, y0 + 2.0), 1.0, th.strokes[0]);
+            for (dx, dy) in [(7.0, 7.0), (T - 7.0, 7.0), (7.0, T - 7.0), (T - 7.0, T - 7.0)] {
+                blob(ctx, dark, x0 + dx, y0 + dy, 1.9, 1.9);
+                blob(ctx, light, x0 + dx - 0.5, y0 + dy - 0.6, 0.8, 0.7);
+            }
         }
     }
     ctx.set_global_alpha(1.0);
+    ctx.set_line_cap("butt");
 }
 
 /// The lines between floor cells.
-fn draw_seams(ctx: &CanvasRenderingContext2d, th: &Theme, width: f64) {
+fn draw_seams(ctx: &CanvasRenderingContext2d, th: &Theme) {
     let (w, h) = (W as f64 * T, H as f64 * T);
     ctx.begin_path();
     for k in 1..W {
@@ -1213,7 +1305,7 @@ fn draw_seams(ctx: &CanvasRenderingContext2d, th: &Theme, width: f64) {
         ctx.line_to(OX + w, y);
     }
     ctx.set_stroke_style_str(th.seam);
-    ctx.set_line_width(width);
+    ctx.set_line_width(1.0);
     ctx.stroke();
 }
 
@@ -1537,7 +1629,7 @@ fn draw_wall(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize, c: usize) 
     let (x1, y1) = (tx as f64 + 0.98, ty as f64 + 0.98);
     let r = cell_hash(c, 11);
     if let Some(sheet) = art(kind) {
-        return art_block(ctx, sheet, wall_art(c), (x0, y0, x1, y1), WALL_H);
+        return art_block(ctx, sheet, look(sheet, wall_art(c), c), (x0, y0, x1, y1), WALL_H);
     }
     block(ctx, (x0, y0, x1, y1), 0.0, WALL_H, [th.wall[0], th.wall[1]]);
     let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
@@ -1650,7 +1742,7 @@ fn draw_crate(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize, c: usize,
     }
     if let Some(sheet) = art(kind) {
         let n = if base(kind) == LAKE { lake_crate(c) } else { ART_CRATES + cell_hash(c, 7) as usize % 2 };
-        return art_block(ctx, sheet, n, (x0, y0, x1, y1), h);
+        return art_block(ctx, sheet, look(sheet, n, c), (x0, y0, x1, y1), h);
     }
     block(ctx, (x0, y0, x1, y1), 0.0, h, [th.crate_[0], th.crate_[1]]);
     let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
@@ -2731,7 +2823,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     begin(ctx, zoom);
     if base(kind) == LAKE {
         let below_lanterns: Vec<usize> = lanterns(&st.tiles).into_iter().map(|c| c + W as usize).filter(|&c| c < CELLS && st.tiles[c] == Tile::Wall).collect();
-        ambient::water(ctx, &st.tiles, art(LAKE), &below_lanterns, v.time, |ctx| mirror_players(ctx, v, fx));
+        ambient::water(ctx, &st.tiles, art(kind), &below_lanterns, v.time, |ctx| mirror_players(ctx, v, fx));
     }
 
     for b in &st.bombs {
@@ -2744,7 +2836,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
         if item.is_some() {
             let (gx, gy) = cell_center(c);
             let (x, y) = pos(gx, gy);
-            shadow(ctx, x, y + 4.0, 9.0, 4.0);
+            shadow(ctx, x, y + 14.0, 14.0, 5.0);
         }
     }
     for (i, p) in st.players.iter().enumerate() {
@@ -2823,8 +2915,9 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
                 if let Some(item) = st.items[c] {
                     let (gx, gy) = cell_center(c);
                     let bob = (v.time / 260.0 + c as f64 * 0.7).sin() * 2.0;
-                    let (x, y) = pos3(gx, gy, 8.0 + bob);
-                    draw_badge(ctx, item, x, y, 15.0);
+                    // high enough that a block in the row below does not hide its foot
+                    let (x, y) = pos3(gx, gy, 14.0 + bob);
+                    draw_item(ctx, item, x, y);
                 }
             }
             Obj::Spike(c, age) => {
@@ -3530,9 +3623,11 @@ fn draw_hud(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
             let has: Vec<Item> = has.iter().filter(|h| h.1).map(|h| h.0).collect();
             for (k, item) in has.iter().rev().enumerate() {
                 let hx = x + w - 11.0 - k as f64 * 15.0;
-                circle(ctx, hx, y + 13.0, 7.0);
-                inked(ctx, item_fill(*item), 1.3);
-                item_glyph(ctx, *item, hx, y + 13.0, 4.6);
+                if !item_icon(ctx, *item, hx, y + 13.0, 16.0) {
+                    circle(ctx, hx, y + 13.0, 7.0);
+                    inked(ctx, item_fill(*item), 1.3);
+                    item_glyph(ctx, *item, hx, y + 13.0, 4.6);
+                }
             }
             let name = v.names.get(i).map(String::as_str).unwrap_or("?");
             // a long name gets smaller letters (0.6 em wide each), then is cut
@@ -3540,7 +3635,10 @@ fn draw_hud(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
             let size = (left / (name.chars().count() as f64 * 0.6)).clamp(8.5, 11.0);
             let max = (left / (size * 0.6) + 0.01).max(3.0) as usize;
             dot(ctx, sx + 4.0, y + 13.0, 3.5, player_color(st, i, teams));
-            ink_text(ctx, &short_name(name, max), (sx + 11.0, y + 13.5), size, 800, INK, "left");
+            // no room for three letters beside a full set of power-ups
+            if left >= 15.0 {
+                ink_text(ctx, &short_name(name, max), (sx + 11.0, y + 13.5), size, 800, INK, "left");
+            }
             let fit = ((room + 4.0) / 29.0).floor().min(4.0) as usize;
             for (k, (item, value)) in stats.iter().take(fit).enumerate() {
                 let ix = sx + k as f64 * 29.0;
@@ -4119,21 +4217,21 @@ mod tests {
         assert_eq!(raid_shake(&st, peak), (0.0, 0.0));
     }
 
-    /// Every theme and every brush set has a sheet of its own; a brush set
-    /// keeps its theme's rules and is drawn with the brush on a floor of its
-    /// own, and the sets the maps were made with are not brushed.
+    /// Every theme and every toy set has a sheet of its own; a toy set keeps its
+    /// theme's rules on a floor of its own, and the sets the maps were made with
+    /// are not toys.
     #[test]
-    fn brush_sets_have_their_own_sheets_and_floors() {
-        let sheets: Vec<usize> = (0..BRUSH + BRUSH_THEMES.len()).map(|k| tile_sheet(k).expect("a sheet") as usize).collect();
+    fn toy_sets_have_their_own_sheets_and_floors() {
+        let sheets: Vec<usize> = (0..BRUSH + TOY_THEMES.len()).map(|k| tile_sheet(k).expect("a sheet") as usize).collect();
         for (k, s) in sheets.iter().enumerate() {
             assert!(!sheets[..k].contains(s), "kind {k} shares a sheet");
         }
-        for k in 0..BRUSH_THEMES.len() {
+        for k in 0..TOY_THEMES.len() {
             assert_eq!(base(BRUSH + k), k);
-            assert!(brush(BRUSH + k) && !brush(k));
+            assert!(toy(BRUSH + k) && !toy(k));
             assert_ne!(theme(BRUSH + k).floor, theme(k).floor);
         }
-        assert!(brush(CHRISTMAS));
+        assert!(toy(CHRISTMAS));
         for m in bb_sim::maps::MAPS.iter() {
             assert_eq!(theme_kind(m.theme), m.theme as usize, "{} has a theme this client draws", m.name);
         }

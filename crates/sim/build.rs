@@ -7,8 +7,8 @@ use std::{env, fs};
 /// The board, as in src/lib.rs.
 const W: usize = 23;
 const H: usize = 15;
-/// In the order of `THEMES` in the client's render.rs, then the brush-painted sets
-/// of the first seven (`BRUSH_THEMES`), from `maps::BRUSH` on.
+/// In the order of `THEMES` in the client's render.rs, then the toy sets
+/// of the first seven (`TOY_THEMES`), from `maps::BRUSH` on.
 const THEMES: [&str; 15] = [
     "meadow",
     "frost",

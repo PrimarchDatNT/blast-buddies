@@ -1,4 +1,4 @@
-name: Đồng Cỏ Nắng · Nét Cọ
+name: Đồng Cỏ Nắng · Đồ Chơi
 mode: battle
 theme: meadow-brush
 crates: 72

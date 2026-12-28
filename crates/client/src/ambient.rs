@@ -18,7 +18,7 @@ use bb_sim::{H, Tile, W};
 use wasm_bindgen::JsCast;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 
-use crate::render::{GAME_H, GAME_W, HUD, OX, OY, T, cell_hash};
+use crate::render::{GAME_H, GAME_W, HUD, OX, OY, T, cell_hash, look};
 use crate::sprites::{self, Sheet};
 use crate::style::oval;
 
@@ -66,7 +66,7 @@ pub fn water(ctx: &CanvasRenderingContext2d, tiles: &[Tile], lilies: Option<Shee
             let edge = c < W as usize || tiles[c - W as usize] != Tile::Wall;
             let (side, down) = if edge { (T * 0.6, 0.76) } else { (T * 0.78, 0.56) };
             let (lx, ly) = (x + T * 0.5 + (r >> 4) as f64 % 9.0 - 4.0, y + T * down + (r >> 9) as f64 % 5.0 - 2.0);
-            sprites::draw(ctx, sheet, (r >> 2) as usize % 3, false, (lx - side / 2.0, ly - side / 2.0, side, side));
+            sprites::draw(ctx, sheet, look(sheet, (r >> 2) as usize % 3, c), false, (lx - side / 2.0, ly - side / 2.0, side, side));
         }
     }
 }

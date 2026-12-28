@@ -1139,7 +1139,7 @@ fn bots_step_out_of_lightning_and_jets() {
     }
 }
 
-/// A brush-painted map is its theme's map in other paint: the same rows, mode
+/// A toy map is its theme's map in other blocks: the same rows, mode
 /// and crates, and the same boss.
 #[test]
 fn brush_maps_play_like_their_themes_maps() {

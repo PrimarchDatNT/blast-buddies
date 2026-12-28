@@ -1,4 +1,4 @@
-name: Hồ Băng · Nét Cọ
+name: Hồ Băng · Đồ Chơi
 mode: battle
 theme: frost-brush
 crates: 72

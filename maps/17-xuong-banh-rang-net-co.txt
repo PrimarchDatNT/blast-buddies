@@ -1,4 +1,4 @@
-name: Xưởng Bánh Răng · Nét Cọ
+name: Xưởng Bánh Răng · Đồ Chơi
 mode: battle
 theme: workshop-brush
 crates: 72

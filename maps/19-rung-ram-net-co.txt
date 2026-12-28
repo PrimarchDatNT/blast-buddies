@@ -1,4 +1,4 @@
-name: Rừng Rậm · Nét Cọ
+name: Rừng Rậm · Đồ Chơi
 mode: battle
 theme: jungle-brush
 crates: 72

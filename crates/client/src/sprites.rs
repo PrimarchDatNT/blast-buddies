@@ -38,7 +38,7 @@ pub enum Sheet {
     Workshop,
     Lava,
     Christmas,
-    /// The brush-painted sets of the first seven themes, in their order.
+    /// The toy sets of the first seven themes, in their order.
     MeadowBrush,
     FrostBrush,
     WorkshopBrush,
@@ -105,6 +105,12 @@ pub fn cell(sheet: Sheet, n: usize, tinted: bool) -> Option<(HtmlImageElement, f
     let side = SHEETS[sheet as usize].1;
     let (x, y) = place(n, tinted, side, (img.natural_width() as f64, img.natural_height() as f64))?;
     Some((img, x, y, side))
+}
+
+/// The cell below `n` when `other`, in a sheet of `across` cells a row that has such
+/// a row (a toy set's second look for each block), else `n` itself.
+pub fn or_below(sheet: Sheet, n: usize, across: usize, other: bool) -> usize {
+    if other && cell(sheet, n + across, false).is_some() { n + across } else { n }
 }
 
 /// Where cell `n` is on a sheet of size (w, h). A page can hold an older sheet

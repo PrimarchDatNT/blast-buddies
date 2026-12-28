@@ -1,4 +1,4 @@
-name: Hang Núi Lửa · Nét Cọ
+name: Hang Núi Lửa · Đồ Chơi
 mode: boss
 theme: lava-brush
 crates: 45

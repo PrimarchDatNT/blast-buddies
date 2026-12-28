@@ -26,12 +26,12 @@ pub const LAKE: u8 = 5;
 pub const DESERT: u8 = 6;
 /// Christmas Eve's.
 pub const CHRISTMAS: u8 = 7;
-/// A theme painted with the brush (art-direction/cutout/arcane_paint.py) instead
-/// of the set its maps were made with: the theme plus BRUSH. Christmas Eve has
-/// only that one.
+/// A theme in its toy set (art-direction/cutout/toy_paint.py) instead of the one
+/// its maps were made with: the theme plus BRUSH, once painted with a brush.
+/// Christmas Eve has only a toy set.
 pub const BRUSH: u8 = 8;
 
-/// The theme whose rules a map plays by: `theme`, or the one its brush set is of.
+/// The theme whose rules a map plays by: `theme`, or the one its toy set is of.
 pub fn base(theme: u8) -> u8 {
     if theme >= BRUSH { theme - BRUSH } else { theme }
 }

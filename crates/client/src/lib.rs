@@ -281,7 +281,7 @@ impl App {
 
     /// The theme (an index into the catalog's) whose tune belongs under what
     /// is on screen: that of the round until it is decided, else none. A theme's
-    /// brush set shares its tune.
+    /// toy set shares its tune.
     pub fn music(&self) -> Option<u8> {
         let st = match &self.mode {
             Mode::Idle => return None,
