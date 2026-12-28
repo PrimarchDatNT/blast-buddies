@@ -17,7 +17,7 @@
 <body>
 <h1>NGHE THỬ <span>ÂM THANH</span></h1>
 <label class="row">Âm lượng <input id="volume" type="range" min="0" max="100" value="70"></label>
-<div class="label">Nhạc nền theo chủ đề map (bấm lại để dừng)</div>
+<div class="label">Nhạc nền: sảnh và từng chủ đề map (bấm lại để dừng)</div>
 <div id="tunes" class="board"></div>
 <p><button id="chain">▶ Nghe nổ dây chuyền (5 quả)</button></p>
 <div id="all"></div>
@@ -39,7 +39,7 @@ const sfx = new Sfx();
 const volume = document.querySelector('#volume');
 volume.oninput = () => sfx.level(volume.value / 100);
 document.querySelector('#chain').onclick = () => { for (let k = 0; k < 5; k++) setTimeout(() => sfx.play('blast', 1, k * 0.25 - 0.5), k * 130); };
-const THEMES = { meadow: 'Đồng cỏ', frost: 'Hồ băng', workshop: 'Xưởng bánh răng', lava: 'Núi lửa', jungle: 'Rừng rậm', lake: 'Hồ hoa súng', desert: 'Sa mạc', christmas: 'Giáng sinh' };
+const THEMES = { lobby: 'Menu và sảnh chờ', meadow: 'Đồng cỏ', frost: 'Hồ băng', workshop: 'Xưởng bánh răng', lava: 'Núi lửa', jungle: 'Rừng rậm', lake: 'Hồ hoa súng', desert: 'Sa mạc', christmas: 'Giáng sinh' };
 let music = null;
 for (const [name, song] of Object.entries(SONGS)) {
   const b = document.createElement('button');

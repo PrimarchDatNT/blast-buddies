@@ -1,6 +1,6 @@
-// The music of the maps: one tune for each theme, written for this game and played by
+// The music: one tune for each theme of the maps and one for the lobby, written for this game and played by
 // instruments made in code (the `Clip` of sfx.js). Bright, quick and bouncy like the old
-// bomb arcades: 120 to 140 beats a minute, a fat bass, busy little drums off the beat.
+// bomb arcades: 120 to 140 beats a minute (the lobby takes it easy), a fat bass, busy little drums off the beat.
 //
 // A tune is text. In `lead`, bars stand between |, each of 8 eighths: a digit is a degree
 // of the scale (' an octave up, a comma an octave down, # sharp), 3/4 two sixteenths,
@@ -63,9 +63,19 @@ const DRUMS = {
   crash: () => clip(1.4, 35).noise({ dur: 1.35, f0: 5200, kind: 'high', vol: 1.2, a: 0.002, d: 0.35 }),
 };
 
-/** The tunes, by the name of the theme (crates/sim/build.rs). Each is A A B B: the
+/** The tunes, by the name of the theme (crates/sim/build.rs), and `lobby`. Each is A A B B: the
  *  second time through, `second` joins in a third below. */
 export const SONGS = {
+  // waiting for the others, in no hurry: clarinet, a strummed guitar, brushes
+  lobby: {
+    title: 'Chờ bạn vào phòng', bpm: 101, key: 57, scale: MAJOR, lead: ['clarinet', 0.4], second: ['marimba', 0.36], other: ['whistle', 0.44],
+    A: { chords: '1 6 2 5 1 6 4/5 1',
+      lead: "5 . 1'/2' 3' - 2' 1' . | 6 . 1' 3' - 1' 6 . | 4' . 4'/3' 2' - 6 2' . | 7 . 2' 5' - - . . | 5 . 1'/2' 3' - 2' 1' . | 3' . 1' 6 - 1' 3' . | 4' 3' 1' 6 7 . 2' . | 1' - - . 5 5/6 5 ." },
+    B: { chords: '4 5 3 6 2 5 1 5',
+      lead: "6 - 1' 4' - 3' 1' . | 2' - 7 5 - - . . | 5 - 7 3' - 2' 7 . | 1' - 6 3 - - . . | 2' . 2'/3' 4' . 3' 2' . | 5' . 4' 2' - 7 . . | 3' . 2' 1' . 5 1' . | 2' - - . 5 6 7 ." },
+    bass: ['bass', 0.88, '1 . . 5 8 . 5 .'], comp: ['pluck', 0.22, '..x..xx...x..xx.'], pad: 0.04,
+    drums: { kick: ['x.....x...x.....', 0.6], snare: ['....x..o....x...', 0.2], shaker: ['x.o.x.o.x.o.x.oo', 0.24], block: ['...o..o....o..o.', 0.13] },
+  },
   // a stroll in the sun: whistle and ukulele
   meadow: {
     title: 'Dạo đồng cỏ', bpm: 125, key: 67, scale: MAJOR, lead: ['whistle', 0.5], second: ['pluck', 0.3], other: ['marimba', 0.5],
@@ -306,7 +316,7 @@ export function mix(song) {
 }
 
 /** Plays the tune of a theme, round and round. It is made in a worker (tune.js), away
- *  from the game's frames, and only the last one is kept. */
+ *  from the game's frames, and the last two are kept: the lobby's and a map's. */
 export class Music {
   /** Plays into `out`, a node of the audio context `ctx`. */
   constructor(ctx, out) {
@@ -319,8 +329,10 @@ export class Music {
 
   /** A theme's tune as an audio buffer. */
   ready(name) {
-    if (!this.made[name]) this.made = { [name]: this.make(name) };
-    return this.made[name];
+    const tune = this.made[name] ?? this.make(name);
+    const before = Object.keys(this.made).find((n) => n !== name);
+    this.made = { [name]: tune, ...(before && { [before]: this.made[before] }) };
+    return tune;
   }
 
   async make(name) {
@@ -348,7 +360,7 @@ export class Music {
     try {
       buffer = await this.ready(name);
     } catch (e) {
-      this.made = {};
+      delete this.made[name];
       console.warn(`no music for ${name}`, e);
       return;
     }

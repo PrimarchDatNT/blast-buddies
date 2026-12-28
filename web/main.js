@@ -31,7 +31,7 @@ const sheet = (draw) => (scale = 2, time = performance.now()) => {
 };
 const sfx = new Sfx();
 for (const name of cat.sounds) if (!SOUNDS[name]) console.error(`sfx.js has no sound ${name}`);
-for (const name of cat.themes) if (!SONGS[name]) console.error(`music.js has no tune for ${name}`);
+for (const name of [...cat.themes, 'lobby']) if (!SONGS[name]) console.error(`music.js has no tune for ${name}`);
 window.blastBuddies = { app, sfx, heroSheet: sheet(heroSheet), monsterSheet: sheet(monsterSheet), planeSheet: sheet(planeSheet), setBlast, blastPreview: (map, style, scale = 2, time = performance.now(), age = 8) => {
   const c = document.createElement('canvas');
   blastPreview(c, map, style, scale, time, age);
@@ -168,14 +168,16 @@ function toggleMusic() {
   save();
   refreshSound();
 }
-// The tune of the round's map, from its countdown until it is decided. Asked
-// for on every frame: it plays on if nothing has changed.
+// The tune of the round's map, from its countdown until it is decided, and the
+// lobby's in the menu, the list of rooms and the room. Asked for on every
+// frame: it plays on if nothing has changed.
 let music = null;
 function playMusic() {
   if (!sfx.ctx) return;
   if (!music) window.blastBuddies.music = music = new Music(sfx.ctx, sfx.out);
-  const theme = prefs.music && !prefs.muted ? app.music() : undefined;
-  if (theme !== undefined) music.play(cat.themes[theme]);
+  const theme = app.music();
+  const name = theme !== undefined ? cat.themes[theme] : !app.in_game() && 'lobby';
+  if (name && prefs.music && !prefs.muted) music.play(name);
   else if (music.now) music.stop();
 }
 document.addEventListener('visibilitychange', () => music?.hush(document.hidden));
