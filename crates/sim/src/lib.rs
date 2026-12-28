@@ -69,6 +69,8 @@ const OVERLAP: i32 = TILE - 96;
 /// Centre distance at which a free player touches a trapped one.
 const TOUCH: i32 = 640;
 const TRAPPED_SPEED: i32 = 12;
+/// Units a dead player's ghost flies per tick, whatever speed it had.
+pub const GHOST_SPEED: i32 = 88;
 
 pub const FLAME_H: u8 = 1;
 pub const FLAME_V: u8 = 2;
@@ -208,6 +210,8 @@ pub struct Player {
     pub facing: Dir,
     pub moving: bool,
     pub walk: u16,
+    /// When false the player is a ghost: it flies over everything on the board
+    /// (`haunt`) and nothing else in the round takes notice of it.
     pub alive: bool,
     /// Ticks left inside the bubble; 0 when free.
     pub trapped: u16,
@@ -551,11 +555,16 @@ fn remember_buttons(st: &mut State) {
 }
 
 fn update_player(st: &mut State, i: usize) {
-    let p = &st.players[i];
-    if !p.alive || p.frozen > 0 {
-        st.players[i].moving = false;
+    let p = &mut st.players[i];
+    if !p.alive {
+        haunt(p);
         return;
     }
+    if p.frozen > 0 {
+        p.moving = false;
+        return;
+    }
+    let p = &st.players[i];
     let input = p.input;
     let pressed = input.buttons() & !p.held;
 
@@ -605,6 +614,19 @@ fn update_player(st: &mut State, i: usize) {
     }
     p.x = nx;
     p.y = ny;
+}
+
+/// Moves a dead player's ghost: through walls, crates and bombs, up to the
+/// middle of the board's outermost cells.
+fn haunt(p: &mut Player) {
+    let from = (p.x, p.y);
+    if let Some(d) = p.input.dir {
+        let (dx, dy) = d.delta();
+        p.facing = d;
+        p.x = (p.x + dx * GHOST_SPEED).clamp(center(0), center(W - 1));
+        p.y = (p.y + dy * GHOST_SPEED).clamp(center(0), center(H - 1));
+    }
+    p.moving = (p.x, p.y) != from;
 }
 
 /// Places a bomb where player `i` stands, if it can.

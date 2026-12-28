@@ -306,8 +306,11 @@ fn press(dir: Option<Dir>, bomb: bool) -> Input {
 /// The input bot `me` gives this tick.
 pub fn think(st: &State, me: usize, brain: &mut Brain) -> Input {
     let p = &st.players[me];
-    if !p.alive || !matches!(st.phase, Phase::Playing) {
+    if !matches!(st.phase, Phase::Playing) {
         return Input::default();
+    }
+    if !p.alive {
+        return press(drift(p, brain), false);
     }
     brain.bomb_cooldown = brain.bomb_cooldown.saturating_sub(1);
 
@@ -453,6 +456,23 @@ pub fn think(st: &State, me: usize, brain: &mut Brain) -> Input {
         return press(s.first[c], false);
     }
     press(random_step(st, me, brain, Some(&danger)), false)
+}
+
+/// Where a dead bot's ghost flies: now this way, now that, with a rest in
+/// between, and never on against the edge of the board.
+fn drift(p: &Player, brain: &mut Brain) -> Option<Dir> {
+    let ahead = |d: Dir| {
+        let (dx, dy) = d.delta();
+        in_bounds(tile_of(p.x) + dx, tile_of(p.y) + dy)
+    };
+    if brain.wander_left == 0 || brain.wander.is_some_and(|d| !ahead(d)) {
+        let ways: Vec<Dir> = Dir::ALL.into_iter().filter(|&d| ahead(d)).collect();
+        let rest = brain.rand() % 4 == 0;
+        brain.wander = (!rest).then(|| ways[brain.rand() as usize % ways.len()]);
+        brain.wander_left = 30 + (brain.rand() % 70) as u16;
+    }
+    brain.wander_left -= 1;
+    brain.wander
 }
 
 /// A wandering step; with `danger`, only into cells outside every blast.

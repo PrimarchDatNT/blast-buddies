@@ -32,6 +32,7 @@ Di chuyển: mũi tên hoặc WASD. Đặt bom: Space hoặc J (có găng thì b
 
 - Bàn 23×15, chạy 60 tick/giây. Bom nổ sau 2,5 giây, tia lửa chặn bởi tường và dừng ở thùng; bom trúng lửa nổ theo dây chuyền. Thùng vỡ hứng trọn tia lửa: ô của nó không cháy, nên bước vào ngay chỗ thùng vừa vỡ (nhặt item) không bị trúng lửa; thùng vỡ trong cùng tick vẫn chặn tia của quả bom khác trong dây chuyền.
 - Trúng lửa thì bị nhốt trong bong bóng 5,5 giây: đồng đội chạm vào để cứu, đối thủ chạm vào là thua, có kim thì tự thoát. Hết giờ bong bóng vỡ.
+- Ai chết (người hay bot, cả lúc chờ hồi sinh ở map boss) thành bóng ma mờ, vẫn điều khiển được: bay khắp sân, xuyên tường, thùng và bom (`haunt` trong `sim`, tốc độ `GHOST_SPEED`; bot chết thì bay lang thang, `drift` trong `ai.rs`). Ma không nhặt item, không đặt hay đá bom, không chạm vào bong bóng của ai, không gì đụng được tới ma; hết ván mới thôi, hoặc tới lúc hồi sinh. Mọi người đều thấy ma (`draw_ghosts` trong `render.rs`), ma của mình đậm hơn một chút.
 - Thùng vỡ có 45% rơi item: thêm bom, tăng tầm lửa, tăng tốc, kim, tầm lửa tối đa, giày đá bom, khiên, găng ném bom, bom kích nổ.
 - Có giày thì đi thẳng vào quả bom là đá nó lăn đi (khoảng 8 ô/giây). Bom lăn tới khi gặp tường, thùng, bom khác, người chơi hay quái thì dừng ở ô trước đó; lăn vào lửa thì nổ ngay. Không đá được quả bom mình đang đứng lên.
 - Khiên: đỡ một lần trúng lửa hoặc chạm quái thay cho bong bóng, rồi được 1,5 giây không bị gì để chạy ra; nhân vật có khiên có vòng sáng xanh quanh người.

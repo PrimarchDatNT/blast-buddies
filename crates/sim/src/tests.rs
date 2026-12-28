@@ -178,6 +178,70 @@ fn flames_trap_and_enemies_pop() {
 }
 
 #[test]
+fn the_dead_fly_over_everything_and_touch_nothing() {
+    let mut st = board(&[(2, 2, 0), (10, 10, 1), (20, 12, 2)]);
+    st.players[0].alive = false;
+    st.players[0].lives = 0;
+    st.players[0].glove = true;
+    st.players[0].kick = true;
+    st.tiles[idx(3, 2)] = Tile::Wall;
+    st.tiles[idx(4, 2)] = Tile::Crate;
+    st.items[idx(5, 2)] = Some(Item::BombUp);
+    st.items[idx(3, 2)] = None;
+    // a living player's bomb in the way, and that player in a bubble further on
+    st.players[1].x = center(6);
+    st.players[1].y = center(2);
+    hold(&mut st, 1, BOMB, 1);
+    st.players[1].x = center(8);
+    st.players[1].trapped = TRAP_TICKS;
+    let bomb = st.bombs[0].clone();
+    let act = Input { dir: Some(Dir::Right), bomb: true, needle: true };
+    hold(&mut st, 0, act, (6 * TILE / GHOST_SPEED) as u32);
+    let ghost = &st.players[0];
+    assert!((ghost.x - center(8)).abs() < TILE / 4 && ghost.y == center(2) && ghost.moving, "it flew straight on, to {}", ghost.x);
+    assert!(!ghost.alive && ghost.trapped == 0);
+    assert_eq!(st.items[idx(5, 2)], Some(Item::BombUp), "it takes no items");
+    assert_eq!((st.bombs.len(), st.bombs[0].tx, st.bombs[0].slide), (1, bomb.tx, None), "it neither places nor kicks bombs");
+    assert!(st.players[1].alive && st.players[1].trapped > 0, "it neither pops nor frees a bubble");
+    // fire does nothing to it, and the board ends for it too
+    st.flames[idx(8, 2)] = FLAME_TICKS;
+    hold(&mut st, 0, IDLE, 5);
+    assert_eq!(st.players[0].trapped, 0);
+    hold(&mut st, 0, go(Dir::Up), 60);
+    hold(&mut st, 0, go(Dir::Left), 300);
+    assert_eq!((st.players[0].x, st.players[0].y), (center(0), center(0)));
+    assert!(!st.players[0].moving);
+}
+
+#[test]
+fn a_ghost_waiting_for_its_next_life_comes_back_home() {
+    let mut st = arena(&[(2, 2)]);
+    st.players[0].trapped = 1;
+    hold(&mut st, 0, go(Dir::Right), RESPAWN_TICKS as u32);
+    assert!(!st.players[0].alive && st.players[0].x > center(6), "it flies while it waits");
+    hold(&mut st, 0, IDLE, 1);
+    assert!(st.players[0].alive);
+    assert_eq!((st.players[0].x, st.players[0].y), (center(2), center(2)));
+}
+
+#[test]
+fn a_dead_bots_ghost_wanders_the_whole_board() {
+    let mut st = board(&[(2, 2, 0), (10, 10, 1), (20, 12, 2)]);
+    st.tiles.iter_mut().for_each(|t| *t = Tile::Wall);
+    st.players[0].alive = false;
+    st.players[0].lives = 0;
+    let mut brain = ai::Brain::new(3);
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..60 * TICK_HZ {
+        let input = ai::think(&st, 0, &mut brain);
+        assert!(!input.bomb && !input.needle);
+        step(&mut st, &[input]);
+        seen.insert(st.player_tile(0));
+    }
+    assert!(seen.len() > 40, "it saw only {} cells", seen.len());
+}
+
+#[test]
 fn teammates_rescue_and_needles_free() {
     let mut st = board(&[(2, 2, 0), (8, 8, 0), (12, 12, 1)]);
     st.players[0].trapped = 100;

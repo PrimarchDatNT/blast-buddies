@@ -19,7 +19,7 @@ use bb_sim::HEROES;
 use web_sys::{CanvasRenderingContext2d, HtmlImageElement};
 
 use crate::hero_art::{self, Art};
-use crate::style::{GOLD, INK, PAPER, circle, inked, oval, poly, rrect, star};
+use crate::style::{GOLD, INK, circle, inked, oval, poly, rrect, star};
 
 type Ctx = CanvasRenderingContext2d;
 
@@ -1638,41 +1638,50 @@ fn capybara(ink: &Ink, f: Facing, m: &Motion, arms: Arms, eyes: Eyes) -> f64 {
     hy
 }
 
-/// A hero's spirit after being caught by a blast.
-pub fn draw_ghost(ctx: &CanvasRenderingContext2d, hero: usize, x: f64, y: f64, k: f64, time: f64) {
-    let color = HERO_COLORS[hero % HERO_COLORS.len()];
-    ctx.save();
-    let _ = ctx.translate(x, y);
-    let _ = ctx.scale(k, k);
-    ctx.set_line_join("round");
-    ctx.set_line_cap("round");
-    let lw = LW / k;
-    ctx.begin_path();
-    ctx.move_to(-12.0, 0.0);
-    ctx.line_to(-12.0, -24.0);
-    let _ = ctx.arc(0.0, -24.0, 12.0, PI, TAU);
-    ctx.line_to(12.0, 0.0);
-    let wave = (time / 120.0).sin() * 1.5;
-    for i in 0..3 {
-        let x0 = 12.0 - i as f64 * 8.0;
-        ctx.quadratic_curve_to(x0 - 4.0, 4.5 + if i % 2 == 0 { wave } else { -wave }, x0 - 8.0, 0.0);
+/// The ghost a dead hero flies about as, over its feet at (x, y): its own
+/// picture without legs, see-through, inside a pale sheet with a waving hem.
+/// `alpha` is how solid it is, 1 as a living hero.
+pub fn draw_ghost(ctx: &CanvasRenderingContext2d, hero: usize, x: f64, y: f64, pose: &Pose, alpha: f64) {
+    if alpha <= 0.0 {
+        return;
     }
+    let (t, own) = (pose.time, hero as f64 * 1.7);
+    let float = 10.0 + (t / 420.0 + own).sin() * 3.0;
+    // the sheet: from over the head down to the hem, which drags behind a
+    // ghost flying sideways
+    let (half, head, hem) = (19.0, y - float - 38.0, y - float + 3.0);
+    let drag = match pose.walk {
+        Some(_) if pose.side => if pose.flip { -7.0 } else { 7.0 },
+        _ => 0.0,
+    };
+    ctx.save();
+    ctx.begin_path();
+    let _ = ctx.arc(x, head, half, PI, TAU);
+    ctx.quadratic_curve_to(x + half + 1.0, hem - 14.0, x + half + drag, hem);
+    let folds = 4;
+    let wide = half * 2.0 / folds as f64;
+    for k in 0..folds {
+        let from = x + half + drag - k as f64 * wide;
+        let wave = (t / 170.0 + own + k as f64 * 1.9).sin() * 2.5;
+        ctx.quadratic_curve_to(from - wide / 2.0, hem + 9.0 + wave, from - wide, hem);
+    }
+    ctx.quadratic_curve_to(x - half - 1.0, hem - 14.0, x - half, head);
     ctx.close_path();
-    inked(ctx, PAPER, lw);
-    rrect(ctx, -9.0, -15.0, 18.0, 4.0, 2.0);
-    inked(ctx, color, lw);
-    oval(ctx, -4.0, -25.0, 1.8, 2.6, 0.0);
-    ctx.set_fill_style_str(INK);
+    ctx.set_global_alpha(alpha);
+    let g = ctx.create_linear_gradient(x, head - half, x, hem + 9.0);
+    let _ = g.add_color_stop(0.0, "#ffffff");
+    let _ = g.add_color_stop(1.0, "#c3d8ff");
+    ctx.set_fill_style_canvas_gradient(&g);
     ctx.fill();
-    oval(ctx, 4.0, -25.0, 1.8, 2.6, 0.0);
-    ctx.fill();
-    oval(ctx, 0.0, -42.0, 7.0, 2.2, 0.0);
-    ctx.set_stroke_style_str(INK);
-    ctx.set_line_width(2.0 + lw * 2.0);
-    ctx.stroke();
-    ctx.set_stroke_style_str(GOLD);
+    ctx.set_stroke_style_str("#6f8fd0");
     ctx.set_line_width(2.0);
     ctx.stroke();
+
+    // the hero in it, down to where its legs would start
+    ctx.begin_path();
+    ctx.rect(x - 60.0, hem - 125.0, 120.0, 115.0);
+    ctx.clip();
+    draw_hero(ctx, hero, x, y, 1.0, &Pose { walk: None, lift: float, ..*pose });
     ctx.restore();
 }
 

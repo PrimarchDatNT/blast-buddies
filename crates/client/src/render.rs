@@ -59,7 +59,13 @@ const TOY_SHADOW: &str = "rgba(30,24,60,0.26)";
 const BOMB_DROP: f64 = 4.0;
 
 const BREAK_MS: f64 = 420.0;
-const DEATH_MS: f64 = 2300.0;
+const DEATH_MS: f64 = 1700.0;
+/// The ghost leaves the body from this long after a death, and is all there
+/// `GHOST_IN` later. How solid our own ghost is, and the others'.
+const GHOST_AT: f64 = 250.0;
+const GHOST_IN: f64 = 700.0;
+const GHOST_MINE: f64 = 0.68;
+const GHOST_OTHERS: f64 = 0.46;
 const PLACE_MS: f64 = 320.0;
 /// How long a hero shows its kick, and its throw.
 const KICK_MS: f64 = 260.0;
@@ -2966,6 +2972,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     bursts::draw_over(ctx, &over.bursts);
     draw_boss_moves(ctx, st, v.time);
     draw_raid(ctx, st, v.time);
+    draw_ghosts(ctx, v, fx);
     for s in &fx.sparkles {
         let t = (v.time - s.2) / SPARKLE_MS;
         let (x, y) = pos3(s.0, s.1, 6.0);
@@ -2988,7 +2995,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     if let Some(r) = st.raid.filter(|r| r.t < RAID_WARN) {
         draw_raid_warning(ctx, st, r, v.time);
     }
-    draw_labels(ctx, v, teams);
+    draw_labels(ctx, v, fx, teams);
     draw_overlay(ctx, v, teams);
 }
 
@@ -3499,13 +3506,36 @@ fn draw_death(ctx: &CanvasRenderingContext2d, d: &Death, now: f64) {
     let pose = Pose { eyes: Eyes::Dizzy, blink: false, time: now, ..Pose::default() };
     if t < 650.0 {
         heroes::draw_hero(ctx, d.hero, x, y, 1.0, &Pose { tilt: (t / 90.0).sin() * 0.18, ..pose });
-    } else if t < 1150.0 {
-        heroes::draw_hero(ctx, d.hero, x, y, 1.0, &Pose { squash: 0.32, eyes: Eyes::Shut, ..pose });
     } else {
-        let k = (t - 1150.0) / (DEATH_MS - 1150.0);
-        ctx.set_global_alpha((1.0 - k).clamp(0.0, 1.0) * 0.9);
-        heroes::draw_ghost(ctx, d.hero, x + (k * 9.0).sin() * 4.0, y - 6.0 - k * 40.0, 1.0, now);
+        ctx.set_global_alpha(((DEATH_MS - t) / (DEATH_MS - 1150.0)).clamp(0.0, 1.0));
+        heroes::draw_hero(ctx, d.hero, x, y, 1.0, &Pose { squash: 0.32, eyes: Eyes::Shut, ..pose });
         ctx.set_global_alpha(1.0);
+    }
+}
+
+/// How far player `i`'s ghost has come out of its body (0..1).
+fn ghost_out(v: &View, fx: &Fx, i: usize) -> f64 {
+    fx.deaths.iter().find(|d| d.player == i).map_or(1.0, |d| ((v.time - d.start - GHOST_AT) / GHOST_IN).clamp(0.0, 1.0))
+}
+
+/// The dead, flying over everything on the board: faint, our own less so.
+fn draw_ghosts(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx) {
+    let mut dead: Vec<usize> = (0..v.st.players.len()).filter(|&i| !v.st.players[i].alive).collect();
+    dead.sort_by_key(|&i| (v.me == Some(i), v.st.players[i].y));
+    for i in dead {
+        let p = &v.st.players[i];
+        let (gx, gy) = player_grid(v, i);
+        let (x, y) = feet(gx, gy);
+        let pose = Pose {
+            back: p.facing == Dir::Up,
+            side: matches!(p.facing, Dir::Left | Dir::Right),
+            flip: p.facing == Dir::Right,
+            walk: p.moving.then_some(0.0),
+            time: v.time,
+            ..Pose::default()
+        };
+        let solid = if v.me == Some(i) { GHOST_MINE } else { GHOST_OTHERS };
+        heroes::draw_ghost(ctx, p.hero as usize, x, y, &pose, solid * ghost_out(v, fx, i));
     }
 }
 
@@ -3514,23 +3544,24 @@ fn draw_death(ctx: &CanvasRenderingContext2d, d: &Death, now: f64) {
 const LABEL_SIZE: f64 = 10.0;
 
 /// Name pills above the heroes, last so nothing covers them. Pills that
-/// would overlap move a row up or down; our own goes on top.
-fn draw_labels(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
+/// would overlap move a row up or down, the ghosts' out of the way of the
+/// living's; our own goes on top.
+fn draw_labels(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, teams: bool) {
     let st = v.st;
     let h = LABEL_SIZE + 9.0;
     let step = h + 3.0;
-    let mut order: Vec<usize> = (0..st.players.len()).filter(|&i| st.players[i].alive).collect();
+    let mut order: Vec<usize> = (0..st.players.len()).collect();
     // heroes further forward keep their place, the ones behind them move
     order.sort_by(|&a, &b| {
         let (pa, pb) = (&st.players[a], &st.players[b]);
-        pb.y.cmp(&pa.y)
+        pb.alive.cmp(&pa.alive).then(pb.y.cmp(&pa.y))
     });
     let mut placed: Vec<(f64, f64, f64, usize)> = Vec::new();
     for i in order {
         let p = &st.players[i];
         let (gx, gy) = player_grid(v, i);
         let (cx, fy) = feet(gx, gy);
-        let lift = if p.trapped > 0 { -26.0 } else { 0.0 };
+        let lift = if !p.alive { -10.0 } else if p.trapped > 0 { -26.0 } else { 0.0 };
         // under the hero when there is no room above it
         let above = fy - 70.0 + lift;
         let base = if above >= HUD + 14.0 { above } else { fy + 16.0 };
@@ -3549,7 +3580,11 @@ fn draw_labels(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
     }
     placed.sort_by_key(|p| v.me == Some(p.3));
     for (cx, _, y, i) in placed {
+        if !st.players[i].alive {
+            ctx.set_global_alpha(ghost_out(v, fx, i) * if v.me == Some(i) { 0.8 } else { 0.5 });
+        }
         draw_label(ctx, v, i, teams, cx, y);
+        ctx.set_global_alpha(1.0);
     }
 }
 
