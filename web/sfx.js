@@ -297,8 +297,16 @@ export const SOUNDS = {
   dizzy: () => clip(1.15, 55).tone({ dur: 1.1, f0: 900, f1: 620, vol: 0.7, a: 0.03, d: 0.6, vib: 0.16, rate: 6.5 }).bell(0.1, note('E6'), 0.3, 0.1).bell(0.42, note('G6'), 0.3, 0.1).bell(0.74, note('E6'), 0.25, 0.1).done(0.1),
 
   // ---- the page's own
-  click: () => clip(0.12, 60).bubble(0, 520, 900, 0.06).done(0.11),
-  start: () => tune(clip(0.7, 61), 'bar', 'C5 G5 C6', 0.07, 0.9, 0.11).done(0.18),
+  // two round pops, the second a mere touch
+  click: () => clip(0.16, 60).tone({ dur: 0.08, f0: 330, f1: 720, bend: 1.1, wave: 'sine', a: 0.004, d: 0.09 })
+    .tone({ at: 0.086, dur: 0.05, f0: 780, f1: 900, vol: 0.6, a: 0.004, d: 0.02 }).done(0.11),
+  // a warm swoop, bells climbing out of it and a glitter left in the air
+  start: () => tune(clip(1.7, 61), 'bell', '- - G5 C6 E6 G6 C7', 0.075, 0.5, 0.2)
+    .tone({ dur: 0.42, f0: note('C4'), f1: note('G5'), bend: 2.2, wave: 'soft', vol: 0.75, a: 0.01, d: 0.4 })
+    .tone({ dur: 0.42, f0: note('C5'), f1: note('G6'), bend: 2.2, vol: 0.3, a: 0.01, d: 0.4 })
+    .bar(0.45, note('C5'), 0.6, 0.12).bar(0.45, note('G5'), 0.5, 0.12)
+    .bell(0.53, note('E7'), 0.2, 0.2).bell(0.6, note('G7'), 0.17, 0.2).bell(0.68, note('C7') * 2, 0.12, 0.2)
+    .echo(0.11, 0.3, 3).done(0.18),
 };
 
 /** Those that come over and over: each time a shade higher or lower. */
