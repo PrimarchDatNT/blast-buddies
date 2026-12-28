@@ -38,10 +38,18 @@ pub enum Sheet {
     Workshop,
     Lava,
     Christmas,
+    /// The brush-painted sets of the first seven themes, in their order.
+    MeadowBrush,
+    FrostBrush,
+    WorkshopBrush,
+    LavaBrush,
+    JungleBrush,
+    LakeBrush,
+    DesertBrush,
 }
 
 /// File name and cell side in pixels, in the order of `Sheet`.
-const SHEETS: [(&str, f64); 17] = [
+const SHEETS: [(&str, f64); 24] = [
     ("planes", 256.0),
     ("boss", 320.0),
     ("crab", 320.0),
@@ -59,6 +67,13 @@ const SHEETS: [(&str, f64); 17] = [
     ("workshop", 160.0),
     ("lava", 160.0),
     ("christmas", 160.0),
+    ("meadow-brush", 160.0),
+    ("frost-brush", 160.0),
+    ("workshop-brush", 160.0),
+    ("lava-brush", 160.0),
+    ("jungle-brush", 160.0),
+    ("lake-brush", 160.0),
+    ("desert-brush", 160.0),
 ];
 /// Pixels between cells and around the sheet.
 const GAP: f64 = 4.0;
@@ -119,11 +134,15 @@ mod tests {
     #[test]
     fn each_sheet_has_its_own_file() {
         use Sheet::*;
-        let all = [Planes, Boss, Crab, Leopard, Bombs, Jungle, Lake, Desert, Meadow, Mole, Beetle, Hippo, Scorpion, Frost, Workshop, Lava, Christmas];
+        let all = [
+            Planes, Boss, Crab, Leopard, Bombs, Jungle, Lake, Desert, Meadow, Mole, Beetle, Hippo, Scorpion, Frost, Workshop, Lava, Christmas, MeadowBrush,
+            FrostBrush, WorkshopBrush, LavaBrush, JungleBrush, LakeBrush, DesertBrush,
+        ];
         assert_eq!(all.len(), SHEETS.len());
         for (k, sheet) in all.into_iter().enumerate() {
             assert_eq!(sheet as usize, k);
-            assert_eq!(SHEETS[k].0, format!("{sheet:?}").to_lowercase());
+            // MeadowBrush is meadow-brush.webp
+            assert_eq!(SHEETS[k].0, format!("{sheet:?}").to_lowercase().replace("brush", "-brush"));
         }
     }
 

@@ -7,8 +7,25 @@ use std::{env, fs};
 /// The board, as in src/lib.rs.
 const W: usize = 23;
 const H: usize = 15;
-/// In the order of `THEMES` in the client's render.rs.
-const THEMES: [&str; 8] = ["meadow", "frost", "workshop", "lava", "jungle", "lake", "desert", "christmas"];
+/// In the order of `THEMES` in the client's render.rs, then the brush-painted sets
+/// of the first seven (`BRUSH_THEMES`), from `maps::BRUSH` on.
+const THEMES: [&str; 15] = [
+    "meadow",
+    "frost",
+    "workshop",
+    "lava",
+    "jungle",
+    "lake",
+    "desert",
+    "christmas",
+    "meadow-brush",
+    "frost-brush",
+    "workshop-brush",
+    "lava-brush",
+    "jungle-brush",
+    "lake-brush",
+    "desert-brush",
+];
 
 fn main() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../maps");

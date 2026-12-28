@@ -226,7 +226,7 @@ impl Layers {
 
 fn draw_ground(ctx: &CanvasRenderingContext2d, kind: usize, zoom: f64) {
     begin(ctx, zoom);
-    draw_board(ctx, &THEMES[kind], kind);
+    draw_board(ctx, theme(kind), kind);
 }
 
 /// The board and the shadows of its blocks, on a clear canvas: the page's
@@ -246,15 +246,15 @@ fn floor(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usiz
 
 /// What lies in the floor itself: the lake's holes, then the shadows of the blocks.
 fn draw_on_floor(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile]) {
-    if kind == LAKE {
+    if base(kind) == LAKE {
         draw_moss(ctx, tiles);
-        draw_holes(ctx, &THEMES[kind], tiles);
+        draw_holes(ctx, theme(kind), tiles);
     }
     draw_block_shadows(ctx, kind, tiles);
-    if kind == LAKE {
+    if base(kind) == LAKE {
         ambient::floor_light(ctx, &lanterns(tiles), "6,40,32");
     }
-    if kind == CHRISTMAS {
+    if base(kind) == CHRISTMAS {
         let firs: Vec<usize> = (0..tiles.len()).filter(|&c| tiles[c] == Tile::Wall && wall_art(c) == 0).collect();
         ambient::floor_light(ctx, &firs, "22,14,70");
     }
@@ -282,14 +282,14 @@ fn draw_block_shadows(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile
         let (tx, ty) = cell_grid(c);
         let (m, reach) = match tile {
             // a hole casts none
-            Tile::Wall if kind == LAKE => continue,
+            Tile::Wall if base(kind) == LAKE => continue,
             Tile::Wall => (0.02, 0.3),
             Tile::Crate => (0.1, 0.24),
             Tile::Floor => continue,
         };
         add_block_shadow(ctx, tx as f64 + 1.0 - m, ty as f64 + m, ty as f64 + 1.0 - m, reach);
     }
-    ctx.set_fill_style_str(BLOCK_SHADOW);
+    ctx.set_fill_style_str(if brush(kind) { BLOCK_SHADOW } else { SHADOW });
     ctx.fill();
 }
 
@@ -307,7 +307,7 @@ fn lay_row(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: us
 }
 
 fn draw_row(ctx: &CanvasRenderingContext2d, kind: usize, ty: i32, tiles: &RowTiles) {
-    let th = &THEMES[kind];
+    let th = theme(kind);
     for (tx, tile) in tiles.iter().enumerate() {
         let c = ty as usize * W as usize + tx;
         match tile {
@@ -477,8 +477,103 @@ struct Theme {
 }
 
 /// In the order of `THEMES` in crates/sim/build.rs: meadow, frost, workshop,
-/// lava, jungle, lake, desert, christmas.
+/// lava, jungle, lake, desert, christmas. The first seven are the sets the maps
+/// were made with (only the brush sets draw `strokes`); Christmas Eve is
+/// painted with the brush only.
 const THEMES: [Theme; 8] = [
+    Theme {
+        floor: ["#c0ea8c", "#b1e077"],
+        strokes: ["#ecdf8a", "#4f8a62"],
+        seam: "#98ce64",
+        side: "#ae7e42",
+        wall: ["#8ed74b", "#5fa637", "#418624"],
+        crate_: ["#febf49", "#e49524", "#b06f24"],
+        trim: "#8e571c",
+        decor: "#53982d",
+    },
+    Theme {
+        floor: ["#afd5fe", "#9cc6f9"],
+        strokes: ["#fbfaf0", "#6f86c8"],
+        seam: "#83b0ed",
+        side: "#6f9ada",
+        wall: ["#a1ccff", "#5da4f6", "#3780e0"],
+        crate_: ["#b891ff", "#9264f2", "#7244d9"],
+        trim: "#ee1f10",
+        decor: "#ffffff",
+    },
+    // grey concrete, black and yellow iron pillars, grey electric cabinets,
+    // dark yellow wooden crates and orange boxes: the shards of a crate are of both
+    Theme {
+        floor: ["#c6c8ca", "#bbbec1"],
+        strokes: ["#b9c9c4", "#4a4a78"],
+        seam: "#a4a8ac",
+        side: "#6c7075",
+        wall: ["#45464b", "#2c2d31", "#1c1d20"],
+        crate_: ["#d69e22", "#e8781a", "#8a5a1e"],
+        trim: "#f3d9a4",
+        decor: "#8f9396",
+    },
+    Theme {
+        floor: ["#f7bf82", "#ecae69"],
+        strokes: ["#e0a890", "#4c3560"],
+        seam: "#d78d4e",
+        side: "#864026",
+        wall: ["#7c759e", "#534e75", "#373356"],
+        crate_: ["#f6a72f", "#c27a23", "#9a5912"],
+        trim: "#563321",
+        decor: "#e63f0e",
+    },
+    Theme {
+        floor: ["#86bf5e", "#78b152"],
+        strokes: ["#d8d488", "#2f6458"],
+        seam: "#649c42",
+        side: "#7a5a34",
+        wall: ["#a9b39a", "#7c886f", "#4f5b46"],
+        crate_: ["#f2c14e", "#cf9330", "#8f5f1e"],
+        trim: "#7a4a1c",
+        decor: "#3f7d2f",
+    },
+    // a raft of bamboo poles on a lake: the slab's front is water, and the walls
+    // are holes in the raft down to it, emerald from light to deep
+    Theme {
+        // the deep green of a jungle lagoon at night
+        floor: ["#3c4a37", "#374432"],
+        strokes: ["#8f9a62", "#1c3440"],
+        seam: "#24301f",
+        side: "#168f77",
+        wall: ["#a4f6de", "#52d8b8", "#1ca58c"],
+        // white paper, warm light and dark wood: the shards of a lantern or a crate
+        crate_: ["#f6f1e2", "#f2c98a", "#5a3a22"],
+        trim: "#6e4519",
+        decor: "#7a6038",
+    },
+    Theme {
+        floor: ["#ecd49c", "#e6cc92"],
+        strokes: ["#ffecb0", "#a8686a"],
+        seam: "#cca96a",
+        side: "#b07a45",
+        wall: ["#d99a62", "#b4713f", "#86502c"],
+        crate_: ["#d9774a", "#b4552f", "#83391d"],
+        trim: "#f3d9a4",
+        decor: "#b3925a",
+    },
+    // snow at dusk, violet where the frost's ice is pale blue
+    Theme {
+        floor: ["#8f93c6", "#8287bd"],
+        strokes: ["#f0e4f0", "#4c4a94"],
+        seam: "#5c5fa0",
+        side: "#3a3878",
+        wall: ["#6fb054", "#2f7d45", "#17523f"],
+        // gingerbread, Santa's red and the fur on it
+        crate_: ["#b8662c", "#c8323c", "#fff4e4"],
+        trim: "#ffc648",
+        decor: "#ffffff",
+    },
+];
+
+/// The brush-painted sets of the first seven themes (art-direction/cutout/arcane_paint.py),
+/// themes BRUSH + 0 to BRUSH + 6: their own floors, strokes on them, violet shade.
+const BRUSH_THEMES: [Theme; 7] = [
     Theme {
         floor: ["#a3b85a", "#93ad55"],
         strokes: ["#ecdf8a", "#4f8a62"],
@@ -555,43 +650,46 @@ const THEMES: [Theme; 8] = [
         trim: "#f3d9a4",
         decor: "#b3925a",
     },
-    // snow at dusk, violet where the frost's ice is pale blue
-    Theme {
-        floor: ["#8f93c6", "#8287bd"],
-        strokes: ["#f0e4f0", "#4c4a94"],
-        seam: "#5c5fa0",
-        side: "#3a3878",
-        wall: ["#6fb054", "#2f7d45", "#17523f"],
-        // gingerbread, Santa's red and the fur on it
-        crate_: ["#b8662c", "#c8323c", "#fff4e4"],
-        trim: "#ffc648",
-        decor: "#ffffff",
-    },
 ];
 const MEADOW: usize = bb_sim::maps::MEADOW as usize;
 const FROST: usize = bb_sim::maps::FROST as usize;
-const WORKSHOP: usize = bb_sim::maps::WORKSHOP as usize;
 const LAVA: usize = bb_sim::maps::LAVA as usize;
 const JUNGLE: usize = bb_sim::maps::JUNGLE as usize;
 const LAKE: usize = bb_sim::maps::LAKE as usize;
 const DESERT: usize = bb_sim::maps::DESERT as usize;
 const CHRISTMAS: usize = bb_sim::maps::CHRISTMAS as usize;
+/// A theme's brush-painted set is the theme plus BRUSH.
+const BRUSH: usize = bb_sim::maps::BRUSH as usize;
+
+/// The theme whose rules, floor and layout `kind` has: itself, or for a brush
+/// set the theme it is painted from.
+fn base(kind: usize) -> usize {
+    if kind >= BRUSH { kind - BRUSH } else { kind }
+}
+
+/// Whether `kind` is painted with the brush: a brush set, or Christmas Eve.
+fn brush(kind: usize) -> bool {
+    kind >= BRUSH || kind == CHRISTMAS
+}
+
+fn theme(kind: usize) -> &'static Theme {
+    if kind >= BRUSH { &BRUSH_THEMES[kind - BRUSH] } else { &THEMES[kind] }
+}
+
+/// The kind of a game's `theme`, the meadow for one this client does not know.
+fn theme_kind(theme: u8) -> usize {
+    let kind = theme as usize;
+    if kind < BRUSH + BRUSH_THEMES.len() { kind } else { MEADOW }
+}
 
 /// The generated blocks and floor things of a theme: every theme has them now.
 /// All such sheets are alike: three walls, two crates, then four things on the
 /// floor.
 fn tile_sheet(kind: usize) -> Option<Sheet> {
-    match kind {
-        MEADOW => Some(Sheet::Meadow),
-        FROST => Some(Sheet::Frost),
-        WORKSHOP => Some(Sheet::Workshop),
-        LAVA => Some(Sheet::Lava),
-        JUNGLE => Some(Sheet::Jungle),
-        LAKE => Some(Sheet::Lake),
-        DESERT => Some(Sheet::Desert),
-        CHRISTMAS => Some(Sheet::Christmas),
-        _ => None,
-    }
+    use Sheet::*;
+    const CLASSIC: [Sheet; 8] = [Meadow, Frost, Workshop, Lava, Jungle, Lake, Desert, Christmas];
+    const BRUSHED: [Sheet; 7] = [MeadowBrush, FrostBrush, WorkshopBrush, LavaBrush, JungleBrush, LakeBrush, DesertBrush];
+    if kind >= BRUSH { BRUSHED.get(kind - BRUSH).copied() } else { CLASSIC.get(kind).copied() }
 }
 
 /// `tile_sheet`, once it has loaded.
@@ -610,7 +708,7 @@ const ART_FLOOR: usize = 5;
 /// for a gem to pick up or for fire, nor the frost's round heap of snow, a white
 /// disc like a ball or a hole, nor Christmas Eve's star cookie, a prize by its looks.
 fn floor_things(kind: usize) -> &'static [usize] {
-    match kind {
+    match base(kind) {
         LAKE => &[0, 1, 3],
         DESERT => &[1, 2, 3],
         CHRISTMAS => &[0, 1, 3],
@@ -631,7 +729,7 @@ fn art_block(ctx: &CanvasRenderingContext2d, sheet: Sheet, n: usize, (x0, y0, x1
 /// meadow, the jungle, the lake and the desert are the meadow's vector blocks in
 /// their own colours.
 fn vector_kind(kind: usize) -> usize {
-    if tile_sheet(kind).is_some() { 0 } else { kind }
+    if tile_sheet(kind).is_some() { 0 } else { base(kind) }
 }
 
 // ---------------------------------------------------------------- shapes
@@ -833,6 +931,60 @@ fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, s: f64
     }
 }
 
+/// The warning before an air raid: a flashing banner, and arrows chasing in
+/// over the cells where the plane will come in, the way it will fly.
+fn draw_raid_warning(ctx: &CanvasRenderingContext2d, st: &State, r: Raid, time: f64) {
+    let blink = (time / 180.0) as i64 % 2 == 0;
+    let cy = HUD + MARGIN / 2.0 + if st.mode == Mode::Boss { 28.0 } else { 0.0 };
+    let (text, size) = ("MÁY BAY DỘI BOM!", 17.0);
+    let w = text_width(ctx, text, size, 800) + 34.0 + size;
+    let h = size + 14.0;
+    let x = GAME_W as f64 / 2.0 - w / 2.0;
+    card(ctx, (x, cy - h / 2.0, w, h), h / 2.0, if blink { "#e23e28" } else { RED_D }, 2.5);
+    warning_sign(ctx, x + 12.0 + size * 0.55, cy, size * 0.55);
+    ink_text(ctx, text, (x + 22.0 + size, cy + 0.5), size, 800, PAPER, "left");
+    let (dx, dy) = match (r.vertical, r.back) {
+        (false, back) => (if back { -1.0 } else { 1.0 }, 0.0),
+        (true, back) => (0.0, if back { -1.0 } else { 1.0 }),
+    };
+    let chase = time / 140.0 % 3.0;
+    for k in 0..3 {
+        let (tx, ty) = r.cell(k);
+        let (x, y) = pos(tx as f64 + 0.5, ty as f64 + 0.5);
+        let on = 1.0 - ((chase - k as f64).rem_euclid(3.0) / 3.0);
+        let s = T * 0.26;
+        // a chevron pointing (dx, dy)
+        let (px, py) = (-dy, dx);
+        let pts = [(x - dx * s + px * s, y - dy * s + py * s), (x + dx * s * 0.6, y + dy * s * 0.6), (x - dx * s - px * s, y - dy * s - py * s)];
+        ctx.set_global_alpha(0.35 + 0.65 * on);
+        ctx.set_line_cap("round");
+        ctx.set_line_join("round");
+        for (width, color) in [(9.0, INK), (5.0, "#ff5a3c")] {
+            ctx.begin_path();
+            ctx.move_to(pts[0].0, pts[0].1);
+            ctx.line_to(pts[1].0, pts[1].1);
+            ctx.line_to(pts[2].0, pts[2].1);
+            ctx.set_stroke_style_str(color);
+            ctx.set_line_width(width);
+            ctx.stroke();
+        }
+    }
+    ctx.set_global_alpha(1.0);
+}
+
+/// A yellow warning triangle with an exclamation mark, `s` from its middle to
+/// its top.
+fn warning_sign(ctx: &CanvasRenderingContext2d, x: f64, y: f64, s: f64) {
+    poly(ctx, &[(x, y - s), (x + s * 1.1, y + s * 0.85), (x - s * 1.1, y + s * 0.85)]);
+    ctx.set_fill_style_str(GOLD);
+    ctx.fill();
+    ctx.set_stroke_style_str(INK);
+    ctx.set_line_width(2.0);
+    ctx.set_line_join("round");
+    ctx.stroke();
+    ink_text(ctx, "!", (x, y + s * 0.2), s * 1.3, 800, INK, "center");
+}
+
 /// Height of a raiding plane above the floor, in px.
 const PLANE_Z: f64 = 74.0;
 
@@ -1000,11 +1152,14 @@ fn draw_board(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
     ctx.set_fill_style_str(th.floor[1]);
     ctx.fill();
 
-    draw_strokes(ctx, th, kind);
-    match kind {
+    if brush(kind) {
+        draw_strokes(ctx, th, kind);
+    }
+    match base(kind) {
         LAKE => draw_raft(ctx, th),
         DESERT => draw_sand(ctx, th),
-        _ => draw_seams(ctx, th),
+        // the brush sets' seams are drawn heavier, like their blocks' outlines
+        _ => draw_seams(ctx, th, if brush(kind) { 1.8 } else { 1.0 }),
     }
     draw_decor(ctx, th, kind);
 
@@ -1035,7 +1190,7 @@ fn draw_strokes(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
             line(ctx, (x, y), (x + long, y - long * 0.22), 2.0 + ((r >> 25) % 4) as f64, th.strokes[(r & 1) as usize]);
         }
         // the lake's floor is poles, not slabs, and the desert's is loose sand
-        if kind != LAKE && kind != DESERT {
+        if base(kind) != LAKE && base(kind) != DESERT {
             ctx.set_global_alpha(0.45);
             line(ctx, (x0 + 2.0, y0 + 2.0), (x0 + (0.3 + ((r >> 8) % 50) as f64 / 100.0) * T, y0 + 2.0), 1.0, th.strokes[0]);
         }
@@ -1044,7 +1199,7 @@ fn draw_strokes(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
 }
 
 /// The lines between floor cells.
-fn draw_seams(ctx: &CanvasRenderingContext2d, th: &Theme) {
+fn draw_seams(ctx: &CanvasRenderingContext2d, th: &Theme, width: f64) {
     let (w, h) = (W as f64 * T, H as f64 * T);
     ctx.begin_path();
     for k in 1..W {
@@ -1058,7 +1213,7 @@ fn draw_seams(ctx: &CanvasRenderingContext2d, th: &Theme) {
         ctx.line_to(OX + w, y);
     }
     ctx.set_stroke_style_str(th.seam);
-    ctx.set_line_width(1.8);
+    ctx.set_line_width(width);
     ctx.stroke();
 }
 
@@ -1291,7 +1446,7 @@ fn draw_decor(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
         let (x, y) = pos(gx, gy);
         if let Some(sheet) = art(kind) {
             // fewer on the pale floors of the lake and the desert
-            let every = match kind {
+            let every = match base(kind) {
                 JUNGLE => 7,
                 MEADOW => 10,
                 _ => 13,
@@ -1304,7 +1459,7 @@ fn draw_decor(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
             continue;
         }
         // the raft and the sand have their own details, painted with the floor
-        if kind == LAKE || kind == DESERT {
+        if base(kind) == LAKE || base(kind) == DESERT {
             continue;
         }
         match (vector_kind(kind), r % 9) {
@@ -1374,7 +1529,7 @@ fn wall_art(c: usize) -> usize {
 }
 
 fn draw_wall(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize, c: usize) {
-    if kind == LAKE {
+    if base(kind) == LAKE {
         return; // a hole in the raft, painted with the floor (`draw_holes`)
     }
     let (tx, ty) = cell_grid(c);
@@ -1494,7 +1649,7 @@ fn draw_crate(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize, c: usize,
         return;
     }
     if let Some(sheet) = art(kind) {
-        let n = if kind == LAKE { lake_crate(c) } else { ART_CRATES + cell_hash(c, 7) as usize % 2 };
+        let n = if base(kind) == LAKE { lake_crate(c) } else { ART_CRATES + cell_hash(c, 7) as usize % 2 };
         return art_block(ctx, sheet, n, (x0, y0, x1, y1), h);
     }
     block(ctx, (x0, y0, x1, y1), 0.0, h, [th.crate_[0], th.crate_[1]]);
@@ -1747,17 +1902,89 @@ const CORE_W: f64 = 0.055;
 /// but not every frame.
 const ARC_MS: f64 = 70.0;
 
+thread_local! {
+    /// The last air raid seen, and the tick it was announced at: its fire burns
+    /// and the screen shakes a moment after it is over.
+    static LAST_RAID: Cell<Option<(Raid, u32)>> = const { Cell::new(None) };
+}
+
+/// The air raid under way or just over, and the ticks since it was announced.
+fn recent_raid(st: &State) -> Option<(Raid, u32)> {
+    if let Some(r) = st.raid {
+        LAST_RAID.with(|l| l.set(Some((r, st.tick.saturating_sub(r.t as u32)))));
+        return Some((r, r.t as u32));
+    }
+    let (r, start) = LAST_RAID.with(Cell::get)?;
+    let t = st.tick.checked_sub(start)?;
+    (t <= Raid::lands(r.steps() - 1) as u32 + FLAME_TICKS as u32).then_some((r, t))
+}
+
+/// The fire of an air raid apart from the rest, as two copies of `st`: the
+/// rest, and the raid's alone.
+fn split_raid_fire(st: &State) -> Option<(State, State)> {
+    let (r, _) = recent_raid(st)?;
+    let mut raid = [false; CELLS];
+    for (x, y, _, _) in r.targets() {
+        raid[(y * W + x) as usize] = true;
+    }
+    if !(0..CELLS).any(|c| raid[c] && st.flames[c] > 0) {
+        return None;
+    }
+    let (mut rest, mut fire) = (st.clone(), st.clone());
+    for (c, &hit) in raid.iter().enumerate() {
+        if hit {
+            rest.flames[c] = 0;
+        } else {
+            fire.flames[c] = 0;
+        }
+    }
+    Some((rest, fire))
+}
+
+/// Ticks the screen shakes after each of a raid's bombs goes off.
+const SHAKE_TICKS: f64 = 14.0;
+/// How far it shakes at most, in CSS px.
+pub const SHAKE_PX: f64 = 6.0;
+
+/// How far to shift the screen while an air raid's bombs go off: each one
+/// jolts it, and it settles in SHAKE_TICKS.
+pub fn raid_shake(st: &State, time: f64) -> (f64, f64) {
+    let Some((r, t)) = recent_raid(st) else { return (0.0, 0.0) };
+    let k: f64 = (0..r.steps())
+        .step_by(2)
+        .map(|step| t as f64 - Raid::lands(step) as f64)
+        .filter(|age| (0.0..SHAKE_TICKS).contains(age))
+        .map(|age| (1.0 - age / SHAKE_TICKS).powi(2))
+        .sum();
+    let a = SHAKE_PX * k.min(1.0);
+    (a * (time / 23.0).sin(), a * 0.7 * (time / 31.0 + 1.3).sin())
+}
+
 /// Blasts are beams of light lying on the floor (`BlastStyle`). With `walls`,
-/// only the part crossing walls (an air raid's), drawn over them. Without the
-/// glow layer only the core and the arcs are drawn.
-/// Gives back the blades or drills, to be drawn after everything standing on
-/// the board (their glow is already in, under it).
+/// only the part crossing walls, drawn over them. Without the glow layer only
+/// the core and the arcs are drawn. An air raid's bombs go off as explosions
+/// whatever the style (`bursts`), as the explosions style draws every blast.
+/// Gives back the blades, drills or explosions, to be drawn after everything
+/// standing on the board (their glow is already in, under it).
 fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st: &State, time: f64, zoom: f64, walls: bool) -> Over {
+    let style = &BLAST_STYLES[BLAST_STYLE.with(Cell::get)];
+    let split = if style.fx == BlastFx::Burst { None } else { split_raid_fire(st) };
+    let raid_bursts = match &split {
+        Some((_, fire)) if !walls => bursts::bursts(fire),
+        _ => Vec::new(),
+    };
+    let st = split.as_ref().map_or(st, |(rest, _)| rest);
     let beams = beams(st, time, walls);
     if beams.is_empty() {
-        return Over::default();
+        if raid_bursts.is_empty() {
+            return Over::default();
+        }
+        if let Some(l) = layers {
+            l.paint_glow(ctx, zoom, |g| bursts::draw_glow(g, &raid_bursts));
+        }
+        bursts::draw_floor(ctx, &raid_bursts, time);
+        return Over { bursts: raid_bursts, ..Over::default() };
     }
-    let style = &BLAST_STYLES[BLAST_STYLE.with(Cell::get)];
     if style.fx == BlastFx::Burst {
         // no laser: the explosions stand over the walls anyway
         if walls {
@@ -1779,6 +2006,11 @@ fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st:
     let (halo_w, body_w, inner_w, core_w) = (HALO_W * k, BODY_W * k, INNER_W * k, CORE_W * k);
     if let Some(l) = layers {
         l.paint_glow(ctx, zoom, |g| {
+            if !raid_bursts.is_empty() {
+                g.save();
+                bursts::draw_glow(g, &raid_bursts);
+                g.restore();
+            }
             blade_glow(g, &cuts, style);
             drill_glow(g, &drills, style);
             // the bolts' own glow first, in game pixels
@@ -1814,7 +2046,8 @@ fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st:
     if !walls {
         draw_flashes(ctx, st, style, time);
     }
-    Over { cuts, drills, ..Over::default() }
+    bursts::draw_floor(ctx, &raid_bursts, time);
+    Over { cuts, drills, bursts: raid_bursts }
 }
 
 /// The blades' glow, in the glow layer: a few strengths, one blurred fill
@@ -2491,12 +2724,12 @@ fn feet(gx: f64, gy: f64) -> (f64, f64) {
 
 pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: &View, fx: &Fx, zoom: f64) {
     let st = v.st;
-    let kind = st.theme as usize % THEMES.len();
-    let th = &THEMES[kind];
+    let kind = theme_kind(st.theme);
+    let th = theme(kind);
     let teams = is_team_game(st);
     floor(ctx, layers.as_deref_mut(), kind, &st.tiles, zoom);
     begin(ctx, zoom);
-    if kind == LAKE {
+    if base(kind) == LAKE {
         let below_lanterns: Vec<usize> = lanterns(&st.tiles).into_iter().map(|c| c + W as usize).filter(|&c| c < CELLS && st.tiles[c] == Tile::Wall).collect();
         ambient::water(ctx, &st.tiles, art(LAKE), &below_lanterns, v.time, |ctx| mirror_players(ctx, v, fx));
     }
@@ -2651,7 +2884,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
         }
         ctx.set_global_alpha(1.0);
     }
-    match kind {
+    match base(kind) {
         LAKE => ambient::fireflies(ctx, v.time),
         CHRISTMAS => ambient::snowfall(ctx, v.time),
         _ => {}
@@ -2659,10 +2892,8 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     // the HUD goes over bubbles and ghosts that rise past the top row
     draw_hud(ctx, v, teams);
     draw_boss_status(ctx, v);
-    if st.raid.is_some_and(|r| r.t < RAID_WARN) {
-        let y = HUD + MARGIN / 2.0 + if st.mode == Mode::Boss { 28.0 } else { 0.0 };
-        let blink = (v.time / 200.0) as i64 % 2 == 0;
-        pill(ctx, GAME_W as f64 / 2.0, y, "Máy bay dội bom!", 12.0, None, if blink { RED } else { AMBER });
+    if let Some(r) = st.raid.filter(|r| r.t < RAID_WARN) {
+        draw_raid_warning(ctx, st, r, v.time);
     }
     draw_labels(ctx, v, teams);
     draw_overlay(ctx, v, teams);
@@ -3825,6 +4056,86 @@ mod tests {
                     assert!(inside, "arms {shape:04b}, band {width}, angle {a:.2}");
                 }
             }
+        }
+    }
+
+    fn raid_game() -> State {
+        bb_sim::new_game(bb_sim::maps::first(Mode::Battle), 7, &[bb_sim::PlayerSpec { team: 0, hero: 0, skin: 0 }])
+    }
+
+    /// The plane's fire is drawn on its own, as explosions; the rest of the
+    /// fire stays as it was.
+    #[test]
+    fn a_raids_fire_is_split_off_the_rest() {
+        let mut st = raid_game();
+        st.tick = 1000;
+        let r = Raid { vertical: false, line: 6, back: false, t: Raid::lands(4) };
+        st.raid = Some(r);
+        let (hit, other) = ((6 * W + 4) as usize, (2 * W + 2) as usize);
+        assert!(r.targets().iter().any(|t| (t.1 * W + t.0) as usize == hit) && !r.targets().iter().any(|t| (t.1 * W + t.0) as usize == other));
+        assert!(split_raid_fire(&st).is_none(), "nothing burns yet");
+        st.flames[hit] = FLAME_TICKS;
+        st.flames[other] = FLAME_TICKS;
+        let (rest, fire) = split_raid_fire(&st).expect("the raid's fire burns");
+        assert_eq!((rest.flames[hit], rest.flames[other]), (0, FLAME_TICKS));
+        assert_eq!((fire.flames[hit], fire.flames[other]), (FLAME_TICKS, 0));
+        // its last cells burn on after it is over
+        let start = st.tick - r.t as u32;
+        st.raid = None;
+        st.tick = start + Raid::lands(r.steps() - 1) as u32 + 10;
+        let (rest, fire) = split_raid_fire(&st).expect("the raid's fire still burns");
+        assert_eq!((rest.flames[hit], fire.flames[hit]), (0, FLAME_TICKS));
+    }
+
+    /// Each bomb jolts the screen, never further than SHAKE_PX, and it is
+    /// still once they are all off, also after the raid is over.
+    #[test]
+    fn a_raids_bombs_shake_the_screen_and_it_settles() {
+        let mut st = raid_game();
+        let peak = 23.0 * FRAC_PI_2; // sin = 1
+        st.tick = 1000;
+        let mut r = Raid { vertical: true, line: 3, back: true, t: Raid::lands(0) - 1 };
+        st.raid = Some(r);
+        assert_eq!(raid_shake(&st, peak), (0.0, 0.0), "no bomb has gone off yet");
+        for t in Raid::lands(0)..=Raid::lands(r.steps() - 1) {
+            r.t = t;
+            st.raid = Some(r);
+            st.tick = 1000 + (t - (Raid::lands(0) - 1)) as u32;
+            let (dx, dy) = raid_shake(&st, peak);
+            assert!(dx.abs() <= SHAKE_PX + 1e-9 && dy.abs() <= SHAKE_PX, "{t}: {dx} {dy}");
+        }
+        r.t = Raid::lands(0);
+        st.raid = Some(r);
+        st.tick = 2000;
+        assert!((raid_shake(&st, peak).0 - SHAKE_PX).abs() < 1e-9, "a bomb that just went off shakes it fully");
+        // over: the last bomb still settles, then it is still
+        let start = st.tick - r.t as u32;
+        st.raid = None;
+        let last = Raid::lands(r.steps() - 1) as u32;
+        let even_last = Raid::lands((r.steps() - 1) / 2 * 2) as u32;
+        st.tick = start + even_last + 2;
+        assert!(raid_shake(&st, peak).0 > 0.0, "the last bomb shakes it after the raid is over");
+        st.tick = start + last + SHAKE_TICKS as u32;
+        assert_eq!(raid_shake(&st, peak), (0.0, 0.0));
+    }
+
+    /// Every theme and every brush set has a sheet of its own; a brush set
+    /// keeps its theme's rules and is drawn with the brush on a floor of its
+    /// own, and the sets the maps were made with are not brushed.
+    #[test]
+    fn brush_sets_have_their_own_sheets_and_floors() {
+        let sheets: Vec<usize> = (0..BRUSH + BRUSH_THEMES.len()).map(|k| tile_sheet(k).expect("a sheet") as usize).collect();
+        for (k, s) in sheets.iter().enumerate() {
+            assert!(!sheets[..k].contains(s), "kind {k} shares a sheet");
+        }
+        for k in 0..BRUSH_THEMES.len() {
+            assert_eq!(base(BRUSH + k), k);
+            assert!(brush(BRUSH + k) && !brush(k));
+            assert_ne!(theme(BRUSH + k).floor, theme(k).floor);
+        }
+        assert!(brush(CHRISTMAS));
+        for m in bb_sim::maps::MAPS.iter() {
+            assert_eq!(theme_kind(m.theme), m.theme as usize, "{} has a theme this client draws", m.name);
         }
     }
 }

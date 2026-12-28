@@ -1,6 +1,7 @@
 """Cuts Gemini's sheets out and packs them for the game.
 
-    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle lake desert meadow frost workshop lava christmas backdrops]
+    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle lake desert meadow frost workshop lava christmas
+        meadow-brush frost-brush workshop-brush lava-brush jungle-brush lake-brush desert-brush backdrops]
 
 Needs numpy and Pillow, any OS. Reads art-direction/<planes|boss|bombs|jungle|lake|desert>/:
 sheets drawn by Gemini (prompts in PROMPTS-PLANES.md and PROMPTS-BOSS.md), a grid
@@ -33,21 +34,23 @@ GAP = 4
 # the cell from its centre, and how far the wings beat. The game picks one of these
 # for each raid: delete a line to retire a plane.
 PLANES = [
-    ("Đỏ Kinh Điển", "gemini-1.webp", 0, [(0.37, 0, 0.20)], [], 0),
-    ("Ong Mật", "gemini-1.webp", 1, [(0.383, 0, 0.17)], [], 0.06),
-    ("Cá Mập", "gemini-1.webp", 2, [], [], 0),
-    ("Vận Tải Hai Máy", "gemini-1.webp", 3, [(0.232, -0.274, 0.14), (0.232, 0.274, 0.14)], [], 0),
-    ("Núi Lửa", "gemini-1.webp", 4, [], [(-0.455, -0.071, 0.05), (-0.455, 0.068, 0.05)], 0),
-    ("Thuỷ Phi Cơ Tuyết", "gemini-1.webp", 5, [(0.39, 0, 0.20)], [], 0),
-    ("Vịt Phi Công", "gemini-2.webp", 0, [], [], 0.05),
-    ("Máy Bay Giấy", "gemini-2.webp", 1, [], [], 0.02),
-    ("Pháo Đài Đồng", "gemini-2.webp", 2, [(0.21, -0.288, 0.13), (0.21, 0.288, 0.13), (0.40, 0, 0.18)], [], 0),
-    ("Tên Lửa Nhí", "gemini-2.webp", 3, [], [(-0.47, 0, 0.085)], 0),
-    ("Rồng Con", "gemini-2.webp", 4, [], [], 0.06),
-    ("Hai Tầng Cánh", "gemini-2.webp", 5, [(0.395, 0, 0.21)], [], 0),
-    ("Cà Rốt", "carrot.png", None, [(0.395, 0, 0.19)], [], 0),
-    ("Bọ Rùa", "ladybug.png", None, [(0.36, 0, 0.19)], [], 0),
-    ("Dưa Hấu", "watermelon.png", None, [(0.355, 0, 0.19)], [], 0),
+    # futuristic fighter jets drawn by klein on this Mac (gen_jets.py), flames at
+    # their glowing exhausts, measured on the cut-out pictures
+    ("Phượng Đỏ", "jet-00.webp", None, [], [(-0.381, -0.143, 0.047), (-0.381, 0.145, 0.05)], 0),
+    ("Mũi Tên Xanh", "jet-01.webp", None, [], [(-0.419, -0.003, 0.044)], 0),
+    ("Ong Bắp Cày", "jet-02.webp", None, [], [(-0.433, -0.15, 0.055), (-0.436, 0.153, 0.055)], 0),
+    ("Song Thân", "jet-03.webp", None, [], [(-0.393, 0.011, 0.039)], 0),
+    ("Pháo Đài Cam", "jet-04.webp", None, [], [(-0.316, 0.017, 0.042)], 0),
+    ("Lá Thép", "jet-05.webp", None, [], [(-0.373, -0.153, 0.041), (-0.373, 0.16, 0.042)], 0),
+    ("Cánh Dơi", "jet-06.webp", None, [], [(-0.43, 0.0, 0.03)], 0),
+    ("Bạc Sao", "jet-07.webp", None, [], [(-0.422, -0.006, 0.039)], 0),
+    ("Kim Cương", "jet-08.webp", None, [], [(-0.411, 0.0, 0.06)], 0),
+    ("Sấm Sét", "jet-09.webp", None, [], [(-0.423, 0.009, 0.05)], 0),
+    ("Hổ Lửa", "jet-10.webp", None, [], [(-0.395, 0.01, 0.04)], 0),
+    ("Cá Đuối", "jet-11.webp", None, [], [(-0.4, 0.0, 0.05)], 0),
+    ("Vàng Kim", "jet-12.webp", None, [], [(-0.44, 0.0, 0.045)], 0),
+    ("Vòng Lửa", "jet-13.webp", None, [], [(-0.37, 0.006, 0.056)], 0),
+    ("Băng Giá", "jet-14.webp", None, [], [(-0.4, -0.141, 0.04), (-0.38, 0.0, 0.044), (-0.403, 0.152, 0.039)], 0),
 ]
 
 
@@ -206,15 +209,17 @@ def bombs() -> None:
     pack("bombs", [fit(cut(ART / "bombs" / "gemini-bombs.webp", n, 3, 2), 128, True) for n in range(6)], ((255, 40, 30), 0.6))
 
 
+def brush(theme: str, name: str) -> None:
+    """A theme's brush-painted set (arcane_paint.py), its cells ready to pack: the
+    sheet `name` (`<theme>-brush`, or Christmas Eve's own)."""
+    sheet = Image.open(ART / "arcane" / f"{theme}.webp").convert("RGBA")
+    pack(name, [sheet.crop((n * 160, 0, (n + 1) * 160, 160)) for n in range(9)], None)
+
+
 def tiles(theme: str, body: float = 0.8, spill: float = 0, lone: tuple[int, ...] = (), extra: tuple[int, ...] = ()) -> None:
     """A map's scenery: five blocks (three walls, two crates), then four floor things.
     The cells in `lone` are pictures on their own, fitted like the floor things; those
     in `extra`, among the floor things, are blocks (faces.py EXTRA)."""
-    painted = ART / "arcane" / f"{theme}.webp"
-    if painted.exists():  # arcane_paint.py's cells are ready to pack
-        sheet = Image.open(painted).convert("RGBA")
-        pack(theme, [sheet.crop((n * 160, 0, (n + 1) * 160, 160)) for n in range(9)], None)
-        return
     cells = [cut(ART / theme / f"gemini-{theme}.webp", n, 3, 3, spill) for n in range(9)]
     pack(theme, [fit(c, 160) if n in lone or (n >= 5 and n not in extra) else block(c, 160, body) for n, c in enumerate(cells)], None)
 
@@ -245,6 +250,8 @@ if __name__ == "__main__":
               "meadow": partial(tiles, "meadow", 0.7, 0.1), "frost": partial(tiles, "frost", 0.7, 0.1),
               "workshop": partial(tiles, "workshop", 0.7, 0.1), "lava": partial(tiles, "lava", 0.7, 0.1),
               # arcane_paint.py's only: never drawn by Gemini or klein
-              "christmas": partial(tiles, "christmas")}
+              "christmas": partial(brush, "christmas", "christmas")}
+    # the brush-painted sets, each on maps of its own
+    sheets |= {f"{t}-brush": partial(brush, t, f"{t}-brush") for t in ("meadow", "frost", "workshop", "lava", "jungle", "lake", "desert")}
     for name in sys.argv[1:] or sheets:
         sheets[name]()

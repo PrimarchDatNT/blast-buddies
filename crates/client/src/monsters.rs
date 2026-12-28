@@ -1184,7 +1184,8 @@ mod tests {
     /// and every boss has a map.
     #[test]
     fn each_boss_theme_has_its_own_boss() {
-        let themes: BTreeSet<u8> = maps::MAPS.iter().filter(|m| m.mode == Mode::Boss).map(|m| m.theme).collect();
+        // a brush set's boss map has its theme's boss
+        let themes: BTreeSet<u8> = maps::MAPS.iter().filter(|m| m.mode == Mode::Boss).map(|m| maps::base(m.theme)).collect();
         let looks: Vec<&Boss> = themes.into_iter().map(boss_of).collect();
         assert_eq!(looks.len(), BOSSES.len());
         for (i, a) in looks.iter().enumerate() {

@@ -556,7 +556,8 @@ mod tests {
     #[test]
     fn every_theme_has_a_tune() {
         let js = include_str!("../../../web/music.js");
-        for name in bb_sim::maps::THEMES {
+        for theme in 0..bb_sim::maps::THEMES.len() as u8 {
+            let name = bb_sim::maps::THEMES[bb_sim::maps::base(theme) as usize];
             assert!(js.contains(&format!("\n  {name}: {{\n    title:")), "web/music.js has no {name}");
         }
     }
