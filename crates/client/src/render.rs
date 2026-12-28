@@ -833,6 +833,60 @@ fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, s: f64
     }
 }
 
+/// The warning before an air raid: a flashing banner, and arrows chasing in
+/// over the cells where the plane will come in, the way it will fly.
+fn draw_raid_warning(ctx: &CanvasRenderingContext2d, st: &State, r: Raid, time: f64) {
+    let blink = (time / 180.0) as i64 % 2 == 0;
+    let cy = HUD + MARGIN / 2.0 + if st.mode == Mode::Boss { 28.0 } else { 0.0 };
+    let (text, size) = ("MÁY BAY DỘI BOM!", 17.0);
+    let w = text_width(ctx, text, size, 800) + 34.0 + size;
+    let h = size + 14.0;
+    let x = GAME_W as f64 / 2.0 - w / 2.0;
+    card(ctx, (x, cy - h / 2.0, w, h), h / 2.0, if blink { "#e23e28" } else { RED_D }, 2.5);
+    warning_sign(ctx, x + 12.0 + size * 0.55, cy, size * 0.55);
+    ink_text(ctx, text, (x + 22.0 + size, cy + 0.5), size, 800, PAPER, "left");
+    let (dx, dy) = match (r.vertical, r.back) {
+        (false, back) => (if back { -1.0 } else { 1.0 }, 0.0),
+        (true, back) => (0.0, if back { -1.0 } else { 1.0 }),
+    };
+    let chase = time / 140.0 % 3.0;
+    for k in 0..3 {
+        let (tx, ty) = r.cell(k);
+        let (x, y) = pos(tx as f64 + 0.5, ty as f64 + 0.5);
+        let on = 1.0 - ((chase - k as f64).rem_euclid(3.0) / 3.0);
+        let s = T * 0.26;
+        // a chevron pointing (dx, dy)
+        let (px, py) = (-dy, dx);
+        let pts = [(x - dx * s + px * s, y - dy * s + py * s), (x + dx * s * 0.6, y + dy * s * 0.6), (x - dx * s - px * s, y - dy * s - py * s)];
+        ctx.set_global_alpha(0.35 + 0.65 * on);
+        ctx.set_line_cap("round");
+        ctx.set_line_join("round");
+        for (width, color) in [(9.0, INK), (5.0, "#ff5a3c")] {
+            ctx.begin_path();
+            ctx.move_to(pts[0].0, pts[0].1);
+            ctx.line_to(pts[1].0, pts[1].1);
+            ctx.line_to(pts[2].0, pts[2].1);
+            ctx.set_stroke_style_str(color);
+            ctx.set_line_width(width);
+            ctx.stroke();
+        }
+    }
+    ctx.set_global_alpha(1.0);
+}
+
+/// A yellow warning triangle with an exclamation mark, `s` from its middle to
+/// its top.
+fn warning_sign(ctx: &CanvasRenderingContext2d, x: f64, y: f64, s: f64) {
+    poly(ctx, &[(x, y - s), (x + s * 1.1, y + s * 0.85), (x - s * 1.1, y + s * 0.85)]);
+    ctx.set_fill_style_str(GOLD);
+    ctx.fill();
+    ctx.set_stroke_style_str(INK);
+    ctx.set_line_width(2.0);
+    ctx.set_line_join("round");
+    ctx.stroke();
+    ink_text(ctx, "!", (x, y + s * 0.2), s * 1.3, 800, INK, "center");
+}
+
 /// Height of a raiding plane above the floor, in px.
 const PLANE_Z: f64 = 74.0;
 
@@ -1747,17 +1801,89 @@ const CORE_W: f64 = 0.055;
 /// but not every frame.
 const ARC_MS: f64 = 70.0;
 
+thread_local! {
+    /// The last air raid seen, and the tick it was announced at: its fire burns
+    /// and the screen shakes a moment after it is over.
+    static LAST_RAID: Cell<Option<(Raid, u32)>> = const { Cell::new(None) };
+}
+
+/// The air raid under way or just over, and the ticks since it was announced.
+fn recent_raid(st: &State) -> Option<(Raid, u32)> {
+    if let Some(r) = st.raid {
+        LAST_RAID.with(|l| l.set(Some((r, st.tick.saturating_sub(r.t as u32)))));
+        return Some((r, r.t as u32));
+    }
+    let (r, start) = LAST_RAID.with(Cell::get)?;
+    let t = st.tick.checked_sub(start)?;
+    (t <= Raid::lands(r.steps() - 1) as u32 + FLAME_TICKS as u32).then_some((r, t))
+}
+
+/// The fire of an air raid apart from the rest, as two copies of `st`: the
+/// rest, and the raid's alone.
+fn split_raid_fire(st: &State) -> Option<(State, State)> {
+    let (r, _) = recent_raid(st)?;
+    let mut raid = [false; CELLS];
+    for (x, y, _, _) in r.targets() {
+        raid[(y * W + x) as usize] = true;
+    }
+    if !(0..CELLS).any(|c| raid[c] && st.flames[c] > 0) {
+        return None;
+    }
+    let (mut rest, mut fire) = (st.clone(), st.clone());
+    for (c, &hit) in raid.iter().enumerate() {
+        if hit {
+            rest.flames[c] = 0;
+        } else {
+            fire.flames[c] = 0;
+        }
+    }
+    Some((rest, fire))
+}
+
+/// Ticks the screen shakes after each of a raid's bombs goes off.
+const SHAKE_TICKS: f64 = 14.0;
+/// How far it shakes at most, in CSS px.
+pub const SHAKE_PX: f64 = 6.0;
+
+/// How far to shift the screen while an air raid's bombs go off: each one
+/// jolts it, and it settles in SHAKE_TICKS.
+pub fn raid_shake(st: &State, time: f64) -> (f64, f64) {
+    let Some((r, t)) = recent_raid(st) else { return (0.0, 0.0) };
+    let k: f64 = (0..r.steps())
+        .step_by(2)
+        .map(|step| t as f64 - Raid::lands(step) as f64)
+        .filter(|age| (0.0..SHAKE_TICKS).contains(age))
+        .map(|age| (1.0 - age / SHAKE_TICKS).powi(2))
+        .sum();
+    let a = SHAKE_PX * k.min(1.0);
+    (a * (time / 23.0).sin(), a * 0.7 * (time / 31.0 + 1.3).sin())
+}
+
 /// Blasts are beams of light lying on the floor (`BlastStyle`). With `walls`,
-/// only the part crossing walls (an air raid's), drawn over them. Without the
-/// glow layer only the core and the arcs are drawn.
-/// Gives back the blades or drills, to be drawn after everything standing on
-/// the board (their glow is already in, under it).
+/// only the part crossing walls, drawn over them. Without the glow layer only
+/// the core and the arcs are drawn. An air raid's bombs go off as explosions
+/// whatever the style (`bursts`), as the explosions style draws every blast.
+/// Gives back the blades, drills or explosions, to be drawn after everything
+/// standing on the board (their glow is already in, under it).
 fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st: &State, time: f64, zoom: f64, walls: bool) -> Over {
+    let style = &BLAST_STYLES[BLAST_STYLE.with(Cell::get)];
+    let split = if style.fx == BlastFx::Burst { None } else { split_raid_fire(st) };
+    let raid_bursts = match &split {
+        Some((_, fire)) if !walls => bursts::bursts(fire),
+        _ => Vec::new(),
+    };
+    let st = split.as_ref().map_or(st, |(rest, _)| rest);
     let beams = beams(st, time, walls);
     if beams.is_empty() {
-        return Over::default();
+        if raid_bursts.is_empty() {
+            return Over::default();
+        }
+        if let Some(l) = layers {
+            l.paint_glow(ctx, zoom, |g| bursts::draw_glow(g, &raid_bursts));
+        }
+        bursts::draw_floor(ctx, &raid_bursts, time);
+        return Over { bursts: raid_bursts, ..Over::default() };
     }
-    let style = &BLAST_STYLES[BLAST_STYLE.with(Cell::get)];
     if style.fx == BlastFx::Burst {
         // no laser: the explosions stand over the walls anyway
         if walls {
@@ -1779,6 +1905,11 @@ fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st:
     let (halo_w, body_w, inner_w, core_w) = (HALO_W * k, BODY_W * k, INNER_W * k, CORE_W * k);
     if let Some(l) = layers {
         l.paint_glow(ctx, zoom, |g| {
+            if !raid_bursts.is_empty() {
+                g.save();
+                bursts::draw_glow(g, &raid_bursts);
+                g.restore();
+            }
             blade_glow(g, &cuts, style);
             drill_glow(g, &drills, style);
             // the bolts' own glow first, in game pixels
@@ -1814,7 +1945,8 @@ fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st:
     if !walls {
         draw_flashes(ctx, st, style, time);
     }
-    Over { cuts, drills, ..Over::default() }
+    bursts::draw_floor(ctx, &raid_bursts, time);
+    Over { cuts, drills, bursts: raid_bursts }
 }
 
 /// The blades' glow, in the glow layer: a few strengths, one blurred fill
@@ -2659,10 +2791,8 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     // the HUD goes over bubbles and ghosts that rise past the top row
     draw_hud(ctx, v, teams);
     draw_boss_status(ctx, v);
-    if st.raid.is_some_and(|r| r.t < RAID_WARN) {
-        let y = HUD + MARGIN / 2.0 + if st.mode == Mode::Boss { 28.0 } else { 0.0 };
-        let blink = (v.time / 200.0) as i64 % 2 == 0;
-        pill(ctx, GAME_W as f64 / 2.0, y, "Máy bay dội bom!", 12.0, None, if blink { RED } else { AMBER });
+    if let Some(r) = st.raid.filter(|r| r.t < RAID_WARN) {
+        draw_raid_warning(ctx, st, r, v.time);
     }
     draw_labels(ctx, v, teams);
     draw_overlay(ctx, v, teams);
@@ -3826,5 +3956,65 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn raid_game() -> State {
+        bb_sim::new_game(bb_sim::maps::first(Mode::Battle), 7, &[bb_sim::PlayerSpec { team: 0, hero: 0, skin: 0 }])
+    }
+
+    /// The plane's fire is drawn on its own, as explosions; the rest of the
+    /// fire stays as it was.
+    #[test]
+    fn a_raids_fire_is_split_off_the_rest() {
+        let mut st = raid_game();
+        st.tick = 1000;
+        let r = Raid { vertical: false, line: 6, back: false, t: Raid::lands(4) };
+        st.raid = Some(r);
+        let (hit, other) = ((6 * W + 4) as usize, (2 * W + 2) as usize);
+        assert!(r.targets().iter().any(|t| (t.1 * W + t.0) as usize == hit) && !r.targets().iter().any(|t| (t.1 * W + t.0) as usize == other));
+        assert!(split_raid_fire(&st).is_none(), "nothing burns yet");
+        st.flames[hit] = FLAME_TICKS;
+        st.flames[other] = FLAME_TICKS;
+        let (rest, fire) = split_raid_fire(&st).expect("the raid's fire burns");
+        assert_eq!((rest.flames[hit], rest.flames[other]), (0, FLAME_TICKS));
+        assert_eq!((fire.flames[hit], fire.flames[other]), (FLAME_TICKS, 0));
+        // its last cells burn on after it is over
+        let start = st.tick - r.t as u32;
+        st.raid = None;
+        st.tick = start + Raid::lands(r.steps() - 1) as u32 + 10;
+        let (rest, fire) = split_raid_fire(&st).expect("the raid's fire still burns");
+        assert_eq!((rest.flames[hit], fire.flames[hit]), (0, FLAME_TICKS));
+    }
+
+    /// Each bomb jolts the screen, never further than SHAKE_PX, and it is
+    /// still once they are all off, also after the raid is over.
+    #[test]
+    fn a_raids_bombs_shake_the_screen_and_it_settles() {
+        let mut st = raid_game();
+        let peak = 23.0 * FRAC_PI_2; // sin = 1
+        st.tick = 1000;
+        let mut r = Raid { vertical: true, line: 3, back: true, t: Raid::lands(0) - 1 };
+        st.raid = Some(r);
+        assert_eq!(raid_shake(&st, peak), (0.0, 0.0), "no bomb has gone off yet");
+        for t in Raid::lands(0)..=Raid::lands(r.steps() - 1) {
+            r.t = t;
+            st.raid = Some(r);
+            st.tick = 1000 + (t - (Raid::lands(0) - 1)) as u32;
+            let (dx, dy) = raid_shake(&st, peak);
+            assert!(dx.abs() <= SHAKE_PX + 1e-9 && dy.abs() <= SHAKE_PX, "{t}: {dx} {dy}");
+        }
+        r.t = Raid::lands(0);
+        st.raid = Some(r);
+        st.tick = 2000;
+        assert!((raid_shake(&st, peak).0 - SHAKE_PX).abs() < 1e-9, "a bomb that just went off shakes it fully");
+        // over: the last bomb still settles, then it is still
+        let start = st.tick - r.t as u32;
+        st.raid = None;
+        let last = Raid::lands(r.steps() - 1) as u32;
+        let even_last = Raid::lands((r.steps() - 1) / 2 * 2) as u32;
+        st.tick = start + even_last + 2;
+        assert!(raid_shake(&st, peak).0 > 0.0, "the last bomb shakes it after the raid is over");
+        st.tick = start + last + SHAKE_TICKS as u32;
+        assert_eq!(raid_shake(&st, peak), (0.0, 0.0));
     }
 }

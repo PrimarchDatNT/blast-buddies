@@ -131,6 +131,8 @@ pub struct App {
     offsets: Vec<(f64, f64)>,
     ping: Option<f64>,
     events: VecDeque<String>,
+    /// How far the canvas is shifted, in CSS px, while an air raid's bombs go off.
+    shake: (f64, f64),
 }
 
 #[wasm_bindgen]
@@ -157,6 +159,7 @@ impl App {
             offsets: Vec::new(),
             ping: None,
             events: VecDeque::new(),
+            shake: (0.0, 0.0),
         })
     }
 
@@ -328,6 +331,20 @@ impl App {
 
     fn draw(&mut self) {
         let zoom = self.canvas.width() as f64 / render::GAME_W as f64;
+        let st = match &self.mode {
+            Mode::Idle => None,
+            Mode::Offline(o) => Some(&o.st),
+            Mode::Online(n) => Some(&n.st),
+        };
+        // the screen shakes with an air raid's bombs: the canvas moves as a whole,
+        // which costs the page no drawing
+        let shake = st.map_or((0.0, 0.0), |st| render::raid_shake(st, self.now));
+        let shake = ((shake.0 * 2.0).round() / 2.0, (shake.1 * 2.0).round() / 2.0);
+        if shake != self.shake {
+            self.shake = shake;
+            let style = if shake == (0.0, 0.0) { String::new() } else { format!("transform: translate({}px, {}px)", shake.0, shake.1) };
+            let _ = self.canvas.set_attribute("style", &style);
+        }
         let (st, me, names, ping, hint) = match &self.mode {
             Mode::Idle => return render::draw_idle(&self.ctx, self.layers.as_mut(), self.now, zoom),
             Mode::Offline(o) => {
