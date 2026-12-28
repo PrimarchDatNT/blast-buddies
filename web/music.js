@@ -1,13 +1,17 @@
 // The music: one tune for each theme of the maps and one for the lobby, written for this game and played by
 // instruments made in code (the `Clip` of sfx.js). Bright, quick and bouncy like the old
-// bomb arcades: 120 to 140 beats a minute (the lobby takes it easy), a fat bass, busy little drums off the beat.
+// bomb arcades: 120 to 140 beats a minute (the lobby swings at 162), a fat bass, busy little drums off the beat.
 //
 // A tune is text. In `lead`, bars stand between |, each of 8 eighths: a digit is a degree
 // of the scale (' an octave up, a comma an octave down, # sharp), 3/4 two sixteenths,
 // - holds the last note and . is silence. `chords` has one a bar (4/5 two halves, M major
 // whatever the scale says). `bass` is eighths of 1, 3, 5 or 8 of the chord, `comp`
 // sixteenths: x the whole chord, 0 1 2 3 one note of it. Drums are sixteenths: x and o,
-// softer. sfx.html plays them all.
+// softer. A bass of 16 eighths takes two bars. `swing` is where in the beat its second
+// eighth falls: 0.5, or not given, is straight, 0.67 a shuffle. With `stop` the band
+// breaks off in every so many bars and leaves the last one to the tune. A `live` tune is
+// played as by people in a room: never quite on the beat nor twice as loud, and with the
+// room's echo. sfx.html plays them all.
 
 import { Clip } from './sfx.js';
 
@@ -42,7 +46,63 @@ const VOICES = {
   bass: (f) => stack(clip(0.9, 11), f, [1, 0.42, 0.2, 0.09], { dur: 0.9, a: 0.004, d: 0.3, fade: 0.6 }),
   tuba: (f) => stack(clip(0.9, 12), f, [0.9, 0.5, 0.26, 0.1], { dur: 0.9, a: 0.016, d: 0.34, fade: 0.3 }),
 };
-const HELD = new Set(['whistle', 'clarinet', 'brass', 'reed', 'pad', 'bass', 'tuba']);
+/** Even noise, -1 to 1, the same every time. */
+const hiss = (seed) => () => {
+  seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
+  return seed / 2147483648;
+};
+/** A plucked string at f Hz: a burst of noise that goes round and round in it and loses its
+ *  edge. `soft` is how dull it starts (0 to 1), `ring` how long it sounds, `body` the
+ *  tones of the box, as [Hz, how much]. */
+function string(f, { seconds, soft, ring, body }) {
+  const n = Math.floor(seconds * RATE);
+  const out = new Float32Array(n);
+  const noise = hiss(Math.round(f * 100));
+  const loop = RATE / f - 0.5; // the averaging below delays by half a sample
+  const size = Math.floor(loop);
+  const part = loop - size;
+  const line = new Float32Array(size + 2);
+  let low = 0;
+  for (let i = 0; i < line.length; i++) line[i] = low += (noise() - low) * (1 - soft);
+  // plucked a fifth of the way along: that overtone is missing
+  const pluck = line.map((v, i) => v - line[(i + Math.round(line.length / 5)) % line.length]);
+  const keep = 10 ** (-3 / (f * ring));
+  let was = 0;
+  for (let i = 0, w = 0; i < n; i++, w = (w + 1) % pluck.length) {
+    const a = pluck[(w + 1) % pluck.length] * part + pluck[(w + 2) % pluck.length] * (1 - part);
+    out[i] = pluck[w];
+    pluck[w] = ((a + was) / 2) * keep;
+    was = a;
+  }
+  const dry = out.slice();
+  for (const [hz_, amount] of body) {
+    const r = Math.exp((-Math.PI * hz_ * 0.12) / RATE);
+    const c = 2 * r * Math.cos((2 * Math.PI * hz_) / RATE);
+    for (let i = 0, y1 = 0, y2 = 0; i < n; i++) {
+      const y = dry[i] * (1 - r) + c * y1 - r * r * y2;
+      [y2, y1] = [y1, y];
+      out[i] += y * amount;
+    }
+  }
+  let top = 0;
+  for (const v of out) top = Math.max(top, Math.abs(v));
+  for (let i = 0; i < n; i++) out[i] *= (0.8 / top) * Math.min(1, i / 40, (n - i) / 2000);
+  return { b: out };
+}
+Object.assign(VOICES, {
+  guitar: (f) => string(f, { seconds: 1.5, soft: 0.55, ring: 1.1, body: [[108, 3], [205, 4], [390, 2]] }),
+  upright: (f) => {
+    const s = string(f, { seconds: 1.3, soft: 0.86, ring: 1.4, body: [[70, 2], [128, 4], [210, 3]] });
+    const thumb = hiss(7);
+    for (let i = 0, low = 0; i < s.b.length; i++) {
+      const t = i / RATE;
+      low += (thumb() - low) * 0.06;
+      s.b[i] = s.b[i] * 0.95 + Math.sin(2 * Math.PI * f * t) * 0.6 * Math.min(1, t / 0.012) * Math.exp(-t / 0.42) + low * 0.8 * Math.exp(-t / 0.012);
+    }
+    return s;
+  },
+});
+const HELD = new Set(['upright', 'whistle', 'clarinet', 'brass', 'reed', 'pad', 'bass', 'tuba']);
 
 const DRUMS = {
   kick: () => clip(0.3, 20).tone({ dur: 0.28, f0: 150, f1: 48, bend: 0.4, vol: 1, a: 0.002, d: 0.09 }).noise({ dur: 0.012, f0: 1800, vol: 0.4, a: 0.001, d: 0.004 }),
@@ -63,18 +123,32 @@ const DRUMS = {
   crash: () => clip(1.4, 35).noise({ dur: 1.35, f0: 5200, kind: 'high', vol: 1.2, a: 0.002, d: 0.35 }),
 };
 
+/** A drum of skin or metal: its tones as [Hz, loudness, seconds], and the rattle around them. */
+const struck = (s, seed, tones, rattle) => {
+  const c = clip(s, seed);
+  for (const [f, vol, d] of tones) c.tone({ dur: s * 0.95, f0: f * 1.06, f1: f, bend: 0.2, vol, a: 0.001, d });
+  for (const r of rattle) c.noise({ a: 0.001, dur: s * 0.95, ...r });
+  return c;
+};
+Object.assign(DRUMS, {
+  boom: () => struck(0.4, 40, [[62, 1, 0.09], [96, 0.35, 0.05], [178, 0.34, 0.035]], [{ f0: 900, vol: 0.5, d: 0.006 }, { f0: 220, q: 0.7, vol: 0.5, d: 0.03 }]),
+  crack: () => struck(0.4, 41, [[186, 0.4, 0.05], [293, 0.45, 0.035], [447, 0.16, 0.022], [703, 0.08, 0.012]], [{ f0: 2300, q: 0.4, vol: 2.4, d: 0.05 }, { f0: 6000, kind: 'high', vol: 0.5, d: 0.07 }]),
+  snap: () => struck(0.2, 42, [[1180, 0.1, 0.008]], [{ f0: 1650, q: 2.2, vol: 2.4, d: 0.011 }, { at: 0.011, f0: 2300, q: 1.6, vol: 1.8, d: 0.016 }]),
+  tick: () => struck(0.14, 43, [[5410, 0.1, 0.02], [7230, 0.1, 0.016], [8870, 0.08, 0.014]], [{ f0: 7800, kind: 'high', vol: 1.5, d: 0.022 }, { f0: 3400, q: 0.8, vol: 0.35, d: 0.012 }]),
+});
+
 /** The tunes, by the name of the theme (crates/sim/build.rs), and `lobby`. Each is A A B B: the
  *  second time through, `second` joins in a third below. */
 export const SONGS = {
-  // waiting for the others, in no hurry: clarinet, a strummed guitar, brushes
+  // waiting for the others: two friends whistling, a guitar, a double bass, snapping fingers
   lobby: {
-    title: 'Chờ bạn vào phòng', bpm: 101, key: 57, scale: MAJOR, lead: ['clarinet', 0.4], second: ['marimba', 0.36], other: ['whistle', 0.44],
-    A: { chords: '1 6 2 5 1 6 4/5 1',
-      lead: "5 . 1'/2' 3' - 2' 1' . | 6 . 1' 3' - 1' 6 . | 4' . 4'/3' 2' - 6 2' . | 7 . 2' 5' - - . . | 5 . 1'/2' 3' - 2' 1' . | 3' . 1' 6 - 1' 3' . | 4' 3' 1' 6 7 . 2' . | 1' - - . 5 5/6 5 ." },
-    B: { chords: '4 5 3 6 2 5 1 5',
-      lead: "6 - 1' 4' - 3' 1' . | 2' - 7 5 - - . . | 5 - 7 3' - 2' 7 . | 1' - 6 3 - - . . | 2' . 2'/3' 4' . 3' 2' . | 5' . 4' 2' - 7 . . | 3' . 2' 1' . 5 1' . | 2' - - . 5 6 7 ." },
-    bass: ['bass', 0.88, '1 . . 5 8 . 5 .'], comp: ['pluck', 0.22, '..x..xx...x..xx.'], pad: 0.04,
-    drums: { kick: ['x.....x...x.....', 0.6], snare: ['....x..o....x...', 0.2], shaker: ['x.o.x.o.x.o.x.oo', 0.24], block: ['...o..o....o..o.', 0.13] },
+    title: 'Chờ bạn vào phòng', bpm: 162, swing: 0.66, stop: 4, live: 0.2, key: 72, scale: MAJOR, lead: ['lips', 0.2], second: ['lips', 0.11], other: ['lips', 0.2],
+    A: { chords: '1 6 4 5 1 6 4/5 1',
+      lead: "5 - 5 6 5 - 3 - | 1' - - - 6 - . . | 6 - 6 1' 6 - 4 - | 5 - - - . . . . | 5 - 5 6 5 - 3 - | 1' - - 2' 3' - . . | 2' - 1' 6 7 - 5 - | 1' - - - . . . ." },
+    B: { chords: '4 1 4 5 4 3/6 2/5 1',
+      lead: "4' - 3' 2' 1' - 6 - | 3' - - 1' 5 - . . | 6 - 1' 2' 1' - 6 - | 7 - 2' - 5 - . . | 4' - 3' 2' 1' - 6 - | 7 - 5 - 1' - 3' - | 2' - 1' 2' 6 - 7 - | 1' - - - . . . ." },
+    bass: ['upright', 0.9, '1 - 1 . . . 5 .'], comp: ['guitar', 0.46, '....x.......x.x.'],
+    drums: { boom: ['x.............o.', 0.8], crack: ['........x.......', 0.55], snap: ['........x.......', 0.42], tick: ['o...x.o.o...x.o.', 0.18] },
   },
   // a stroll in the sun: whistle and ukulele
   meadow: {
@@ -194,23 +268,35 @@ export function melody(text) {
 export function arrange(song) {
   const six = 60 / song.bpm / 4;
   const notes = [];
-  const add = (at, len, voice, midi, gain, pan) => notes.push([at * six, len * six, voice, midi, gain, pan]);
+  // a swung beat gives its first eighth more than half of its time
+  const long = 4 * (song.swing ?? 0.5);
+  const when = (at) => {
+    const past = at % 4;
+    return at - past + (past < 2 ? (past * long) / 2 : long + ((past - 2) * (4 - long)) / 2);
+  };
+  const chance = hiss(song.bpm);
+  // a whistler goes over from note to note; the others play each by itself
+  const add = (at, len, voice, midi, gain, pan) => {
+    if (voice === 'lips') notes.push([when(at) * six, (when(at + len) - when(at)) * six, voice, midi, gain, pan]);
+    else if (song.live) notes.push([Math.max(0, when(at) * six + chance() * 0.007), len * six, voice, midi, gain * (1 + chance() * 0.14), pan]);
+    else notes.push([when(at) * six, len * six, voice, midi, gain, pan]);
+  };
   ['A', 'A', 'B', 'B'].forEach((name, k) => {
     const part = song[name];
     const from = k * 128;
     const again = k % 2 === 1;
     // the tune; the first B hands it to another player, the second has both
     const players = name === 'A' || again ? [song.lead] : [song.other];
-    if (name === 'B' && again) players.push([song.other[0], song.other[1] * 0.55]);
+    if (name === 'B' && again && !song.live) players.push([song.other[0], song.other[1] * 0.55]);
     for (const [at, len, text] of melody(part.lead)) {
       const midi = degree(song, text);
       if (midi === null) throw new Error(`no note ${text}`);
       const accent = at % 8 === 0 ? 1 : at % 4 === 0 ? 0.92 : 0.82;
-      for (const [voice, gain] of players) add(from + at, len * 0.92, voice, midi, gain * accent, 0.06);
+      for (const [voice, gain] of players) add(from + at, voice === 'lips' ? len : len * 0.92, voice, midi, gain * accent, 0.06);
       if (again && len >= 2 && !text.startsWith('#')) {
         const m = /(\d)(.*)/.exec(text);
         const under = m[1] > 2 ? `${m[1] - 2}${m[2]}` : `${+m[1] + 5}${m[2].endsWith("'") ? m[2].slice(0, -1) : `${m[2]},`}`;
-        add(from + at, len * 0.85, song.second[0], degree(song, under), song.second[1] * accent, 0.35);
+        add(from + at, song.second[0] === 'lips' ? len : len * 0.85, song.second[0], degree(song, under), song.second[1] * accent, 0.35);
       }
     }
     const chords = part.chords.split(' ').flatMap((c) => (c.includes('/') ? c.split('/') : [c, c])).map((c) => chord(song, c));
@@ -224,29 +310,35 @@ export function arrange(song) {
       const tones = now(at);
       const s = at % 16;
       const last = at >= 124;
+      if (song.stop && Math.floor(at / 16) % song.stop === song.stop - 1 && s > 0) {
+        // two strokes to call the band back in
+        if (s === 12 || s === 14) add(from + at, 1, 'crack', null, s === 12 ? 0.12 : 0.2, 0.1);
+        continue;
+      }
       if (at % 2 === 0) {
-        const b = steps[s / 2];
+        const e = (at / 2) % steps.length;
+        const b = steps[e];
         if (b !== '.' && b !== '-') {
           const root = near([tones[0]], 41)[0];
           const midi = { 1: root, 3: root + tones[1] - tones[0], 5: root + 7 - (root > 42 ? 12 : 0), 8: root + 12 }[b];
           let len = 2;
-          while (steps[s / 2 + len / 2] === '-') len += 2;
+          while (steps[e + len / 2] === '-') len += 2;
           add(from + at, len * 0.85, low, midi, lowGain * (s === 0 ? 1 : 0.85), 0);
         }
       }
       const c = comp[s];
       const keys = near(tones, 64);
-      if (c === 'x') keys.forEach((t, i) => add(from + at + i * 0.06, 1.4, hand, t, handGain, -0.28));
+      if (c === 'x') keys.forEach((t, i) => add(from + at + i * (song.live ? 0.11 : 0.06), 1.4, hand, t, handGain, -0.28));
       else if (c !== '.') add(from + at, 1.6, hand, c === '3' ? keys[0] + 12 : keys[c], handGain * 1.25, -0.28);
       if (song.pad && at % 8 === 0) keys.forEach((t) => add(from + at, 7.8, 'pad', t, song.pad, 0.2));
       for (const [drum, [beat, gain]] of Object.entries(song.drums)) {
         // the first time through is lighter, and the last beat of a part is a fill
         if ((k === 0 && at < 64 && (drum === 'snare' || drum === 'clap')) || (last && drum !== 'kick')) continue;
-        if (beat[s] !== '.') add(from + at, 1, drum, null, gain * (beat[s] === 'x' ? 1 : 0.55), { hat: 0.3, shaker: 0.35, block: -0.4, conga: 0.25, tumba: -0.2, clank: 0.4, drip: -0.45, tek: 0.25, sleigh: 0.2 }[drum] ?? 0);
+        if (beat[s] !== '.') add(from + at, 1, drum, null, gain * (beat[s] === 'x' ? 1 : 0.55), { hat: 0.3, shaker: 0.35, block: -0.4, conga: 0.25, tumba: -0.2, clank: 0.4, drip: -0.45, tek: 0.25, sleigh: 0.2, tick: 0.35, snap: -0.35, crack: 0.1 }[drum] ?? 0);
       }
       if (last) add(from + at, 1, song.drums.tom || song.drums.tumba || song.drums.dum ? Object.keys(song.drums).find((d) => ['tom', 'tumba', 'dum'].includes(d)) : 'snare', null, 0.2 + 0.06 * (at - 124), 0);
     }
-    if (k > 0) add(from, 1, 'crash', null, 0.16, 0.15);
+    if (k > 0 && !song.live) add(from, 1, 'crash', null, 0.16, 0.15);
   });
   return { length: 512 * six, notes };
 }
@@ -281,6 +373,80 @@ function air(x) {
   for (let i = 0; i < x.length; i++) x[i] = step(x[i]);
 }
 
+/** Someone whistles `line`, notes as in `arrange`, into both channels: nearly a pure tone,
+ *  with breath around it, that slides from note to note and trembles on the long ones. */
+function whistled(line, sides, seed) {
+  const noise = hiss(seed);
+  const n = sides[0].length;
+  const near = (seconds) => 1 - Math.exp(-1 / (seconds * RATE));
+  const [slide, rise, fall, wander] = [near(0.007), near(0.014), near(0.03), near(0.12)];
+  const late = 0.004 + (seed % 3) * 0.006; // no two of them breathe as one
+  const own = ((seed % 5) - 2) * 0.03; // nor are quite in tune
+  let [k, pitch, amp, turn, drift, b1, b2] = [-1, line[0][3], 0, 0, 0, 0, 0];
+  const end = Math.floor((line.at(-1)[0] + line.at(-1)[1] + 0.3) * RATE);
+  for (let i = Math.floor(line[0][0] * RATE); i < end; i++) {
+    const t = i / RATE - late;
+    if (k + 1 < line.length && t >= line[k + 1][0]) {
+      k++;
+      if (k === 0 || line[k][0] - line[k - 1][0] - line[k - 1][1] > 0.02) pitch = line[k][3] - 0.8; // out of a rest it comes from below
+    }
+    if (k < 0) continue;
+    const [at, len, , midi, gain, pan] = line[k];
+    const into = t - at;
+    pitch += (midi - pitch) * slide;
+    drift += (noise() * 12 - drift) * wander * 0.02;
+    const shake = Math.min(1, Math.max(0, (into - 0.2) / 0.3)) * 0.16 * Math.sin(2 * Math.PI * 5.2 * t + seed);
+    const f = hz(pitch + own + shake + drift * 0.4);
+    const want = into < len - 0.02 || (line[k + 1] && line[k + 1][0] - at - len < 0.02) ? gain * (1 - 0.4 * Math.exp(-into / 0.022)) * (1 - 0.18 * Math.min(1, into / 0.7)) : 0;
+    amp += (want - amp) * (want > amp ? rise : fall);
+    turn += (2 * Math.PI * f) / RATE;
+    // breath: noise through a filter that follows the note
+    const w = 2 * Math.sin((Math.PI * f) / RATE);
+    b2 += w * b1;
+    b1 += w * (noise() - b2 - 0.22 * b1);
+    const v = amp * (Math.sin(turn) + 0.07 * Math.sin(2 * turn) + 0.045 * Math.sin(3 * turn) + 0.2 * b1 + 0.012 * noise());
+    sides[0][i % n] += v * Math.cos(((pan + 1) * Math.PI) / 4);
+    sides[1][i % n] += v * Math.sin(((pan + 1) * Math.PI) / 4);
+  }
+}
+
+/** The room a live tune is played in: early echoes off its walls and a short tail. */
+function room(sides, wet) {
+  const n = sides[0].length;
+  const dry = sides.map((x) => x.slice());
+  [[1557, 1277, 1801, 1103], [1621, 1351, 1723, 1187]].forEach((sizes, side) => {
+    const x = dry[side];
+    const y = dry[1 - side];
+    const sent = new Float32Array(n);
+    // the low end stays out of it
+    for (let i = 0, low = 0; i < n; i++) {
+      const v = 0.7 * x[(i - 420 + n) % n] + 0.4 * y[(i - 690 + n) % n] + 0.3 * x[(i - 1130 + n) % n];
+      low += (v - low) * 0.04;
+      sent[i] = v - low;
+    }
+    const tail = new Float32Array(n);
+    for (const size of sizes) {
+      const line = new Float32Array(size);
+      // it goes round: begin a second early, to have the end's echo at the start
+      for (let i = -RATE, p = 0, low = 0; i < n; i++, p = (p + 1) % size) {
+        const v = line[p];
+        low += (v - low) * 0.45;
+        line[p] = sent[(i + n) % n] + low * 0.74;
+        if (i >= 0) tail[i] += v;
+      }
+    }
+    for (const size of [225, 556]) {
+      const line = new Float32Array(size);
+      for (let i = 0, p = 0; i < n; i++, p = (p + 1) % size) {
+        const v = line[p] - 0.5 * tail[i];
+        line[p] = tail[i] + 0.5 * v;
+        tail[i] = v;
+      }
+    }
+    for (let i = 0; i < n; i++) sides[side][i] += tail[i] * wet;
+  });
+}
+
 /** Plays a song into two channels, left and right, to be repeated without a gap: what
  *  rings on past the end is heard over the start. */
 export function mix(song) {
@@ -290,6 +456,7 @@ export function mix(song) {
   const [left, right] = sides;
   const go = 0.05 * RATE; // how long a note takes to stop once let go
   for (const [at, len, voice, midi, gain, pan] of notes) {
+    if (voice === 'lips') continue;
     const [data, speed] = sample(voice, midi);
     const off = HELD.has(voice) ? Math.floor(len * RATE) : Infinity;
     const l = Math.cos(((pan + 1) * Math.PI) / 4) * gain;
@@ -306,7 +473,10 @@ export function mix(song) {
       if (++i === n) i = 0;
     }
   }
-  sides.forEach(air);
+  const lips = notes.filter((x) => x[2] === 'lips');
+  [...new Set(lips.map((x) => x[5]))].forEach((pan, i) => whistled(lips.filter((x) => x[5] === pan), sides, 11 + i));
+  if (song.live) room(sides, song.live);
+  else sides.forEach(air);
   // every song as loud as the others
   let sum = 0;
   for (const x of sides) for (const v of x) sum += v * v;
