@@ -53,6 +53,8 @@ const FEET: f64 = 2.0;
 /// Outline width of the scenery.
 const LW: f64 = 2.6;
 const SHADOW: &str = "rgba(42,37,33,0.2)";
+/// The blocks' shadows, violet like the shade painted on them.
+const BLOCK_SHADOW: &str = "rgba(24,18,58,0.4)";
 /// How far below the cell's centre a bomb rests, so it sits in its cell.
 const BOMB_DROP: f64 = 4.0;
 
@@ -250,7 +252,11 @@ fn draw_on_floor(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile]) {
     }
     draw_block_shadows(ctx, kind, tiles);
     if kind == LAKE {
-        ambient::floor_light(ctx, &lanterns(tiles));
+        ambient::floor_light(ctx, &lanterns(tiles), "6,40,32");
+    }
+    if kind == CHRISTMAS {
+        let firs: Vec<usize> = (0..tiles.len()).filter(|&c| tiles[c] == Tile::Wall && wall_art(c) == 0).collect();
+        ambient::floor_light(ctx, &firs, "22,14,70");
     }
 }
 
@@ -283,7 +289,7 @@ fn draw_block_shadows(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile
         };
         add_block_shadow(ctx, tx as f64 + 1.0 - m, ty as f64 + m, ty as f64 + 1.0 - m, reach);
     }
-    ctx.set_fill_style_str(SHADOW);
+    ctx.set_fill_style_str(BLOCK_SHADOW);
     ctx.fill();
 }
 
@@ -457,6 +463,8 @@ impl Fx {
 struct Theme {
     /// Checkerboard floor colours.
     floor: [&'static str; 2],
+    /// Light and dark of the brush strokes on the floor (`draw_strokes`).
+    strokes: [&'static str; 2],
     seam: &'static str,
     /// The front of the slab.
     side: &'static str,
@@ -469,52 +477,57 @@ struct Theme {
 }
 
 /// In the order of `THEMES` in crates/sim/build.rs: meadow, frost, workshop,
-/// lava, jungle, lake, desert.
-const THEMES: [Theme; 7] = [
+/// lava, jungle, lake, desert, christmas.
+const THEMES: [Theme; 8] = [
     Theme {
-        floor: ["#c0ea8c", "#b1e077"],
-        seam: "#98ce64",
-        side: "#ae7e42",
+        floor: ["#a3b85a", "#93ad55"],
+        strokes: ["#ecdf8a", "#4f8a62"],
+        seam: "#64853f",
+        side: "#6e4a3a",
         wall: ["#8ed74b", "#5fa637", "#418624"],
-        crate_: ["#febf49", "#e49524", "#b06f24"],
+        crate_: ["#e0a040", "#b5672f", "#5a2a3a"],
         trim: "#8e571c",
         decor: "#53982d",
     },
     Theme {
-        floor: ["#afd5fe", "#9cc6f9"],
-        seam: "#83b0ed",
-        side: "#6f9ada",
+        floor: ["#a9c4e2", "#98b6da"],
+        strokes: ["#fbfaf0", "#6f86c8"],
+        seam: "#6c86bc",
+        side: "#4a64a8",
         wall: ["#a1ccff", "#5da4f6", "#3780e0"],
-        crate_: ["#b891ff", "#9264f2", "#7244d9"],
+        crate_: ["#c42a48", "#1f8a6c", "#e0a02c"],
         trim: "#ee1f10",
         decor: "#ffffff",
     },
-    // grey concrete, black and yellow iron pillars, grey electric cabinets,
-    // dark yellow wooden crates and orange boxes: the shards of a crate are of both
+    // slate paving, blue iron pillars framed in brass, steel cabinets, wooden crates
+    // and red boxes: the shards of a crate are of both
     Theme {
-        floor: ["#c6c8ca", "#bbbec1"],
-        seam: "#a4a8ac",
-        side: "#6c7075",
+        floor: ["#6f7f92", "#667488"],
+        strokes: ["#b9c9c4", "#4a4a78"],
+        seam: "#3f4663",
+        side: "#2f3450",
         wall: ["#45464b", "#2c2d31", "#1c1d20"],
-        crate_: ["#d69e22", "#e8781a", "#8a5a1e"],
+        crate_: ["#b5672f", "#d0503a", "#5a2a3a"],
         trim: "#f3d9a4",
         decor: "#8f9396",
     },
     Theme {
-        floor: ["#f7bf82", "#ecae69"],
-        seam: "#d78d4e",
-        side: "#864026",
+        floor: ["#8f7080", "#836676"],
+        strokes: ["#e0a890", "#4c3560"],
+        seam: "#54384f",
+        side: "#4a2438",
         wall: ["#7c759e", "#534e75", "#373356"],
-        crate_: ["#f6a72f", "#c27a23", "#9a5912"],
+        crate_: ["#ff9a2c", "#c87440", "#6a2a48"],
         trim: "#563321",
         decor: "#e63f0e",
     },
     Theme {
-        floor: ["#86bf5e", "#78b152"],
-        seam: "#649c42",
-        side: "#7a5a34",
+        floor: ["#7a9a5a", "#6d8f56"],
+        strokes: ["#d8d488", "#2f6458"],
+        seam: "#466848",
+        side: "#4a4238",
         wall: ["#a9b39a", "#7c886f", "#4f5b46"],
-        crate_: ["#f2c14e", "#cf9330", "#8f5f1e"],
+        crate_: ["#d09a34", "#b5672f", "#74402c"],
         trim: "#7a4a1c",
         decor: "#3f7d2f",
     },
@@ -522,8 +535,9 @@ const THEMES: [Theme; 7] = [
     // are holes in the raft down to it, emerald from light to deep
     Theme {
         // the deep green of a jungle lagoon at night
-        floor: ["#3c4a37", "#374432"],
-        seam: "#24301f",
+        floor: ["#3c4a3e", "#35433c"],
+        strokes: ["#8f9a62", "#1c3440"],
+        seam: "#1e2a2a",
         side: "#168f77",
         wall: ["#a4f6de", "#52d8b8", "#1ca58c"],
         // white paper, warm light and dark wood: the shards of a lantern or a crate
@@ -532,13 +546,26 @@ const THEMES: [Theme; 7] = [
         decor: "#7a6038",
     },
     Theme {
-        floor: ["#ecd49c", "#e6cc92"],
-        seam: "#cca96a",
-        side: "#b07a45",
+        floor: ["#dcb87a", "#d3ad72"],
+        strokes: ["#ffecb0", "#a8686a"],
+        seam: "#a87a56",
+        side: "#8a4f46",
         wall: ["#d99a62", "#b4713f", "#86502c"],
-        crate_: ["#d9774a", "#b4552f", "#83391d"],
+        crate_: ["#c89a5c", "#c23a3a", "#1f9aa0"],
         trim: "#f3d9a4",
         decor: "#b3925a",
+    },
+    // snow at dusk, violet where the frost's ice is pale blue
+    Theme {
+        floor: ["#8f93c6", "#8287bd"],
+        strokes: ["#f0e4f0", "#4c4a94"],
+        seam: "#5c5fa0",
+        side: "#3a3878",
+        wall: ["#6fb054", "#2f7d45", "#17523f"],
+        // gingerbread, Santa's red and the fur on it
+        crate_: ["#b8662c", "#c8323c", "#fff4e4"],
+        trim: "#ffc648",
+        decor: "#ffffff",
     },
 ];
 const MEADOW: usize = bb_sim::maps::MEADOW as usize;
@@ -548,6 +575,7 @@ const LAVA: usize = bb_sim::maps::LAVA as usize;
 const JUNGLE: usize = bb_sim::maps::JUNGLE as usize;
 const LAKE: usize = bb_sim::maps::LAKE as usize;
 const DESERT: usize = bb_sim::maps::DESERT as usize;
+const CHRISTMAS: usize = bb_sim::maps::CHRISTMAS as usize;
 
 /// The generated blocks and floor things of a theme: every theme has them now.
 /// All such sheets are alike: three walls, two crates, then four things on the
@@ -561,6 +589,7 @@ fn tile_sheet(kind: usize) -> Option<Sheet> {
         JUNGLE => Some(Sheet::Jungle),
         LAKE => Some(Sheet::Lake),
         DESERT => Some(Sheet::Desert),
+        CHRISTMAS => Some(Sheet::Christmas),
         _ => None,
     }
 }
@@ -579,11 +608,12 @@ const ART_FLOOR: usize = 5;
 /// desert's little cactus, which looks like the walls' and yet is walked over;
 /// nor the frost's ice crystal and the volcano's crystal and ember, which pass
 /// for a gem to pick up or for fire, nor the frost's round heap of snow, a white
-/// disc like a ball or a hole.
+/// disc like a ball or a hole, nor Christmas Eve's star cookie, a prize by its looks.
 fn floor_things(kind: usize) -> &'static [usize] {
     match kind {
         LAKE => &[0, 1, 3],
         DESERT => &[1, 2, 3],
+        CHRISTMAS => &[0, 1, 3],
         FROST => &[1, 2],
         LAVA => &[1, 2],
         _ => &[0, 1, 2, 3],
@@ -970,6 +1000,7 @@ fn draw_board(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
     ctx.set_fill_style_str(th.floor[1]);
     ctx.fill();
 
+    draw_strokes(ctx, th, kind);
     match kind {
         LAKE => draw_raft(ctx, th),
         DESERT => draw_sand(ctx, th),
@@ -982,6 +1013,34 @@ fn draw_board(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
     ctx.set_stroke_style_str(INK);
     ctx.set_line_width(LW);
     ctx.stroke();
+}
+
+/// The floor as painted as the blocks on it (art-direction/cutout/arcane_paint.py):
+/// each cell a shade of its own, a few broad slanting strokes on it, and light
+/// caught along its far edge. Faint, so that heroes, bombs and the red of a coming
+/// blast stand out. Drawn once, with the ground.
+fn draw_strokes(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
+    for c in 0..CELLS {
+        let (tx, ty) = cell_grid(c);
+        let (x0, y0) = pos(tx as f64, ty as f64);
+        let r = cell_hash(c, 97);
+        ctx.set_global_alpha(((r >> 1) % 20) as f64 / 100.0);
+        rect(ctx, th.strokes[(r & 1) as usize], x0, y0, T, T);
+        for k in 0..5 {
+            let r = cell_hash(c * 5 + k, 101);
+            let x = x0 + (0.05 + ((r >> 1) % 52) as f64 / 100.0) * T;
+            let y = y0 + (0.14 + ((r >> 8) % 78) as f64 / 100.0) * T;
+            let long = (0.2 + ((r >> 15) % 18) as f64 / 100.0) * T;
+            ctx.set_global_alpha(0.08 + ((r >> 20) % 14) as f64 / 100.0);
+            line(ctx, (x, y), (x + long, y - long * 0.22), 2.0 + ((r >> 25) % 4) as f64, th.strokes[(r & 1) as usize]);
+        }
+        // the lake's floor is poles, not slabs, and the desert's is loose sand
+        if kind != LAKE && kind != DESERT {
+            ctx.set_global_alpha(0.45);
+            line(ctx, (x0 + 2.0, y0 + 2.0), (x0 + (0.3 + ((r >> 8) % 50) as f64 / 100.0) * T, y0 + 2.0), 1.0, th.strokes[0]);
+        }
+    }
+    ctx.set_global_alpha(1.0);
 }
 
 /// The lines between floor cells.
@@ -999,7 +1058,7 @@ fn draw_seams(ctx: &CanvasRenderingContext2d, th: &Theme) {
         ctx.line_to(OX + w, y);
     }
     ctx.set_stroke_style_str(th.seam);
-    ctx.set_line_width(1.0);
+    ctx.set_line_width(1.8);
     ctx.stroke();
 }
 
@@ -1308,6 +1367,12 @@ fn draw_decor(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
     }
 }
 
+/// Which of a sheet's three walls stands on cell `c`: mostly the first, plain
+/// one, some the second, a few the third.
+fn wall_art(c: usize) -> usize {
+    [0, 0, 0, 1, 1, 2][cell_hash(c, 11) as usize % 6]
+}
+
 fn draw_wall(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize, c: usize) {
     if kind == LAKE {
         return; // a hole in the raft, painted with the floor (`draw_holes`)
@@ -1317,8 +1382,7 @@ fn draw_wall(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize, c: usize) 
     let (x1, y1) = (tx as f64 + 0.98, ty as f64 + 0.98);
     let r = cell_hash(c, 11);
     if let Some(sheet) = art(kind) {
-        // mostly the first, plain one, some the second, a few the third
-        return art_block(ctx, sheet, [0, 0, 0, 1, 1, 2][r as usize % 6], (x0, y0, x1, y1), WALL_H);
+        return art_block(ctx, sheet, wall_art(c), (x0, y0, x1, y1), WALL_H);
     }
     block(ctx, (x0, y0, x1, y1), 0.0, WALL_H, [th.wall[0], th.wall[1]]);
     let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
@@ -2587,8 +2651,10 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
         }
         ctx.set_global_alpha(1.0);
     }
-    if kind == LAKE {
-        ambient::fireflies(ctx, v.time);
+    match kind {
+        LAKE => ambient::fireflies(ctx, v.time),
+        CHRISTMAS => ambient::snowfall(ctx, v.time),
+        _ => {}
     }
     // the HUD goes over bubbles and ghosts that rise past the top row
     draw_hud(ctx, v, teams);

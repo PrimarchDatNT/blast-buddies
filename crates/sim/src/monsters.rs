@@ -40,7 +40,8 @@ impl Boss {
     pub fn of(theme: u8) -> Boss {
         match theme {
             maps::MEADOW => Boss::Mole,
-            maps::FROST => Boss::Crab,
+            // no boss map is a Christmas one yet: the crab carries ice, so it would fit
+            maps::FROST | maps::CHRISTMAS => Boss::Crab,
             maps::WORKSHOP => Boss::Beetle,
             maps::JUNGLE => Boss::Leopard,
             maps::LAKE => Boss::Hippo,

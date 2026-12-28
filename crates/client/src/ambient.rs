@@ -2,7 +2,8 @@
 //! raft's holes under the water lilies, the water mirrors the players walking
 //! by, and fireflies drift over the board and over the page round it; the paper
 //! lanterns' warm light and the dusk at the board's edges lie in the floor,
-//! drawn once (`floor_light`). The other maps have none yet. Nothing here
+//! drawn once (`floor_light`). On Christmas Eve snow falls, and the firs' lights
+//! lie on the snow the same way. The other maps have none yet. Nothing here
 //! touches the game.
 //!
 //! Cheap on purpose: the lanterns' light wavering like candles every frame, the
@@ -122,11 +123,11 @@ fn blob_at(ctx: &CanvasRenderingContext2d, x: f64, y: f64, heading: f64, ahead: 
 
 
 /// The light that does not move, drawn with the floor (once, and again when a
-/// crate breaks): a pool of warm light round the foot of each paper lantern
-/// (`lit`, their cells), on the raft and the water, then dusk at the board's
-/// edges, darkening toward its corners. It wavered like candlelight each frame
+/// crate breaks): a pool of warm light round the foot of each paper lantern or
+/// fir hung with lights (`lit`, their cells), then dusk (`dusk`, its r,g,b) at
+/// the board's edges, darkening toward its corners. It wavered like candlelight each frame
 /// for a while, and the frames slowed down.
-pub fn floor_light(ctx: &CanvasRenderingContext2d, lit: &[usize]) {
+pub fn floor_light(ctx: &CanvasRenderingContext2d, lit: &[usize], dusk: &str) {
     ctx.save();
     let _ = ctx.set_global_composite_operation("lighter");
     for &c in lit {
@@ -142,10 +143,10 @@ pub fn floor_light(ctx: &CanvasRenderingContext2d, lit: &[usize]) {
     ctx.restore();
     let (w, h) = (W as f64 * T, H as f64 * T);
     let (cx, cy) = (OX + w / 2.0, OY + h / 2.0);
-    let Ok(dusk) = ctx.create_radial_gradient(cx, cy, h * 0.3, cx, cy, w * 0.6) else { return };
-    let _ = dusk.add_color_stop(0.0, "rgba(6,40,32,0)");
-    let _ = dusk.add_color_stop(1.0, "rgba(6,40,32,0.24)");
-    ctx.set_fill_style_canvas_gradient(&dusk);
+    let Ok(shade) = ctx.create_radial_gradient(cx, cy, h * 0.3, cx, cy, w * 0.6) else { return };
+    let _ = shade.add_color_stop(0.0, &format!("rgba({dusk},0)"));
+    let _ = shade.add_color_stop(1.0, &format!("rgba({dusk},0.24)"));
+    ctx.set_fill_style_canvas_gradient(&shade);
     ctx.fill_rect(OX, OY, w, h);
 }
 
@@ -196,5 +197,35 @@ pub fn fireflies(ctx: &CanvasRenderingContext2d, time: f64) {
             let _ = ctx.draw_image_with_html_canvas_element_and_dw_and_dh(glow, x - halo, y - halo, 2.0 * halo, 2.0 * halo);
         }
     });
+    ctx.set_global_alpha(1.0);
+}
+
+const FLAKES: usize = 70;
+
+/// Snow drifting down over the board and the page round it, the nearer flakes
+/// bigger, faster and swaying wider. Small, pale and see-through: nothing to
+/// take for an item or a blast. One path for each of three depths, no gradient.
+pub fn snowfall(ctx: &CanvasRenderingContext2d, time: f64) {
+    let t = time / 1000.0;
+    // from above the canvas to below it, so that no flake pops in or out
+    let (w, h) = (GAME_W as f64 + 40.0, GAME_H as f64 + 20.0);
+    ctx.set_fill_style_str("#ffffff");
+    for depth in 0..3 {
+        let near = depth as f64;
+        ctx.set_global_alpha(0.4 + 0.15 * near);
+        ctx.begin_path();
+        for i in (depth..FLAKES).step_by(3) {
+            let r = cell_hash(i, 113);
+            let p = (r >> 20) as f64 / 4096.0 * TAU;
+            let speed = 16.0 + 11.0 * near + (r % 8) as f64;
+            let x = (r % 1009) as f64 / 1009.0 * w + t * 5.0 + (t * 0.6 + p).sin() * (8.0 + 5.0 * near);
+            let y = ((r >> 10) % 1013) as f64 / 1013.0 * h + t * speed;
+            let (x, y) = (x.rem_euclid(w) - 20.0, y.rem_euclid(h) - 10.0);
+            let size = 1.1 + 0.6 * near;
+            ctx.move_to(x + size, y);
+            let _ = ctx.arc(x, y, size, 0.0, TAU);
+        }
+        ctx.fill();
+    }
     ctx.set_global_alpha(1.0);
 }
