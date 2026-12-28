@@ -38,7 +38,7 @@ pub enum Boss {
 
 impl Boss {
     pub fn of(theme: u8) -> Boss {
-        match theme {
+        match maps::base(theme) {
             maps::MEADOW => Boss::Mole,
             // no boss map is a Christmas one yet: the crab carries ice, so it would fit
             maps::FROST | maps::CHRISTMAS => Boss::Crab,

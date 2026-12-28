@@ -26,6 +26,15 @@ pub const LAKE: u8 = 5;
 pub const DESERT: u8 = 6;
 /// Christmas Eve's.
 pub const CHRISTMAS: u8 = 7;
+/// A theme painted with the brush (art-direction/cutout/arcane_paint.py) instead
+/// of the set its maps were made with: the theme plus BRUSH. Christmas Eve has
+/// only that one.
+pub const BRUSH: u8 = 8;
+
+/// The theme whose rules a map plays by: `theme`, or the one its brush set is of.
+pub fn base(theme: u8) -> u8 {
+    if theme >= BRUSH { theme - BRUSH } else { theme }
+}
 
 /// Spawn point used by the n-th player: opposite corners first.
 pub const SPAWN_ORDER: [usize; 8] = [0, 3, 1, 2, 4, 5, 6, 7];

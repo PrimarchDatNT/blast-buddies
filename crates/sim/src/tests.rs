@@ -1138,3 +1138,18 @@ fn bots_step_out_of_lightning_and_jets() {
         bots_dodge(maps::LAKE, at, Act::Spray { t: 0, dir }, monsters::SPRAY_CHARGE + 10);
     }
 }
+
+/// A brush-painted map is its theme's map in other paint: the same rows, mode
+/// and crates, and the same boss.
+#[test]
+fn brush_maps_play_like_their_themes_maps() {
+    let brushed: Vec<_> = maps::MAPS.iter().filter(|m| m.theme >= maps::BRUSH).collect();
+    assert!(!brushed.is_empty());
+    for m in brushed {
+        let base = maps::base(m.theme);
+        assert!(base < maps::BRUSH, "{}", m.name);
+        let twin = maps::MAPS.iter().find(|o| o.theme == base && o.rows == m.rows).unwrap_or_else(|| panic!("{} has no map of its theme", m.name));
+        assert_eq!((twin.mode, twin.crates), (m.mode, m.crates), "{}", m.name);
+        assert_eq!(monsters::Boss::of(m.theme), monsters::Boss::of(base), "{}", m.name);
+    }
+}

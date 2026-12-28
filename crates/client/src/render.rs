@@ -226,7 +226,7 @@ impl Layers {
 
 fn draw_ground(ctx: &CanvasRenderingContext2d, kind: usize, zoom: f64) {
     begin(ctx, zoom);
-    draw_board(ctx, &THEMES[kind], kind);
+    draw_board(ctx, theme(kind), kind);
 }
 
 /// The board and the shadows of its blocks, on a clear canvas: the page's
@@ -246,15 +246,15 @@ fn floor(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usiz
 
 /// What lies in the floor itself: the lake's holes, then the shadows of the blocks.
 fn draw_on_floor(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile]) {
-    if kind == LAKE {
+    if base(kind) == LAKE {
         draw_moss(ctx, tiles);
-        draw_holes(ctx, &THEMES[kind], tiles);
+        draw_holes(ctx, theme(kind), tiles);
     }
     draw_block_shadows(ctx, kind, tiles);
-    if kind == LAKE {
+    if base(kind) == LAKE {
         ambient::floor_light(ctx, &lanterns(tiles), "6,40,32");
     }
-    if kind == CHRISTMAS {
+    if base(kind) == CHRISTMAS {
         let firs: Vec<usize> = (0..tiles.len()).filter(|&c| tiles[c] == Tile::Wall && wall_art(c) == 0).collect();
         ambient::floor_light(ctx, &firs, "22,14,70");
     }
@@ -282,14 +282,14 @@ fn draw_block_shadows(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile
         let (tx, ty) = cell_grid(c);
         let (m, reach) = match tile {
             // a hole casts none
-            Tile::Wall if kind == LAKE => continue,
+            Tile::Wall if base(kind) == LAKE => continue,
             Tile::Wall => (0.02, 0.3),
             Tile::Crate => (0.1, 0.24),
             Tile::Floor => continue,
         };
         add_block_shadow(ctx, tx as f64 + 1.0 - m, ty as f64 + m, ty as f64 + 1.0 - m, reach);
     }
-    ctx.set_fill_style_str(BLOCK_SHADOW);
+    ctx.set_fill_style_str(if brush(kind) { BLOCK_SHADOW } else { SHADOW });
     ctx.fill();
 }
 
@@ -307,7 +307,7 @@ fn lay_row(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: us
 }
 
 fn draw_row(ctx: &CanvasRenderingContext2d, kind: usize, ty: i32, tiles: &RowTiles) {
-    let th = &THEMES[kind];
+    let th = theme(kind);
     for (tx, tile) in tiles.iter().enumerate() {
         let c = ty as usize * W as usize + tx;
         match tile {
@@ -477,8 +477,103 @@ struct Theme {
 }
 
 /// In the order of `THEMES` in crates/sim/build.rs: meadow, frost, workshop,
-/// lava, jungle, lake, desert, christmas.
+/// lava, jungle, lake, desert, christmas. The first seven are the sets the maps
+/// were made with (only the brush sets draw `strokes`); Christmas Eve is
+/// painted with the brush only.
 const THEMES: [Theme; 8] = [
+    Theme {
+        floor: ["#c0ea8c", "#b1e077"],
+        strokes: ["#ecdf8a", "#4f8a62"],
+        seam: "#98ce64",
+        side: "#ae7e42",
+        wall: ["#8ed74b", "#5fa637", "#418624"],
+        crate_: ["#febf49", "#e49524", "#b06f24"],
+        trim: "#8e571c",
+        decor: "#53982d",
+    },
+    Theme {
+        floor: ["#afd5fe", "#9cc6f9"],
+        strokes: ["#fbfaf0", "#6f86c8"],
+        seam: "#83b0ed",
+        side: "#6f9ada",
+        wall: ["#a1ccff", "#5da4f6", "#3780e0"],
+        crate_: ["#b891ff", "#9264f2", "#7244d9"],
+        trim: "#ee1f10",
+        decor: "#ffffff",
+    },
+    // grey concrete, black and yellow iron pillars, grey electric cabinets,
+    // dark yellow wooden crates and orange boxes: the shards of a crate are of both
+    Theme {
+        floor: ["#c6c8ca", "#bbbec1"],
+        strokes: ["#b9c9c4", "#4a4a78"],
+        seam: "#a4a8ac",
+        side: "#6c7075",
+        wall: ["#45464b", "#2c2d31", "#1c1d20"],
+        crate_: ["#d69e22", "#e8781a", "#8a5a1e"],
+        trim: "#f3d9a4",
+        decor: "#8f9396",
+    },
+    Theme {
+        floor: ["#f7bf82", "#ecae69"],
+        strokes: ["#e0a890", "#4c3560"],
+        seam: "#d78d4e",
+        side: "#864026",
+        wall: ["#7c759e", "#534e75", "#373356"],
+        crate_: ["#f6a72f", "#c27a23", "#9a5912"],
+        trim: "#563321",
+        decor: "#e63f0e",
+    },
+    Theme {
+        floor: ["#86bf5e", "#78b152"],
+        strokes: ["#d8d488", "#2f6458"],
+        seam: "#649c42",
+        side: "#7a5a34",
+        wall: ["#a9b39a", "#7c886f", "#4f5b46"],
+        crate_: ["#f2c14e", "#cf9330", "#8f5f1e"],
+        trim: "#7a4a1c",
+        decor: "#3f7d2f",
+    },
+    // a raft of bamboo poles on a lake: the slab's front is water, and the walls
+    // are holes in the raft down to it, emerald from light to deep
+    Theme {
+        // the deep green of a jungle lagoon at night
+        floor: ["#3c4a37", "#374432"],
+        strokes: ["#8f9a62", "#1c3440"],
+        seam: "#24301f",
+        side: "#168f77",
+        wall: ["#a4f6de", "#52d8b8", "#1ca58c"],
+        // white paper, warm light and dark wood: the shards of a lantern or a crate
+        crate_: ["#f6f1e2", "#f2c98a", "#5a3a22"],
+        trim: "#6e4519",
+        decor: "#7a6038",
+    },
+    Theme {
+        floor: ["#ecd49c", "#e6cc92"],
+        strokes: ["#ffecb0", "#a8686a"],
+        seam: "#cca96a",
+        side: "#b07a45",
+        wall: ["#d99a62", "#b4713f", "#86502c"],
+        crate_: ["#d9774a", "#b4552f", "#83391d"],
+        trim: "#f3d9a4",
+        decor: "#b3925a",
+    },
+    // snow at dusk, violet where the frost's ice is pale blue
+    Theme {
+        floor: ["#8f93c6", "#8287bd"],
+        strokes: ["#f0e4f0", "#4c4a94"],
+        seam: "#5c5fa0",
+        side: "#3a3878",
+        wall: ["#6fb054", "#2f7d45", "#17523f"],
+        // gingerbread, Santa's red and the fur on it
+        crate_: ["#b8662c", "#c8323c", "#fff4e4"],
+        trim: "#ffc648",
+        decor: "#ffffff",
+    },
+];
+
+/// The brush-painted sets of the first seven themes (art-direction/cutout/arcane_paint.py),
+/// themes BRUSH + 0 to BRUSH + 6: their own floors, strokes on them, violet shade.
+const BRUSH_THEMES: [Theme; 7] = [
     Theme {
         floor: ["#a3b85a", "#93ad55"],
         strokes: ["#ecdf8a", "#4f8a62"],
@@ -555,43 +650,46 @@ const THEMES: [Theme; 8] = [
         trim: "#f3d9a4",
         decor: "#b3925a",
     },
-    // snow at dusk, violet where the frost's ice is pale blue
-    Theme {
-        floor: ["#8f93c6", "#8287bd"],
-        strokes: ["#f0e4f0", "#4c4a94"],
-        seam: "#5c5fa0",
-        side: "#3a3878",
-        wall: ["#6fb054", "#2f7d45", "#17523f"],
-        // gingerbread, Santa's red and the fur on it
-        crate_: ["#b8662c", "#c8323c", "#fff4e4"],
-        trim: "#ffc648",
-        decor: "#ffffff",
-    },
 ];
 const MEADOW: usize = bb_sim::maps::MEADOW as usize;
 const FROST: usize = bb_sim::maps::FROST as usize;
-const WORKSHOP: usize = bb_sim::maps::WORKSHOP as usize;
 const LAVA: usize = bb_sim::maps::LAVA as usize;
 const JUNGLE: usize = bb_sim::maps::JUNGLE as usize;
 const LAKE: usize = bb_sim::maps::LAKE as usize;
 const DESERT: usize = bb_sim::maps::DESERT as usize;
 const CHRISTMAS: usize = bb_sim::maps::CHRISTMAS as usize;
+/// A theme's brush-painted set is the theme plus BRUSH.
+const BRUSH: usize = bb_sim::maps::BRUSH as usize;
+
+/// The theme whose rules, floor and layout `kind` has: itself, or for a brush
+/// set the theme it is painted from.
+fn base(kind: usize) -> usize {
+    if kind >= BRUSH { kind - BRUSH } else { kind }
+}
+
+/// Whether `kind` is painted with the brush: a brush set, or Christmas Eve.
+fn brush(kind: usize) -> bool {
+    kind >= BRUSH || kind == CHRISTMAS
+}
+
+fn theme(kind: usize) -> &'static Theme {
+    if kind >= BRUSH { &BRUSH_THEMES[kind - BRUSH] } else { &THEMES[kind] }
+}
+
+/// The kind of a game's `theme`, the meadow for one this client does not know.
+fn theme_kind(theme: u8) -> usize {
+    let kind = theme as usize;
+    if kind < BRUSH + BRUSH_THEMES.len() { kind } else { MEADOW }
+}
 
 /// The generated blocks and floor things of a theme: every theme has them now.
 /// All such sheets are alike: three walls, two crates, then four things on the
 /// floor.
 fn tile_sheet(kind: usize) -> Option<Sheet> {
-    match kind {
-        MEADOW => Some(Sheet::Meadow),
-        FROST => Some(Sheet::Frost),
-        WORKSHOP => Some(Sheet::Workshop),
-        LAVA => Some(Sheet::Lava),
-        JUNGLE => Some(Sheet::Jungle),
-        LAKE => Some(Sheet::Lake),
-        DESERT => Some(Sheet::Desert),
-        CHRISTMAS => Some(Sheet::Christmas),
-        _ => None,
-    }
+    use Sheet::*;
+    const CLASSIC: [Sheet; 8] = [Meadow, Frost, Workshop, Lava, Jungle, Lake, Desert, Christmas];
+    const BRUSHED: [Sheet; 7] = [MeadowBrush, FrostBrush, WorkshopBrush, LavaBrush, JungleBrush, LakeBrush, DesertBrush];
+    if kind >= BRUSH { BRUSHED.get(kind - BRUSH).copied() } else { CLASSIC.get(kind).copied() }
 }
 
 /// `tile_sheet`, once it has loaded.
@@ -610,7 +708,7 @@ const ART_FLOOR: usize = 5;
 /// for a gem to pick up or for fire, nor the frost's round heap of snow, a white
 /// disc like a ball or a hole, nor Christmas Eve's star cookie, a prize by its looks.
 fn floor_things(kind: usize) -> &'static [usize] {
-    match kind {
+    match base(kind) {
         LAKE => &[0, 1, 3],
         DESERT => &[1, 2, 3],
         CHRISTMAS => &[0, 1, 3],
@@ -631,7 +729,7 @@ fn art_block(ctx: &CanvasRenderingContext2d, sheet: Sheet, n: usize, (x0, y0, x1
 /// meadow, the jungle, the lake and the desert are the meadow's vector blocks in
 /// their own colours.
 fn vector_kind(kind: usize) -> usize {
-    if tile_sheet(kind).is_some() { 0 } else { kind }
+    if tile_sheet(kind).is_some() { 0 } else { base(kind) }
 }
 
 // ---------------------------------------------------------------- shapes
@@ -1054,11 +1152,14 @@ fn draw_board(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
     ctx.set_fill_style_str(th.floor[1]);
     ctx.fill();
 
-    draw_strokes(ctx, th, kind);
-    match kind {
+    if brush(kind) {
+        draw_strokes(ctx, th, kind);
+    }
+    match base(kind) {
         LAKE => draw_raft(ctx, th),
         DESERT => draw_sand(ctx, th),
-        _ => draw_seams(ctx, th),
+        // the brush sets' seams are drawn heavier, like their blocks' outlines
+        _ => draw_seams(ctx, th, if brush(kind) { 1.8 } else { 1.0 }),
     }
     draw_decor(ctx, th, kind);
 
@@ -1089,7 +1190,7 @@ fn draw_strokes(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
             line(ctx, (x, y), (x + long, y - long * 0.22), 2.0 + ((r >> 25) % 4) as f64, th.strokes[(r & 1) as usize]);
         }
         // the lake's floor is poles, not slabs, and the desert's is loose sand
-        if kind != LAKE && kind != DESERT {
+        if base(kind) != LAKE && base(kind) != DESERT {
             ctx.set_global_alpha(0.45);
             line(ctx, (x0 + 2.0, y0 + 2.0), (x0 + (0.3 + ((r >> 8) % 50) as f64 / 100.0) * T, y0 + 2.0), 1.0, th.strokes[0]);
         }
@@ -1098,7 +1199,7 @@ fn draw_strokes(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
 }
 
 /// The lines between floor cells.
-fn draw_seams(ctx: &CanvasRenderingContext2d, th: &Theme) {
+fn draw_seams(ctx: &CanvasRenderingContext2d, th: &Theme, width: f64) {
     let (w, h) = (W as f64 * T, H as f64 * T);
     ctx.begin_path();
     for k in 1..W {
@@ -1112,7 +1213,7 @@ fn draw_seams(ctx: &CanvasRenderingContext2d, th: &Theme) {
         ctx.line_to(OX + w, y);
     }
     ctx.set_stroke_style_str(th.seam);
-    ctx.set_line_width(1.8);
+    ctx.set_line_width(width);
     ctx.stroke();
 }
 
@@ -1345,7 +1446,7 @@ fn draw_decor(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
         let (x, y) = pos(gx, gy);
         if let Some(sheet) = art(kind) {
             // fewer on the pale floors of the lake and the desert
-            let every = match kind {
+            let every = match base(kind) {
                 JUNGLE => 7,
                 MEADOW => 10,
                 _ => 13,
@@ -1358,7 +1459,7 @@ fn draw_decor(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize) {
             continue;
         }
         // the raft and the sand have their own details, painted with the floor
-        if kind == LAKE || kind == DESERT {
+        if base(kind) == LAKE || base(kind) == DESERT {
             continue;
         }
         match (vector_kind(kind), r % 9) {
@@ -1428,7 +1529,7 @@ fn wall_art(c: usize) -> usize {
 }
 
 fn draw_wall(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize, c: usize) {
-    if kind == LAKE {
+    if base(kind) == LAKE {
         return; // a hole in the raft, painted with the floor (`draw_holes`)
     }
     let (tx, ty) = cell_grid(c);
@@ -1548,7 +1649,7 @@ fn draw_crate(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize, c: usize,
         return;
     }
     if let Some(sheet) = art(kind) {
-        let n = if kind == LAKE { lake_crate(c) } else { ART_CRATES + cell_hash(c, 7) as usize % 2 };
+        let n = if base(kind) == LAKE { lake_crate(c) } else { ART_CRATES + cell_hash(c, 7) as usize % 2 };
         return art_block(ctx, sheet, n, (x0, y0, x1, y1), h);
     }
     block(ctx, (x0, y0, x1, y1), 0.0, h, [th.crate_[0], th.crate_[1]]);
@@ -2623,12 +2724,12 @@ fn feet(gx: f64, gy: f64) -> (f64, f64) {
 
 pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: &View, fx: &Fx, zoom: f64) {
     let st = v.st;
-    let kind = st.theme as usize % THEMES.len();
-    let th = &THEMES[kind];
+    let kind = theme_kind(st.theme);
+    let th = theme(kind);
     let teams = is_team_game(st);
     floor(ctx, layers.as_deref_mut(), kind, &st.tiles, zoom);
     begin(ctx, zoom);
-    if kind == LAKE {
+    if base(kind) == LAKE {
         let below_lanterns: Vec<usize> = lanterns(&st.tiles).into_iter().map(|c| c + W as usize).filter(|&c| c < CELLS && st.tiles[c] == Tile::Wall).collect();
         ambient::water(ctx, &st.tiles, art(LAKE), &below_lanterns, v.time, |ctx| mirror_players(ctx, v, fx));
     }
@@ -2783,7 +2884,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
         }
         ctx.set_global_alpha(1.0);
     }
-    match kind {
+    match base(kind) {
         LAKE => ambient::fireflies(ctx, v.time),
         CHRISTMAS => ambient::snowfall(ctx, v.time),
         _ => {}
@@ -4016,5 +4117,25 @@ mod tests {
         assert!(raid_shake(&st, peak).0 > 0.0, "the last bomb shakes it after the raid is over");
         st.tick = start + last + SHAKE_TICKS as u32;
         assert_eq!(raid_shake(&st, peak), (0.0, 0.0));
+    }
+
+    /// Every theme and every brush set has a sheet of its own; a brush set
+    /// keeps its theme's rules and is drawn with the brush on a floor of its
+    /// own, and the sets the maps were made with are not brushed.
+    #[test]
+    fn brush_sets_have_their_own_sheets_and_floors() {
+        let sheets: Vec<usize> = (0..BRUSH + BRUSH_THEMES.len()).map(|k| tile_sheet(k).expect("a sheet") as usize).collect();
+        for (k, s) in sheets.iter().enumerate() {
+            assert!(!sheets[..k].contains(s), "kind {k} shares a sheet");
+        }
+        for k in 0..BRUSH_THEMES.len() {
+            assert_eq!(base(BRUSH + k), k);
+            assert!(brush(BRUSH + k) && !brush(k));
+            assert_ne!(theme(BRUSH + k).floor, theme(k).floor);
+        }
+        assert!(brush(CHRISTMAS));
+        for m in bb_sim::maps::MAPS.iter() {
+            assert_eq!(theme_kind(m.theme), m.theme as usize, "{} has a theme this client draws", m.name);
+        }
     }
 }
