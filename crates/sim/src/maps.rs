@@ -51,7 +51,7 @@ pub struct Built {
     pub lair: (i32, i32),
 }
 
-// `MAPS`, in file name order.
+// `MAPS`, in file name order, and `THEMES`.
 include!(concat!(env!("OUT_DIR"), "/maps.rs"));
 
 pub fn get(map: u8) -> &'static MapDef {

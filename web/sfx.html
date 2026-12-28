@@ -3,25 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blast Buddies: bảng hiệu ứng âm thanh</title>
+<title>Blast Buddies: bảng nghe thử âm thanh</title>
 <link rel="stylesheet" href="style.css">
 <style>
   body { display: block; max-width: 860px; margin: 0 auto; padding: 20px 16px 40px; }
   .row #volume { flex: none; width: 200px; padding: 0; accent-color: var(--green-d); }
   .board { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
   .board button { text-align: left; display: flex; flex-direction: column; }
+  .board .on { background: var(--green); }
   .board small { color: var(--muted); font-weight: 400; }
 </style>
 </head>
 <body>
-<h1>HIỆU ỨNG <span>ÂM THANH</span></h1>
+<h1>NGHE THỬ <span>ÂM THANH</span></h1>
 <label class="row">Âm lượng <input id="volume" type="range" min="0" max="100" value="70"></label>
+<div class="label">Nhạc nền theo chủ đề map (bấm lại để dừng)</div>
+<div id="tunes" class="board"></div>
 <p><button id="chain">▶ Nghe nổ dây chuyền (5 quả)</button></p>
 <div id="all"></div>
 <script type="module">
-// Every sound of sfx.js on a button, to listen to while changing one: reload
+// Every sound of sfx.js and every tune of music.js on a button, to listen to while changing one: reload
 // the page after an edit, nothing to build.
 import { Sfx, SOUNDS } from './sfx.js';
+import { Music, SONGS } from './music.js';
 
 const GROUPS = {
   'Bom': { place: 'Đặt bom', blast: 'Nổ', kick: 'Đá bom', throw: 'Ném bom', land: 'Bom ném rơi xuống', whistle: 'Đồ rơi từ trên trời', crate: 'Vỡ thùng' },
@@ -35,6 +39,20 @@ const sfx = new Sfx();
 const volume = document.querySelector('#volume');
 volume.oninput = () => sfx.level(volume.value / 100);
 document.querySelector('#chain').onclick = () => { for (let k = 0; k < 5; k++) setTimeout(() => sfx.play('blast', 1, k * 0.25 - 0.5), k * 130); };
+const THEMES = { meadow: 'Đồng cỏ', frost: 'Hồ băng', workshop: 'Xưởng bánh răng', lava: 'Núi lửa', jungle: 'Rừng rậm', lake: 'Hồ hoa súng', desert: 'Sa mạc', christmas: 'Giáng sinh' };
+let music = null;
+for (const [name, song] of Object.entries(SONGS)) {
+  const b = document.createElement('button');
+  b.append(THEMES[name] ?? name, Object.assign(document.createElement('small'), { textContent: `${song.title} · ${song.bpm} nhịp/phút` }));
+  b.onclick = () => {
+    sfx.wake();
+    music ??= new Music(sfx.ctx, sfx.out);
+    if (music.now?.name === name) music.stop(0.3);
+    else music.play(name);
+    for (const o of document.querySelectorAll('#tunes button')) o.classList.toggle('on', o === b && !!music.now);
+  };
+  document.querySelector('#tunes').append(b);
+}
 const named = new Set(Object.values(GROUPS).flatMap(Object.keys));
 const rest = Object.keys(SOUNDS).filter((n) => !named.has(n));
 if (rest.length) GROUPS['Khác'] = Object.fromEntries(rest.map((n) => [n, n]));

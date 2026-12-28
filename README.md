@@ -90,7 +90,7 @@ crates/sim     luật chơi: tất định, chỉ dùng số nguyên; đọc b�
 crates/proto   gói tin client ↔ server (postcard nén các đoạn byte 0, nhị phân)
 crates/server  axum: phục vụ web/, /ws, phòng chơi, bot, 60 tick/giây; data channel WebRTC (rtc.rs, crate str0m)
 crates/client  WASM: vòng lặp game, vẽ Canvas, dự đoán phía client, nhận ra lúc nào có tiếng (sounds.rs)
-web/           index.html, main.js (menu, sảnh, WebSocket, data channel), sfx.js (hiệu ứng âm thanh), sfx.html (bảng nghe thử), style.css
+web/           index.html, main.js (menu, sảnh, WebSocket, data channel), sfx.js (hiệu ứng âm thanh), music.js và tune.js (nhạc nền), sfx.html (bảng nghe thử), style.css
 vendor/        sctp-proto 0.10.9 (MIT/Apache-2.0), chỉ đổi ba hằng số RTO trong src/config.rs
 web/assets/    font JetBrains Mono (SIL OFL)
 art-direction/ PROMPTS-3D.md: prompt Gemini cho nhân vật, quái, boss kiểu 3D; PROMPTS-PLANES.md, PROMPTS-BOSS.md, planes/, boss/, bombs/, jungle/, lake/, desert/, beasts/: prompt và ảnh gốc của máy bay, boss, bom, gạch rừng, hồ và sa mạc, chín nhân vật bot (ảnh Gemini của bot là gốc để vẽ lại); cutout/: tạo trạng thái và khung chuyển động bằng mô hình và cắt ảnh nhân vật thành sprite; heroes/: ảnh trạng thái và khung chuyển động đã chọn (PNG của gen_states.py, WebP của klein_heroes.py); PROMPTS.md, ref/, build_atlas.py: bộ pixel cũ, game không còn dùng
@@ -155,9 +155,11 @@ Snapshot, input và ping đi qua một data channel WebRTC không giữ thứ t�
 
 ## Âm thanh
 
-Hiệu ứng theo kiểu game đặt bom dễ thương: bong bóng "bloop", tiếng nổ trầm, gọn, có đuôi ngân nhẹ, marimba và chuông đồ chơi. Tất cả là bản gốc, tổng hợp bằng code trong `web/sfx.js` khi trang nhận cú bấm đầu tiên (41 tiếng, không tải file nào); giai điệu nào cũng chỉ dùng thang ngũ cung Đô trưởng (trừ còi báo boss) nên chồng lên nhau vẫn hợp. Chưa có nhạc nền.
+Hiệu ứng theo kiểu game đặt bom dễ thương: bong bóng "bloop", tiếng nổ trầm, gọn, có đuôi ngân nhẹ, marimba và chuông đồ chơi. Tất cả là bản gốc, tổng hợp bằng code trong `web/sfx.js` khi trang nhận cú bấm đầu tiên (41 tiếng, không tải file nào); giai điệu nào cũng chỉ dùng thang ngũ cung Đô trưởng (trừ còi báo boss) nên chồng lên nhau vẫn hợp.
 
-- Nghe thử từng tiếng: mở `/sfx.html` trên server. Sửa một tiếng trong `SOUNDS` của `sfx.js` rồi tải lại trang, không cần build. Số trong `done(...)` là độ to.
+Nhạc nền: mỗi chủ đề map một bài viết riêng cho game (8 bài, khoảng một phút rồi lặp), phát từ lúc đếm ngược đến khi phân thắng thua. Nút nốt nhạc hoặc phím N tắt riêng nhạc, M tắt hết. Bài là chữ trong `SONGS` của `web/music.js` (cách ghi ở đầu file), nhạc cụ cũng làm bằng code; `web/tune.js` trộn bài trong một worker lúc vào ván, mất chưa đến một giây. Thêm chủ đề mới thì phải thêm bài cùng tên, test báo nếu thiếu.
+
+- Nghe thử từng tiếng, từng bài: mở `/sfx.html` trên server. Sửa một tiếng trong `SOUNDS` của `sfx.js` rồi tải lại trang, không cần build. Số trong `done(...)` là độ to.
 - Lúc nào kêu: `crates/client/src/sounds.rs` so trạng thái từng tick với tick trước, trả về tên tiếng, độ to (việc của người khác nhỏ hơn của mình) và lệch trái hay phải theo chỗ trên sân. Khi chơi online trạng thái là dự đoán và có thể bị server sửa, nên một tiếng của cùng một ô hay một người không kêu lại trong 20 tick; tiếng người khác bị nhốt, có người bị loại và hết ván đợi 8 tick cho chắc.
 - Thêm tiếng: thêm một dòng vào `sounds!` trong `sounds.rs` và một mục cùng tên trong `SOUNDS`; test báo nếu thiếu.
 - Trong console, `blastBuddies.sfx.log` là những tiếng game vừa gọi, kể cả khi đang tắt tiếng.

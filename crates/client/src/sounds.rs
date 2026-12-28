@@ -552,4 +552,12 @@ mod tests {
             assert!(js.contains(&format!("\n  {name}: () =>")), "web/sfx.js has no {name}");
         }
     }
+
+    #[test]
+    fn every_theme_has_a_tune() {
+        let js = include_str!("../../../web/music.js");
+        for name in bb_sim::maps::THEMES {
+            assert!(js.contains(&format!("\n  {name}: {{\n    title:")), "web/music.js has no {name}");
+        }
+    }
 }

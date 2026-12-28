@@ -27,7 +27,11 @@ fn main() {
     if !["Battle", "Boss"].iter().all(|m| defs.contains(&format!("Mode::{m}"))) {
         println!("cargo::error=maps/ needs a battle map and a boss map");
     }
-    let code = format!("pub const MAPS: [MapDef; {}] = [\n{defs}];\n", files.len());
+    let code = format!(
+        "pub const MAPS: [MapDef; {}] = [\n{defs}];\n/// The names of the themes a map can have.\npub const THEMES: [&str; {}] = {THEMES:?};\n",
+        files.len(),
+        THEMES.len()
+    );
     fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("maps.rs"), code).unwrap();
 }
 

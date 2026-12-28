@@ -24,7 +24,7 @@ const WAVES = {
 };
 
 /** One sound being made: layers are added to it, then `done` sets how loud it is. */
-class Clip {
+export class Clip {
   constructor(seconds, seed = 1) {
     this.b = new Float32Array(Math.ceil(seconds * RATE));
     this.seed = seed * 7919;
@@ -133,8 +133,9 @@ class Clip {
   }
 
   /** Makes the loudest 50 ms `level` loud (rumble below 150 Hz, which small speakers
-   *  hardly play, counts for little), rounding off what would go over the top. */
-  done(level) {
+   *  hardly play, counts for little), rounding off what would go over the top. `after`
+   *  turns down the finished sound, its peaks too. */
+  done(level, after = 1) {
     const b = this.b;
     const size = Math.floor(0.05 * RATE);
     const c = Math.exp((-TAU * 150) / RATE);
@@ -154,7 +155,7 @@ class Clip {
     for (let i = 0; i < b.length; i++) {
       const v = b[i] * gain;
       const m = Math.abs(v);
-      b[i] = m < 0.6 ? v : Math.sign(v) * (0.6 + 0.36 * Math.tanh((m - 0.6) / 0.36));
+      b[i] = after * (m < 0.6 ? v : Math.sign(v) * (0.6 + 0.36 * Math.tanh((m - 0.6) / 0.36)));
     }
     return b;
   }
@@ -181,7 +182,7 @@ export const SOUNDS = {
     .noise({ dur: 0.12, f0: 1000, f1: 700, q: 0.6, vol: 4.2, a: 0.002, d: 0.024 })
     .noise({ dur: 0.1, f0: 3200, f1: 2000, q: 0.8, vol: 2.2, a: 0.002, d: 0.022 })
     .noise({ at: 0.02, dur: 0.6, f0: 1500, f1: 420, bend: 0.7, q: 0.5, vol: 0.75, a: 0.02, d: 0.14 })
-    .tone({ at: 0.04, dur: 0.5, f0: 118, f1: 74, vol: 0.22, a: 0.03, d: 0.13 }).done(0.4),
+    .tone({ at: 0.04, dur: 0.5, f0: 118, f1: 74, vol: 0.22, a: 0.03, d: 0.13 }).done(0.4, 0.62),
   // a foot meets a rubber ball
   kick: () => clip(0.3, 3).noise({ dur: 0.03, f0: 1500, f1: 500, vol: 0.8, d: 0.01 })
     .tone({ dur: 0.26, f0: 190, f1: 430, bend: 0.6, wave: 'tri', vol: 1, d: 0.1, vib: 0.09, rate: 24 }).done(0.2),

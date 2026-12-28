@@ -2,6 +2,7 @@
 // for the game. The game itself runs in Rust (pkg/).
 import init, { App, portrait as drawPortrait, hero_sheet as heroSheet, monster_sheet as monsterSheet, plane_sheet as planeSheet, bomb_portrait as drawBomb, set_hero_art as setHeroArt, set_item_art as setItemArt, set_sheet as setSheet, set_blast_style as setBlast, blast_preview as blastPreview } from './pkg/bb_client.js';
 import { Sfx, SOUNDS } from './sfx.js';
+import { Music, SONGS } from './music.js';
 
 await init();
 // The generated hero art, before any portrait is drawn. Without it the game
@@ -30,6 +31,7 @@ const sheet = (draw) => (scale = 2, time = performance.now()) => {
 };
 const sfx = new Sfx();
 for (const name of cat.sounds) if (!SOUNDS[name]) console.error(`sfx.js has no sound ${name}`);
+for (const name of cat.themes) if (!SONGS[name]) console.error(`music.js has no tune for ${name}`);
 window.blastBuddies = { app, sfx, heroSheet: sheet(heroSheet), monsterSheet: sheet(monsterSheet), planeSheet: sheet(planeSheet), setBlast, blastPreview: (map, style, scale = 2, time = performance.now(), age = 8) => {
   const c = document.createElement('canvas');
   blastPreview(c, map, style, scale, time, age);
@@ -79,7 +81,7 @@ const bossMaps = allMaps.filter(([, i]) => cat.bossMaps[i]);
 
 // maps are saved by name: their numbers change when one is added
 const saved = JSON.parse(localStorage.getItem('blast-buddies') || '{}');
-const prefs = { name: '', password: '', hero: 0, skin: 0, blast: 0, bots: 3, map: '', mode: 'ffa', bossMap: '', bossBots: 1, volume: 70, muted: false, ...saved };
+const prefs = { name: '', password: '', hero: 0, skin: 0, blast: 0, bots: 3, map: '', mode: 'ffa', bossMap: '', bossBots: 1, volume: 70, muted: false, music: true, ...saved };
 const save = () => localStorage.setItem('blast-buddies', JSON.stringify(prefs));
 
 // the room we are in, once the server has welcomed us
@@ -151,6 +153,9 @@ function refreshSound() {
   $('#mute').setAttribute('aria-pressed', prefs.muted);
   $('#mute').title = prefs.muted ? 'Bật tiếng (M)' : 'Tắt tiếng (M)';
   $('#mute').ariaLabel = 'Tắt tiếng';
+  $('#music').setAttribute('aria-pressed', !prefs.music);
+  $('#music').title = prefs.music ? 'Tắt nhạc nền (N)' : 'Bật nhạc nền (N)';
+  $('#music').ariaLabel = 'Tắt nhạc nền';
 }
 function toggleMute() {
   prefs.muted = !prefs.muted;
@@ -158,6 +163,23 @@ function toggleMute() {
   refreshSound();
   if (!prefs.muted) sfx.play('place');
 }
+function toggleMusic() {
+  prefs.music = !prefs.music;
+  save();
+  refreshSound();
+}
+// The tune of the round's map, from its countdown until it is decided. Asked
+// for on every frame: it plays on if nothing has changed.
+let music = null;
+function playMusic() {
+  if (!sfx.ctx) return;
+  if (!music) window.blastBuddies.music = music = new Music(sfx.ctx, sfx.out);
+  const theme = prefs.music && !prefs.muted ? app.music() : undefined;
+  if (theme !== undefined) music.play(cat.themes[theme]);
+  else if (music.now) music.stop();
+}
+document.addEventListener('visibilitychange', () => music?.hush(document.hidden));
+$('#music').onclick = (e) => { toggleMusic(); e.currentTarget.blur(); };
 // neither keeps the focus, or the game would not get its keys
 $('#mute').onclick = (e) => { toggleMute(); e.currentTarget.blur(); };
 $('#volume').oninput = (e) => {
@@ -175,7 +197,7 @@ refreshSound();
 const START = '#play-offline, #connect, #create-room, #start';
 document.addEventListener('click', (e) => {
   const b = e.target.closest('button, li.clickable, input[type=checkbox]');
-  if (b && b.id !== 'mute') sfx.play(b.matches(START) ? 'start' : 'click');
+  if (b && b.id !== 'mute' && b.id !== 'music') sfx.play(b.matches(START) ? 'start' : 'click');
 }, { capture: true });
 document.addEventListener('change', (e) => { if (e.target.matches('select')) sfx.play('click'); });
 
@@ -449,6 +471,7 @@ function onEvent(e) {
 const typing = () => ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName);
 addEventListener('keydown', (e) => {
   if (e.code === 'KeyM' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !typing()) toggleMute();
+  if (e.code === 'KeyN' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !typing()) toggleMusic();
   if (!app.in_game() || typing()) return;
   if (app.key(e.code, true)) e.preventDefault();
 });
@@ -468,6 +491,7 @@ function loop(t) {
   const packet = app.take_input_packet();
   if (packet) sendGame(packet);
   for (let e = app.take_event(); e; e = app.take_event()) onEvent(JSON.parse(e));
+  playMusic();
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

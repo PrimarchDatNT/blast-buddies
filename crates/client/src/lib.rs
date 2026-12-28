@@ -176,6 +176,7 @@ impl App {
             "heroColors": heroes::HERO_COLORS,
             "size": [render::GAME_W, render::GAME_H],
             "sounds": sounds::NAMES,
+            "themes": maps::THEMES,
             "maps": maps,
             "bossMaps": boss,
             "mapSlugs": slugs,
@@ -273,6 +274,18 @@ impl App {
     pub fn stop(&mut self) {
         self.mode = Mode::Idle;
         self.ping = None;
+    }
+
+    /// The theme (an index into the catalog's) whose tune belongs under what
+    /// is on screen: that of the round until it is decided, else none.
+    pub fn music(&self) -> Option<u8> {
+        let st = match &self.mode {
+            Mode::Idle => return None,
+            Mode::Offline(o) => &o.st,
+            Mode::Online(n) if n.done => return None,
+            Mode::Online(n) => &n.st,
+        };
+        (!matches!(st.phase, Phase::Over { .. })).then_some(st.theme)
     }
 
     pub fn in_game(&self) -> bool {
