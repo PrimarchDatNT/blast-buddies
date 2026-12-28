@@ -427,6 +427,10 @@ const newPage = async (init = cuttable) => {
   const s = await state(c);
   check(s.boss && s.monsters >= 5 && s.players.length === 1, `online boss: one player starts against ${s.monsters} monsters`);
   await shot(c, '6-online-boss');
+  await c.keyboard.press('Space');
+  await sleep(500);
+  const heard = await c.evaluate(() => window.blastBuddies.sfx.log.map((p) => p[0]));
+  check(heard.filter((n) => n === 'go').length === 1 && heard.includes('place'), `sound: the start and a bomb are heard (${heard.join(' ')})`);
 }
 
 check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);

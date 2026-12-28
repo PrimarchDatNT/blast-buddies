@@ -1,0 +1,555 @@
+//! What there is to hear: compares each tick's state with the last one, as
+//! `render::Fx` does for what there is to see, and names the sounds to play.
+//! They are made and played by web/sfx.js.
+//!
+//! Online the state is a prediction that the server corrects, so something
+//! can happen, unhappen and happen again. A flicker is not seen but would be
+//! heard: each sound has a key (whose bomb, which cell) under which it does
+//! not come twice in a moment, and those that cannot be taken back (someone
+//! is out, the round is over) wait until they have stayed true for a while.
+
+use std::mem::discriminant;
+
+use bb_sim::monsters::{Act, FROST_CHARGE, Kind, LEAP_TICKS, Monster, SPRAY_CHARGE, ZAP_CHARGE};
+use bb_sim::raid::RAID_WARN;
+use bb_sim::{BOSS_OWNER, Bomb, CELLS, FLAME_CENTER, Item, Phase, State, TICK_HZ, TILE, Tile, W, center, idx};
+
+macro_rules! sounds {
+    ($($id:ident $name:literal),* $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Sound { $($id),* }
+        /// Their names in web/sfx.js, in the order of `Sound`.
+        pub const NAMES: &[&str] = &[$($name),*];
+    };
+}
+
+sounds! {
+    Place "place", Blast "blast", Kick "kick", Throw "throw", Land "land", Whistle "whistle", Crate "crate",
+    Item "item", Power "power", Trap "trap", Free "free", Out "out", Shield "shield", Freeze "freeze", Back "back",
+    Count "count", Go "go", Tick "tick", Win "win", Lose "lose", Draw "draw",
+    Siren "siren", Plane "plane",
+    Squish "squish", Hit "hit", BossDown "bossdown", Alarm "alarm", Charge "charge", Slam "slam", Rumble "rumble",
+    Ice "ice", Leap "leap", Dig "dig", Zap "zap", Spray "spray", Wind "wind", Spin "spin", Roar "roar", Dizzy "dizzy",
+}
+
+impl Sound {
+    pub fn name(self) -> &'static str {
+        NAMES[self as usize]
+    }
+}
+
+/// A sound to play: how loud (1 is as made) and from where, -1 left to 1
+/// right.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Play {
+    pub sound: Sound,
+    pub gain: f64,
+    pub pan: f64,
+}
+
+/// The same sound under the same key is not heard again within this many
+/// ticks.
+const AGAIN: u32 = 20;
+/// Online, how long something the server may take back must have been true.
+pub const CONFIRM: u32 = 8;
+/// A state further from the last than this is another moment of the game (the
+/// tab was asleep): nothing in between is played.
+const JUMP: u32 = 30;
+/// The countdown of a new round is heard from its first beat if we get here
+/// within this many ticks of it.
+const LATE: u16 = 30;
+/// Seconds left from which the clock ticks.
+const LAST_SECONDS: u32 = 10;
+/// Ticks before the plane is over the board at which it starts to be heard.
+const PLANE_AHEAD: u16 = 30;
+/// How loud other players' small doings are.
+const OTHERS: f64 = 0.55;
+
+struct Held {
+    play: Play,
+    /// The player it is about.
+    who: usize,
+    due: u32,
+}
+
+/// Compares states tick by tick.
+#[derive(Default)]
+pub struct Ears {
+    prev: Option<State>,
+    /// What was played lately: sound, key, tick.
+    heard: Vec<(Sound, u32, u32)>,
+    held: Vec<Held>,
+    went: bool,
+    over: bool,
+    out: Vec<Play>,
+}
+
+impl Ears {
+    /// The sounds of getting to `st`, seen by player `me`. `confirm` is how
+    /// many ticks a sound waits if the state may still be corrected.
+    pub fn listen(&mut self, st: &State, me: usize, confirm: u32) -> Vec<Play> {
+        self.out.clear();
+        let old = match self.prev.take() {
+            // drawn again, or set back a little by the server: wait for it to
+            // get past where we were
+            Some(p) if p.players.len() == st.players.len() && st.tick <= p.tick && p.tick - st.tick <= JUMP => {
+                self.prev = Some(p);
+                return Vec::new();
+            }
+            Some(p) if p.players.len() == st.players.len() && st.tick > p.tick && st.tick - p.tick <= JUMP => Some(p),
+            _ => None,
+        };
+        match &old {
+            Some(old) => self.compare(old, st, me, confirm),
+            None => {
+                self.heard.clear();
+                self.held.clear();
+                self.went = !matches!(st.phase, Phase::Countdown(_));
+                self.over = matches!(st.phase, Phase::Over { .. });
+                if matches!(st.phase, Phase::Countdown(t) if t + LATE > bb_sim::COUNTDOWN_TICKS) {
+                    self.say(st, Sound::Count, 3, 1.0, 0.0);
+                }
+            }
+        }
+        self.heard.retain(|h| st.tick - h.2 < AGAIN);
+        self.prev = Some(st.clone());
+        merge(&self.out)
+    }
+
+    fn say(&mut self, st: &State, sound: Sound, key: u32, gain: f64, pan: f64) {
+        if self.heard.iter().any(|h| h.0 == sound && h.1 == key) {
+            return;
+        }
+        self.heard.push((sound, key, st.tick));
+        self.out.push(Play { sound, gain, pan });
+    }
+
+    fn hold(&mut self, sound: Sound, who: usize, due: u32, gain: f64, pan: f64) {
+        if !self.held.iter().any(|h| h.play.sound == sound && h.who == who) {
+            self.held.push(Held { play: Play { sound, gain, pan }, who, due });
+        }
+    }
+
+    fn compare(&mut self, old: &State, st: &State, me: usize, confirm: u32) {
+        self.round(old, st, me, confirm);
+        self.board(old, st, me);
+        self.bombs(old, st, me);
+        self.players(old, st, me, confirm);
+        self.monsters(old, st);
+        for h in std::mem::take(&mut self.held) {
+            if h.due > st.tick {
+                self.held.push(h);
+                continue;
+            }
+            let p = st.players.get(h.who);
+            let still = match h.play.sound {
+                Sound::Trap => p.is_some_and(|p| p.alive && p.trapped > 0),
+                Sound::Out => p.is_some_and(|p| !p.alive),
+                _ => matches!(st.phase, Phase::Over { .. }) && !std::mem::replace(&mut self.over, true),
+            };
+            if still {
+                self.say(st, h.play.sound, h.who as u32, h.play.gain, h.play.pan);
+            }
+        }
+    }
+
+    fn round(&mut self, old: &State, st: &State, me: usize, confirm: u32) {
+        match (old.phase, st.phase) {
+            (Phase::Countdown(a), Phase::Countdown(b)) => {
+                let n = (b as u32).div_ceil(TICK_HZ);
+                if n < (a as u32).div_ceil(TICK_HZ) {
+                    self.say(st, Sound::Count, n, 1.0, 0.0);
+                }
+            }
+            (Phase::Countdown(_), _) if !self.went => {
+                self.went = true;
+                self.say(st, Sound::Go, 0, 1.0, 0.0);
+            }
+            (_, Phase::Playing) => {
+                let left = st.time_left.div_ceil(TICK_HZ);
+                if left < old.time_left.div_ceil(TICK_HZ) && (1..=LAST_SECONDS).contains(&left) {
+                    self.say(st, Sound::Tick, left, 1.0, 0.0);
+                }
+            }
+            _ => {}
+        }
+        if let Phase::Over { winner, .. } = st.phase
+            && !matches!(old.phase, Phase::Over { .. })
+            && !self.over
+        {
+            let boss = st.mode == bb_sim::Mode::Boss;
+            let sound = match winner {
+                Some(w) if boss || st.players.get(me).is_some_and(|p| p.team == w) => Sound::Win,
+                None if !boss => Sound::Draw,
+                _ => Sound::Lose,
+            };
+            // the server may yet say that someone else won
+            self.held.retain(|h| !matches!(h.play.sound, Sound::Win | Sound::Lose | Sound::Draw));
+            self.hold(sound, me, st.tick + confirm, 1.0, 0.0);
+        }
+        if old.wave_in == 0 && st.wave_in > 0 {
+            self.say(st, Sound::Alarm, 0, 1.0, 0.0);
+        }
+        if let Some(r) = st.raid {
+            if old.raid.is_none() {
+                self.say(st, Sound::Siren, 0, 1.0, 0.0);
+            }
+            let at = RAID_WARN - PLANE_AHEAD;
+            if old.raid.is_some_and(|o| o.t < at) && r.t >= at {
+                self.say(st, Sound::Plane, 0, 1.0, 0.0);
+            }
+        }
+    }
+
+    fn board(&mut self, old: &State, st: &State, me: usize) {
+        for c in 0..CELLS {
+            let (x, y) = (c as i32 % W, c as i32 / W);
+            let pan = side(center(x));
+            if old.tiles[c] == Tile::Crate && st.tiles[c] == Tile::Floor {
+                self.say(st, Sound::Crate, c as u32, 0.8, pan);
+            }
+            // The middle of a blast, of a bomb or of the plane's: a cell that
+            // one lit before may only have been crossed by another.
+            let middle = |s: &State| s.flames[c] > 0 && s.flame_shape[c] & FLAME_CENTER != 0;
+            if middle(st) && st.flames[c] > old.flames[c] && (!middle(old) || old.bomb_at(x, y).is_some()) {
+                self.say(st, Sound::Blast, c as u32, 1.0, pan);
+            }
+            if let (Some(item), None) = (old.items[c], st.items[c])
+                && st.flames[c] == 0
+            {
+                let near = |i: &usize| {
+                    let p = &st.players[*i];
+                    p.alive && (p.x - center(x)).abs() < TILE && (p.y - center(y)).abs() < TILE
+                };
+                let far = |i: &usize| (st.players[*i].x - center(x)).abs() + (st.players[*i].y - center(y)).abs();
+                if let Some(i) = (0..st.players.len()).filter(near).min_by_key(far) {
+                    let rare = matches!(item, Item::RangeMax | Item::Kick | Item::Shield | Item::Glove | Item::Remote);
+                    let gain = if i == me { 1.0 } else { OTHERS * 0.7 };
+                    self.say(st, if rare { Sound::Power } else { Sound::Item }, c as u32, gain, pan);
+                }
+            }
+        }
+    }
+
+    fn bombs(&mut self, old: &State, st: &State, me: usize) {
+        for b in &st.bombs {
+            let gain = if b.owner as usize == me { 1.0 } else { OTHERS };
+            let pan = side(center(b.tx as i32));
+            let spot = b.owner as u32 * CELLS as u32 + idx(b.tx as i32, b.ty as i32) as u32;
+            // The server may number bombs otherwise than we did: one of the
+            // same owner on the same cell is the same bomb.
+            let same = |o: &&Bomb| o.owner == b.owner && (o.id == b.id || (o.tx, o.ty) == (b.tx, b.ty));
+            let Some(o) = old.bombs.iter().find(same) else {
+                let sound = if b.owner == BOSS_OWNER { Sound::Whistle } else { Sound::Place };
+                self.say(st, sound, spot, if b.owner == BOSS_OWNER { 1.0 } else { gain }, pan);
+                continue;
+            };
+            if b.slide.is_some() && o.slide.is_none() {
+                self.say(st, Sound::Kick, b.id, 0.9, pan);
+            }
+            if b.fly > 0 && o.fly == 0 {
+                self.say(st, Sound::Throw, b.id, 0.9, pan);
+            }
+            if b.fly == 0 && o.fly > 0 {
+                self.say(st, Sound::Land, b.id, 0.9, pan);
+            }
+        }
+    }
+
+    fn players(&mut self, old: &State, st: &State, me: usize, confirm: u32) {
+        for (i, (o, p)) in old.players.iter().zip(&st.players).enumerate() {
+            let mine = i == me;
+            let (gain, key, pan) = (if mine { 1.0 } else { OTHERS }, i as u32, side(p.x));
+            if o.alive && !p.alive {
+                self.hold(Sound::Out, i, st.tick + confirm, if mine { 1.0 } else { 0.8 }, pan);
+                continue;
+            }
+            if !p.alive {
+                continue;
+            }
+            if !o.alive {
+                // else it was never out: the server has put it right
+                if (1..=JUMP as u16).contains(&o.respawn) {
+                    self.say(st, Sound::Back, key, gain, pan);
+                }
+                continue;
+            }
+            if o.trapped == 0 && p.trapped > 0 {
+                // where we stand is no guess, where the others do is
+                self.hold(Sound::Trap, i, st.tick + if mine { 0 } else { confirm }, if mine { 1.0 } else { 0.7 }, pan);
+            }
+            if o.trapped > 0 && p.trapped == 0 {
+                self.say(st, Sound::Free, key, gain, pan);
+            }
+            if o.shield && !p.shield {
+                self.say(st, Sound::Shield, key, gain, pan);
+            }
+            if o.frozen == 0 && p.frozen > 0 {
+                self.say(st, Sound::Freeze, key, gain, pan);
+            }
+        }
+    }
+
+    fn monsters(&mut self, old: &State, st: &State) {
+        for m in &st.monsters {
+            let pan = side(m.x);
+            match old.monsters.iter().find(|o| o.id == m.id) {
+                Some(o) => {
+                    if m.hp < o.hp && m.alive() {
+                        self.say(st, Sound::Hit, m.id, 1.0, pan);
+                    }
+                    for sound in doings(o, m) {
+                        self.say(st, sound, m.id, 1.0, pan);
+                    }
+                }
+                None if matches!(m.act, Act::Land(_)) => self.say(st, Sound::Whistle, m.id, 1.0, pan),
+                None => {}
+            }
+        }
+    }
+}
+
+/// The sounds of what a monster has begun, or got to, since it was `o`.
+fn doings(o: &Monster, m: &Monster) -> Vec<Sound> {
+    let begun = discriminant(&o.act) != discriminant(&m.act);
+    let mut out = Vec::new();
+    match (o.act, m.act) {
+        // cut short: no blow falls
+        (_, Act::Dying(_)) => {}
+        (Act::Pounce { t, .. }, Act::Pounce { t: n, .. }) => {
+            if n > t {
+                out.push(Sound::Slam);
+            } else if t > LEAP_TICKS && n <= LEAP_TICKS {
+                out.push(Sound::Leap);
+            }
+        }
+        (Act::Pounce { .. } | Act::Land(_) | Act::Stomp(_) | Act::Rise { .. } | Act::Slide, _) if begun => out.push(Sound::Slam),
+        (Act::Frost { t, .. }, Act::Frost { t: n, .. }) if t < FROST_CHARGE && n >= FROST_CHARGE => out.push(Sound::Ice),
+        (Act::Zap { t, .. }, Act::Zap { t: n, .. }) if t < ZAP_CHARGE && n >= ZAP_CHARGE => out.push(Sound::Zap),
+        (Act::Spray { t, .. }, Act::Spray { t: n, .. }) if t < SPRAY_CHARGE && n >= SPRAY_CHARGE => out.push(Sound::Spray),
+        _ => {}
+    }
+    if begun {
+        out.extend(match m.act {
+            Act::Stomp(_) | Act::Frost { .. } | Act::Pounce { .. } | Act::Zap { .. } | Act::Spray { .. } => Some(Sound::Charge),
+            Act::Erupt(_) | Act::Rise { .. } => Some(Sound::Rumble),
+            Act::Dig(_) => Some(Sound::Dig),
+            Act::Swirl(_) => Some(Sound::Wind),
+            Act::Spin(_) => Some(Sound::Spin),
+            Act::Dazed(_) => Some(Sound::Dizzy),
+            Act::Roar(_) => Some(Sound::Roar),
+            Act::Dying(_) if m.kind == Kind::Boss => Some(Sound::BossDown),
+            // twisters only blow over
+            Act::Dying(_) if m.kind != Kind::Twister => Some(Sound::Squish),
+            _ => None,
+        });
+    }
+    out
+}
+
+/// Where something at `x`, in world units, is heard: never all on one side.
+fn side(x: i32) -> f64 {
+    (x as f64 / (W * TILE) as f64 * 2.0 - 1.0).clamp(-1.0, 1.0) * 0.6
+}
+
+/// The same sound several times in one tick is one, a little louder, from
+/// the middle of them: played together they would only roar.
+fn merge(plays: &[Play]) -> Vec<Play> {
+    let mut out: Vec<(Play, f64)> = Vec::new();
+    for p in plays {
+        match out.iter_mut().find(|o| o.0.sound == p.sound) {
+            Some((o, n)) => {
+                o.gain = o.gain.max(p.gain);
+                o.pan += p.pan;
+                *n += 1.0;
+            }
+            None => out.push((*p, 1.0)),
+        }
+    }
+    out.into_iter()
+        .map(|(p, n)| Play { gain: p.gain * (1.0 + 0.12 * (n - 1.0)).min(1.4), pan: p.pan / n, ..p })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use bb_sim::ai::{Brain, think};
+    use bb_sim::{Dir, Input, Mode, PlayerSpec, maps, new_game, step};
+
+    use super::*;
+
+    fn game(mode: Mode, players: u8, seed: u64) -> State {
+        let specs: Vec<PlayerSpec> = (0..players).map(|i| PlayerSpec { team: if mode == Mode::Boss { 0 } else { i }, hero: i, skin: 0 }).collect();
+        new_game(maps::first(mode), seed, &specs)
+    }
+
+    fn started(mode: Mode, players: u8) -> State {
+        let mut st = game(mode, players, 5);
+        while matches!(st.phase, Phase::Countdown(_)) {
+            step(&mut st, &[]);
+        }
+        st
+    }
+
+    fn names(plays: &[Play]) -> Vec<&'static str> {
+        plays.iter().map(|p| p.sound.name()).collect()
+    }
+
+    /// Bots play whole rounds; what is heard is what happened.
+    #[test]
+    fn a_round_is_heard_as_it_was_played() {
+        for (mode, seed) in [(Mode::Battle, 1), (Mode::Battle, 2), (Mode::Battle, 3), (Mode::Boss, 4), (Mode::Boss, 5)] {
+            let mut st = game(mode, 4, seed);
+            let mut brains: Vec<Brain> = (0..4).map(|i| Brain::new(seed * 100 + i)).collect();
+            let mut ears = Ears::default();
+            // sounds as they come out before those of one tick are merged
+            let mut heard = Vec::new();
+            ears.listen(&st, 0, 0);
+            heard.extend(ears.out.iter().map(|p| p.sound));
+            let (mut placed, mut rains) = (0, 0);
+            for _ in 0..bb_sim::BOSS_ROUND_TICKS + 1000 {
+                let old = st.clone();
+                let inputs: Vec<Input> = (0..4).map(|i| think(&st, i, &mut brains[i])).collect();
+                step(&mut st, &inputs);
+                for b in st.bombs.iter().filter(|b| !old.bombs.iter().any(|o| o.id == b.id)) {
+                    if b.owner == BOSS_OWNER { rains += 1 } else { placed += 1 }
+                }
+                ears.listen(&st, 0, 0);
+                heard.extend(ears.out.iter().map(|p| p.sound));
+                if matches!(st.phase, Phase::Over { left, .. } if left < 200) {
+                    break;
+                }
+            }
+            let n = |s: Sound| heard.iter().filter(|&&h| h == s).count();
+            assert!(matches!(st.phase, Phase::Over { .. }), "seed {seed}: the round never ended");
+            assert_eq!(n(Sound::Count), 3, "seed {seed}");
+            assert_eq!(n(Sound::Go), 1, "seed {seed}");
+            assert_eq!(n(Sound::Win) + n(Sound::Lose) + n(Sound::Draw), 1, "seed {seed}");
+            assert!(placed > 5, "seed {seed}: the bots did nothing");
+            assert_eq!(n(Sound::Place), placed, "seed {seed}");
+            assert!(n(Sound::Whistle) <= rains + 1, "seed {seed}");
+            assert!(n(Sound::Blast) + st.bombs.len() >= placed, "seed {seed}: {} blasts of {placed} bombs", n(Sound::Blast));
+        }
+    }
+
+    /// The server takes back what was predicted, and then it happens.
+    #[test]
+    fn a_correction_is_not_heard_twice() {
+        let a = started(Mode::Battle, 2);
+        let mut b = a.clone();
+        step(&mut b, &[Input { bomb: true, ..Input::default() }]);
+        assert_eq!(b.bombs.len(), 1);
+        let mut ears = Ears::default();
+        let mut heard = Vec::new();
+        for (k, s) in [&a, &b, &a, &b, &b, &a, &b].into_iter().enumerate() {
+            let mut s = s.clone();
+            s.tick = a.tick + k as u32;
+            heard.extend(ears.listen(&s, 0, CONFIRM));
+        }
+        assert_eq!(names(&heard), ["place"]);
+
+        // the server had numbered another bomb first
+        let mut c = b.clone();
+        c.tick = a.tick + 60;
+        ears.listen(&c, 0, CONFIRM);
+        c.tick += AGAIN + 1;
+        c.bombs[0].id += 1;
+        assert!(ears.listen(&c, 0, CONFIRM).is_empty());
+    }
+
+    /// Someone out for a tick by mistake is not mourned; one who stays out
+    /// is, once, and so is the end of the round.
+    #[test]
+    fn what_cannot_be_taken_back_waits() {
+        let a = started(Mode::Battle, 2);
+        let mut dead = a.clone();
+        dead.players[1].alive = false;
+        dead.phase = Phase::Over { winner: Some(0), left: 200 };
+        let mut ears = Ears::default();
+        let mut run = |from: u32, states: &[&State]| -> Vec<Play> {
+            let mut out = Vec::new();
+            for (k, s) in states.iter().enumerate() {
+                let mut s = (*s).clone();
+                s.tick = a.tick + from + k as u32;
+                out.extend(ears.listen(&s, 0, CONFIRM));
+            }
+            out
+        };
+        let mut states = vec![&a, &dead];
+        states.extend([&a; 20]);
+        assert!(run(0, &states).is_empty());
+        let heard = run(30, &[&dead; 40]);
+        assert_eq!(names(&heard), ["win", "out"], "both on the same tick");
+    }
+
+    /// The plane's bombs are no `Bomb`s, but bang all the same.
+    #[test]
+    fn an_air_raid_is_heard() {
+        let mut st = started(Mode::Battle, 2);
+        st.raid_in = 1;
+        let mut ears = Ears::default();
+        let mut heard = Vec::new();
+        for _ in 0..400 {
+            for p in &mut st.players {
+                p.invuln = 60;
+            }
+            heard.extend(ears.listen(&st, 0, 0));
+            step(&mut st, &[]);
+        }
+        let heard = names(&heard);
+        assert_eq!(heard.iter().filter(|n| **n == "siren").count(), 1);
+        assert_eq!(heard.iter().filter(|n| **n == "plane").count(), 1);
+        assert!(heard.iter().filter(|n| **n == "blast").count() >= 7);
+    }
+
+    /// Waking up after a long sleep, or a new round, plays nothing old; a new
+    /// round starts its countdown.
+    #[test]
+    fn a_jump_is_silent() {
+        let a = started(Mode::Battle, 2);
+        let mut ears = Ears::default();
+        assert!(ears.listen(&a, 0, 0).is_empty());
+        let mut b = a.clone();
+        b.tick += 500;
+        b.players[1].trapped = 50;
+        b.tiles.iter_mut().for_each(|t| *t = Tile::Floor);
+        assert!(ears.listen(&b, 0, 0).is_empty());
+        assert_eq!(names(&ears.listen(&game(Mode::Battle, 2, 9), 0, 0)), ["count"]);
+    }
+
+    /// Every attack of a boss makes its sound, each once.
+    #[test]
+    fn a_boss_is_heard() {
+        let mut st = started(Mode::Boss, 1);
+        st.monsters.truncate(1);
+        let m = st.monsters[0].clone();
+        let with = |act: Act| Monster { act, kind: Kind::Boss, ..m.clone() };
+        let to = (3, 3);
+        let at = [None; 4];
+        for (from, then, want) in [
+            (Act::Roam, Act::Stomp(54), vec![Sound::Charge]),
+            (Act::Stomp(1), Act::Roam, vec![Sound::Slam]),
+            (Act::Stomp(20), Act::Dying(150), vec![Sound::BossDown]),
+            (Act::Pounce { t: 29, to, left: 1 }, Act::Pounce { t: 27, to, left: 1 }, vec![Sound::Leap]),
+            (Act::Pounce { t: 1, to, left: 1 }, Act::Pounce { t: 68, to, left: 0 }, vec![Sound::Slam]),
+            (Act::Pounce { t: 1, to, left: 0 }, Act::Dazed(100), vec![Sound::Slam, Sound::Dizzy]),
+            (Act::Zap { t: 58, at }, Act::Zap { t: 61, at }, vec![Sound::Zap]),
+            (Act::Zap { t: 60, at }, Act::Zap { t: 61, at }, vec![]),
+            (Act::Spray { t: 49, dir: Dir::Up }, Act::Spray { t: 50, dir: Dir::Up }, vec![Sound::Spray]),
+            (Act::Frost { t: 47, range: 3 }, Act::Frost { t: 48, range: 3 }, vec![Sound::Ice]),
+            (Act::Rise { t: 1, to }, Act::Dazed(100), vec![Sound::Slam, Sound::Dizzy]),
+            (Act::Spin(1), Act::Slide, vec![]),
+        ] {
+            assert_eq!(doings(&with(from), &with(then)), want, "{from:?} to {then:?}");
+        }
+    }
+
+    /// web/sfx.js makes every sound named here.
+    #[test]
+    fn the_page_has_every_sound() {
+        let js = include_str!("../../../web/sfx.js");
+        for name in NAMES {
+            assert!(js.contains(&format!("\n  {name}: () =>")), "web/sfx.js has no {name}");
+        }
+    }
+}

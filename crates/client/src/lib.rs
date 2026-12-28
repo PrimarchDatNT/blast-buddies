@@ -16,6 +16,7 @@ mod monsters;
 mod plane_art;
 mod planes;
 mod render;
+mod sounds;
 mod sprites;
 mod style;
 
@@ -123,6 +124,7 @@ pub struct App {
     /// Offscreen canvases; drawing works without them, only slower.
     layers: Option<render::Layers>,
     fx: render::Fx,
+    ears: sounds::Ears,
     keys: Keys,
     mode: Mode,
     acc: f64,
@@ -149,6 +151,7 @@ impl App {
             ctx,
             layers: render::Layers::new(&doc),
             fx: render::Fx::default(),
+            ears: sounds::Ears::default(),
             keys: Keys::default(),
             mode: Mode::Idle,
             acc: 0.0,
@@ -172,6 +175,7 @@ impl App {
             "sheets": sprites::names(),
             "heroColors": heroes::HERO_COLORS,
             "size": [render::GAME_W, render::GAME_H],
+            "sounds": sounds::NAMES,
             "maps": maps,
             "bossMaps": boss,
             "mapSlugs": slugs,
@@ -256,6 +260,7 @@ impl App {
         }
         let brains = (0..specs.len()).map(|i| (i > 0).then(|| Brain::new(seed ^ ((i as u64) << 20)))).collect();
         self.offsets = vec![(0.0, 0.0); specs.len()];
+        self.ears = sounds::Ears::default();
         self.mode = Mode::Offline(Offline {
             st,
             brains,
@@ -291,6 +296,7 @@ impl App {
         while self.acc >= STEP_MS {
             self.acc -= STEP_MS;
             self.tick();
+            self.listen();
         }
         for o in &mut self.offsets {
             o.0 *= 0.82;
@@ -323,6 +329,20 @@ impl App {
                 bb_sim::step(&mut n.st, &inputs);
             }
             Mode::Online(_) => {}
+        }
+    }
+
+    /// Tells the page what this tick sounded like: `{"Sounds":[["blast", 1.0,
+    /// -0.2], …]}`, each with its loudness and its side.
+    fn listen(&mut self) {
+        let plays = match &self.mode {
+            Mode::Idle => return,
+            Mode::Offline(o) => self.ears.listen(&o.st, 0, 0),
+            Mode::Online(n) => self.ears.listen(&n.st, n.me, if n.done { 0 } else { sounds::CONFIRM }),
+        };
+        if !plays.is_empty() {
+            let list: Vec<_> = plays.iter().map(|p| serde_json::json!([p.sound.name(), p.gain, p.pan])).collect();
+            self.events.push_back(serde_json::json!({ "Sounds": list }).to_string());
         }
     }
 
@@ -379,6 +399,7 @@ impl App {
             }
             S2C::GameStart { you, names, state, round } => {
                 self.offsets = vec![(0.0, 0.0); state.players.len()];
+                self.ears = sounds::Ears::default();
                 self.mode = Mode::Online(Online {
                     st: state,
                     me: you as usize,

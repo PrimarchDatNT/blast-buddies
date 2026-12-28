@@ -1,6 +1,7 @@
 // Menus, lobby and the connection: a WebSocket, and a WebRTC data channel
 // for the game. The game itself runs in Rust (pkg/).
 import init, { App, portrait as drawPortrait, hero_sheet as heroSheet, monster_sheet as monsterSheet, plane_sheet as planeSheet, bomb_portrait as drawBomb, set_hero_art as setHeroArt, set_item_art as setItemArt, set_sheet as setSheet, set_blast_style as setBlast, blast_preview as blastPreview } from './pkg/bb_client.js';
+import { Sfx, SOUNDS } from './sfx.js';
 
 await init();
 // The generated hero art, before any portrait is drawn. Without it the game
@@ -27,7 +28,9 @@ const sheet = (draw) => (scale = 2, time = performance.now()) => {
   draw(c, scale, time);
   return c;
 };
-window.blastBuddies = { app, heroSheet: sheet(heroSheet), monsterSheet: sheet(monsterSheet), planeSheet: sheet(planeSheet), setBlast, blastPreview: (map, style, scale = 2, time = performance.now(), age = 8) => {
+const sfx = new Sfx();
+for (const name of cat.sounds) if (!SOUNDS[name]) console.error(`sfx.js has no sound ${name}`);
+window.blastBuddies = { app, sfx, heroSheet: sheet(heroSheet), monsterSheet: sheet(monsterSheet), planeSheet: sheet(planeSheet), setBlast, blastPreview: (map, style, scale = 2, time = performance.now(), age = 8) => {
   const c = document.createElement('canvas');
   blastPreview(c, map, style, scale, time, age);
   return c;
@@ -76,7 +79,7 @@ const bossMaps = allMaps.filter(([, i]) => cat.bossMaps[i]);
 
 // maps are saved by name: their numbers change when one is added
 const saved = JSON.parse(localStorage.getItem('blast-buddies') || '{}');
-const prefs = { name: '', password: '', hero: 0, skin: 0, blast: 0, bots: 3, map: '', mode: 'ffa', bossMap: '', bossBots: 1, ...saved };
+const prefs = { name: '', password: '', hero: 0, skin: 0, blast: 0, bots: 3, map: '', mode: 'ffa', bossMap: '', bossBots: 1, volume: 70, muted: false, ...saved };
 const save = () => localStorage.setItem('blast-buddies', JSON.stringify(prefs));
 
 // the room we are in, once the server has welcomed us
@@ -140,6 +143,41 @@ function toast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (t.hidden = true), 3500);
 }
+
+// ---------- sound ----------
+function refreshSound() {
+  sfx.level(prefs.volume / 100, prefs.muted);
+  $('#volume').value = prefs.volume;
+  $('#mute').setAttribute('aria-pressed', prefs.muted);
+  $('#mute').title = prefs.muted ? 'Bật tiếng (M)' : 'Tắt tiếng (M)';
+  $('#mute').ariaLabel = 'Tắt tiếng';
+}
+function toggleMute() {
+  prefs.muted = !prefs.muted;
+  save();
+  refreshSound();
+  if (!prefs.muted) sfx.play('place');
+}
+// neither keeps the focus, or the game would not get its keys
+$('#mute').onclick = (e) => { toggleMute(); e.currentTarget.blur(); };
+$('#volume').oninput = (e) => {
+  prefs.volume = +e.target.value;
+  prefs.muted = false;
+  save();
+  refreshSound();
+};
+$('#volume').onchange = (e) => { sfx.play('place'); if (app.in_game()) e.target.blur(); };
+$('#volume').onpointerup = (e) => e.target.blur();
+refreshSound();
+
+// Buttons, pictures and lists all answer to a click the same way, but those
+// that lead into a game.
+const START = '#play-offline, #connect, #create-room, #start';
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button, li.clickable, input[type=checkbox]');
+  if (b && b.id !== 'mute') sfx.play(b.matches(START) ? 'start' : 'click');
+}, { capture: true });
+document.addEventListener('change', (e) => { if (e.target.matches('select')) sfx.play('click'); });
 
 // ---------- menu ----------
 $('#name').value = prefs.name;
@@ -405,10 +443,12 @@ function renderLobby() {
 // ---------- events and loop ----------
 function onEvent(e) {
   if ('Menu' in e) show('menu');
+  else if ('Sounds' in e) for (const [name, gain, pan] of e.Sounds) sfx.play(name, gain, pan);
 }
 
 const typing = () => ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName);
 addEventListener('keydown', (e) => {
+  if (e.code === 'KeyM' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !typing()) toggleMute();
   if (!app.in_game() || typing()) return;
   if (app.key(e.code, true)) e.preventDefault();
 });

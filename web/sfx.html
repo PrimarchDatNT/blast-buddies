@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blast Buddies: bảng hiệu ứng âm thanh</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { display: block; max-width: 860px; margin: 0 auto; padding: 20px 16px 40px; }
+  .row #volume { flex: none; width: 200px; padding: 0; accent-color: var(--green-d); }
+  .board { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .board button { text-align: left; display: flex; flex-direction: column; }
+  .board small { color: var(--muted); font-weight: 400; }
+</style>
+</head>
+<body>
+<h1>HIỆU ỨNG <span>ÂM THANH</span></h1>
+<label class="row">Âm lượng <input id="volume" type="range" min="0" max="100" value="70"></label>
+<p><button id="chain">▶ Nghe nổ dây chuyền (5 quả)</button></p>
+<div id="all"></div>
+<script type="module">
+// Every sound of sfx.js on a button, to listen to while changing one: reload
+// the page after an edit, nothing to build.
+import { Sfx, SOUNDS } from './sfx.js';
+
+const GROUPS = {
+  'Bom': { place: 'Đặt bom', blast: 'Nổ', kick: 'Đá bom', throw: 'Ném bom', land: 'Bom ném rơi xuống', whistle: 'Đồ rơi từ trên trời', crate: 'Vỡ thùng' },
+  'Người chơi': { item: 'Nhặt đồ thường', power: 'Nhặt đồ hiếm', trap: 'Bị nhốt trong bóng', free: 'Thoát bóng', out: 'Bị loại', shield: 'Vỡ khiên', freeze: 'Đóng băng', back: 'Hồi sinh' },
+  'Ván chơi': { count: 'Đếm ngược', go: 'Bắt đầu', tick: '10 giây cuối', win: 'Thắng', lose: 'Thua', draw: 'Hoà' },
+  'Dội bom': { siren: 'Còi báo', plane: 'Máy bay' },
+  'Quái và boss': { squish: 'Quái chết', hit: 'Boss trúng đòn', bossdown: 'Hạ boss', alarm: 'Boss đang tới', charge: 'Lấy đà', slam: 'Dậm đất', rumble: 'Rung đất', ice: 'Gai băng', leap: 'Nhảy vồ', dig: 'Đào đất', zap: 'Sét', spray: 'Phun nước', wind: 'Gió cát', spin: 'Xoay mai', roar: 'Gầm', dizzy: 'Choáng' },
+  'Giao diện': { click: 'Bấm nút', start: 'Vào chơi' },
+};
+const sfx = new Sfx();
+const volume = document.querySelector('#volume');
+volume.oninput = () => sfx.level(volume.value / 100);
+document.querySelector('#chain').onclick = () => { for (let k = 0; k < 5; k++) setTimeout(() => sfx.play('blast', 1, k * 0.25 - 0.5), k * 130); };
+const named = new Set(Object.values(GROUPS).flatMap(Object.keys));
+const rest = Object.keys(SOUNDS).filter((n) => !named.has(n));
+if (rest.length) GROUPS['Khác'] = Object.fromEntries(rest.map((n) => [n, n]));
+for (const [title, sounds] of Object.entries(GROUPS)) {
+  const head = Object.assign(document.createElement('div'), { className: 'label', textContent: title });
+  const board = Object.assign(document.createElement('div'), { className: 'board' });
+  for (const [name, label] of Object.entries(sounds)) {
+    const b = document.createElement('button');
+    b.append(label, Object.assign(document.createElement('small'), { textContent: name }));
+    b.onclick = () => sfx.play(name);
+    board.append(b);
+  }
+  document.querySelector('#all').append(head, board);
+}
+</script>
+</body>
+</html>
