@@ -1,7 +1,7 @@
-// The worker that makes a tune: told a theme's name, it answers with the two channels.
-import { SONGS, mix } from './music.js';
+// The worker that makes a tune: told a theme's name and given the recorded instruments, it answers with the two channels.
+import { SONGS, afterClick, mix } from './music.js';
 
-onmessage = (e) => {
-  const sides = mix(SONGS[e.data]);
+onmessage = ({ data: { name, band } }) => {
+  const sides = mix(SONGS[name], band && afterClick(band));
   postMessage(sides, sides.map((x) => x.buffer));
 };
