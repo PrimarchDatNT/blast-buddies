@@ -13,6 +13,7 @@ mod hero_art;
 mod item_art;
 mod heroes;
 mod monsters;
+mod gifts;
 mod plane_art;
 mod planes;
 mod render;
@@ -498,6 +499,7 @@ impl App {
             "boss": st.mode == GameMode::Boss,
             "wave": st.wave,
             "raid": st.raid.map(|r| serde_json::json!({ "t": r.t, "plane": plane_art::PLANES[planes::flying(st)].name })),
+            "airdrop": st.airdrop.as_ref().map(|a| serde_json::json!({ "t": a.t, "gifts": a.gifts.len() })),
             "monsters": st.monsters.len(),
             "pending": pending,
             "ping": self.ping,

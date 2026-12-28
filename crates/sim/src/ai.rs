@@ -440,12 +440,17 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
     }
 
     // Walk toward the best target reachable without entering a blast zone or
-    // stepping on a skull.
-    let s = search(st, me, |n, _| danger[n] == SAFE && !threat[n] && st.items[n] != Some(Item::Skull));
+    // stepping on a skull. A gift on its parachute counts as lying there, and
+    // is waited for.
+    let gift = |c: usize| st.airdrop.as_ref().and_then(|a| a.falling(c)).map(|(item, _)| item);
+    if gift(here).is_some_and(|item| item_value(p, item) > 0) {
+        return Input::default();
+    }
+    let s = search(st, me, |n, _| danger[n] == SAFE && !threat[n] && st.items[n].or_else(|| gift(n)) != Some(Item::Skull));
     let mut best: Option<(i32, usize)> = None;
     for &c in s.order.iter().skip(1) {
         let mut v = 0;
-        if let Some(item) = st.items[c] {
+        if let Some(item) = st.items[c].or_else(|| gift(c)) {
             v += item_value(p, item);
         }
         for (j, q) in st.players.iter().enumerate() {

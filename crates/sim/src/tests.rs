@@ -859,6 +859,89 @@ fn air_raids_burn_their_line_through_walls() {
 }
 
 #[test]
+fn a_gift_plane_drops_power_ups_on_free_cells() {
+    for seed in 0..40 {
+        let mut st = board(&[(2, 2, 0), (12, 10, 1)]);
+        st.rng = splitmix(seed);
+        for x in 0..W {
+            st.tiles[idx(x, 7)] = if x % 2 == 0 { Tile::Wall } else { Tile::Crate };
+        }
+        (st.airdrop_in, st.raid_in) = (1, u32::MAX);
+        hold(&mut st, 0, IDLE, 1);
+        let gifts = st.airdrop.clone().expect("a plane comes once its wait is over").gifts;
+        assert!((airdrop::GIFTS_MIN as usize..=airdrop::GIFTS_MAX as usize).contains(&gifts.len()), "{} gifts", gifts.len());
+        let mut cells: Vec<usize> = gifts.iter().map(|g| g.cell()).collect();
+        assert!(cells.iter().all(|&c| st.tiles[c] == Tile::Floor));
+        cells.sort_unstable();
+        cells.dedup();
+        assert_eq!(cells.len(), gifts.len(), "each has a cell of its own");
+        // out of the players' reach until they land
+        for p in &mut st.players {
+            p.frozen = u16::MAX;
+        }
+        let home = st.players.iter().map(|p| idx(tile_of(p.x), tile_of(p.y))).collect::<Vec<_>>();
+        let first = gifts.iter().map(|g| g.lands()).min().unwrap();
+        hold(&mut st, 0, IDLE, first as u32 - 1);
+        assert!(st.items.iter().all(|i| i.is_none()), "none before its time");
+        while st.airdrop.is_some() {
+            hold(&mut st, 0, IDLE, 1);
+        }
+        for g in gifts.iter().filter(|g| !home.contains(&g.cell())) {
+            assert_eq!(st.items[g.cell()], Some(g.item));
+        }
+        assert!(st.airdrop_in > 0);
+    }
+}
+
+#[test]
+fn a_gift_that_falls_into_fire_is_lost() {
+    let mut st = board(&[(2, 2, 0), (12, 10, 1)]);
+    let gift = airdrop::Gift { item: Item::Needle, k: 4, to: (8, 6) };
+    let path = raid::Path { vertical: false, line: 5, back: false };
+    st.airdrop = Some(Airdrop { path, t: gift.lands() - 1, gifts: vec![gift] });
+    st.flames[idx(8, 6)] = FLAME_TICKS;
+    hold(&mut st, 0, IDLE, 1);
+    assert_eq!(st.items[idx(8, 6)], None);
+}
+
+#[test]
+fn two_planes_are_never_out_at_once() {
+    let mut st = board(&[(2, 2, 0), (12, 10, 1)]);
+    (st.raid_in, st.airdrop_in, st.time_left) = (1, 1, u32::MAX);
+    let (mut raids, mut drops) = (0, 0);
+    for _ in 0..240 * TICK_HZ {
+        let was = (st.raid.is_some(), st.airdrop.is_some());
+        for p in &mut st.players {
+            p.invuln = 9;
+        }
+        hold(&mut st, 0, IDLE, 1);
+        assert!(st.raid.is_none() || st.airdrop.is_none());
+        raids += (st.raid.is_some() && !was.0) as u32;
+        drops += (st.airdrop.is_some() && !was.1) as u32;
+    }
+    assert!(raids >= 4 && drops >= 3, "{raids} raids, {drops} gift planes in 4 minutes");
+}
+
+#[test]
+fn bots_go_and_wait_for_a_gift_but_not_for_a_skull() {
+    for (item, wants) in [(Item::Shield, true), (Item::Skull, false)] {
+        let mut st = board(&[(8, 6, 0), (20, 12, 1)]);
+        (st.raid_in, st.time_left) = (u32::MAX, u32::MAX);
+        let gift = airdrop::Gift { item, k: 11, to: (11, 6) };
+        let path = raid::Path { vertical: false, line: 5, back: false };
+        st.airdrop = Some(Airdrop { path, t: gift.drops(), gifts: vec![gift] });
+        let mut brain = ai::Brain::new(3);
+        for _ in 0..airdrop::GIFT_FALL + 40 {
+            let input = ai::think(&st, 0, &mut brain);
+            step(&mut st, &[input]);
+        }
+        assert_eq!(st.items[idx(11, 6)].is_none(), wants, "{item:?}");
+        assert_eq!(st.players[0].shield, wants as u8);
+        assert_eq!((st.players[0].slow, st.players[0].dizzy), (0, 0));
+    }
+}
+
+#[test]
 fn a_shield_takes_one_hit() {
     let mut st = board(&[(2, 2, 0), (12, 10, 1)]);
     st.players[0].shield = 1;

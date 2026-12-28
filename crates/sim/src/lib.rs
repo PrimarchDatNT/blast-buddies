@@ -8,11 +8,13 @@
 use serde::{Deserialize, Serialize};
 
 pub mod ai;
+pub mod airdrop;
 mod heroes;
 pub mod maps;
 pub mod monsters;
 pub mod raid;
 
+pub use airdrop::Airdrop;
 pub use heroes::HEROES;
 pub use monsters::{Act, Boss, Kind, Monster};
 pub use raid::Raid;
@@ -322,6 +324,10 @@ pub struct State {
     pub raid: Option<Raid>,
     /// Ticks until the next air raid.
     pub raid_in: u32,
+    /// The plane dropping gifts, if any.
+    pub airdrop: Option<Airdrop>,
+    /// Ticks until the next one.
+    pub airdrop_in: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -455,6 +461,8 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
         time_left: if boss { BOSS_ROUND_TICKS } else { ROUND_TICKS },
         raid: None,
         raid_in: raid::RAID_FIRST,
+        airdrop: None,
+        airdrop_in: airdrop::GIFT_FIRST,
     };
     if boss {
         monsters::first_wave(&mut st, &built.monsters);
@@ -660,6 +668,7 @@ pub fn step(st: &mut State, inputs: &[Input]) {
     release_bomb_passes(st);
     monsters::act(st);
     raid::update(st);
+    airdrop::update(st);
     explode_bombs(st);
     monsters::take_hits(st);
     resolve_players(st);

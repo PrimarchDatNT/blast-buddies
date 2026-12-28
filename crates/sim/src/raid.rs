@@ -17,6 +17,30 @@ pub const RAID_FIRST: u32 = 40 * TICK_HZ;
 const RAID_GAP_MIN: u32 = 30 * TICK_HZ;
 const RAID_GAP_MAX: u32 = 45 * TICK_HZ;
 
+/// The way a plane flies over the board.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Path {
+    /// Along a column instead of a row.
+    pub vertical: bool,
+    /// The row or column it flies over.
+    pub line: u8,
+    /// Right to left, or bottom to top.
+    pub back: bool,
+}
+
+impl Path {
+    /// Cells along it.
+    pub fn steps(&self) -> i32 {
+        if self.vertical { H } else { W }
+    }
+
+    /// The cell `k` steps along it.
+    pub fn cell(&self, k: i32) -> (i32, i32) {
+        let i = if self.back { self.steps() - 1 - k } else { k };
+        if self.vertical { (self.line as i32, i) } else { (i, self.line as i32) }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Raid {
     /// Flies along a column instead of a row.
@@ -30,15 +54,18 @@ pub struct Raid {
 }
 
 impl Raid {
+    pub fn path(&self) -> Path {
+        Path { vertical: self.vertical, line: self.line, back: self.back }
+    }
+
     /// Cells along its path.
     pub fn steps(&self) -> i32 {
-        if self.vertical { H } else { W }
+        self.path().steps()
     }
 
     /// The cell `k` steps along its path.
     pub fn cell(&self, k: i32) -> (i32, i32) {
-        let i = if self.back { self.steps() - 1 - k } else { k };
-        if self.vertical { (self.line as i32, i) } else { (i, self.line as i32) }
+        self.path().cell(k)
     }
 
     /// When (in `t`) the bomb dropped over step `k` goes off.
@@ -90,7 +117,8 @@ pub(crate) fn update(st: &mut State) {
         return;
     }
     st.raid_in = st.raid_in.saturating_sub(1);
-    if st.raid_in > 0 {
+    // one plane at a time: it waits for the one with the gifts to be gone
+    if st.raid_in > 0 || st.airdrop.is_some() {
         return;
     }
     // it flies over a player, who has the warning's time to get out of the way

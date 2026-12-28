@@ -14,7 +14,8 @@ use bb_sim::monsters::{
     FROST_CHARGE, SPIKE_TICKS, SPRAY_CHARGE, STOMP_TICKS, ZAP_CHARGE, ZAP_SHOW, frost_cells, spike_at, spray_cells, spray_lanes, stomp_cells,
     zap_cells, zap_lanes,
 };
-use bb_sim::raid::{RAID_FALL, RAID_WARN};
+use bb_sim::airdrop::GIFT_WARN;
+use bb_sim::raid::{Path, RAID_FALL, RAID_WARN};
 use bb_sim::{
     Act, BOSS_LIVES, BOSS_OWNER, BOSS_ROUND_TICKS, CELLS, COUNTDOWN_TICKS, Dir, FLAME_CENTER, FLAME_H, FLAME_TICKS, FLAME_V, H, Item, Kind, Mode, Monster, Phase, Player,
     ROUND_TICKS, Raid, State, THROW_TICKS, TICK_HZ, TILE, TRAP_TICKS, Tile, W,
@@ -29,6 +30,7 @@ use crate::bombs::{Look, draw_bomb};
 use crate::heroes::{self, Arms, Eyes, Moment, Pose};
 use crate::item_art;
 use crate::monsters;
+use crate::gifts;
 use crate::plane_art::PLANES;
 use crate::planes;
 use crate::sprites::{self, Sheet};
@@ -1009,25 +1011,40 @@ fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, s: f64
     }
 }
 
-/// The warning before an air raid: a flashing banner, and arrows chasing in
-/// over the cells where the plane will come in, the way it will fly.
+/// The warning before an air raid: a flashing banner, and arrows where the plane
+/// will come in.
 fn draw_raid_warning(ctx: &CanvasRenderingContext2d, st: &State, r: Raid, time: f64) {
     let blink = (time / 180.0) as i64 % 2 == 0;
+    banner(ctx, st, "MÁY BAY DỘI BOM!", if blink { "#e23e28" } else { RED_D }, |x, y| warning_sign(ctx, x, y, 17.0 * 0.55));
+    arrows_in(ctx, r.path(), "#ff5a3c", time);
+}
+
+/// The same for the plane that brings gifts, in glad colours.
+fn draw_gift_warning(ctx: &CanvasRenderingContext2d, st: &State, path: Path, time: f64) {
+    let blink = (time / 260.0) as i64 % 2 == 0;
+    banner(ctx, st, "MÁY BAY THẢ QUÀ!", if blink { "#23a455" } else { "#1b8546" }, |x, y| present(ctx, x, y, 9.0));
+    arrows_in(ctx, path, "#b8f04a", time);
+}
+
+/// A pill above the board, with `sign` painted around the point it is given.
+fn banner(ctx: &CanvasRenderingContext2d, st: &State, text: &str, fill: &str, sign: impl Fn(f64, f64)) {
     let cy = HUD + MARGIN / 2.0 + if st.mode == Mode::Boss { 28.0 } else { 0.0 };
-    let (text, size) = ("MÁY BAY DỘI BOM!", 17.0);
+    let size = 17.0;
     let w = text_width(ctx, text, size, 800) + 34.0 + size;
     let h = size + 14.0;
     let x = GAME_W as f64 / 2.0 - w / 2.0;
-    card(ctx, (x, cy - h / 2.0, w, h), h / 2.0, if blink { "#e23e28" } else { RED_D }, 2.5);
-    warning_sign(ctx, x + 12.0 + size * 0.55, cy, size * 0.55);
+    card(ctx, (x, cy - h / 2.0, w, h), h / 2.0, fill, 2.5);
+    sign(x + 12.0 + size * 0.55, cy);
     ink_text(ctx, text, (x + 22.0 + size, cy + 0.5), size, 800, PAPER, "left");
-    let (dx, dy) = match (r.vertical, r.back) {
-        (false, back) => (if back { -1.0 } else { 1.0 }, 0.0),
-        (true, back) => (0.0, if back { -1.0 } else { 1.0 }),
-    };
+}
+
+/// Arrows chasing in over the cells where a plane will come in, the way it will fly.
+fn arrows_in(ctx: &CanvasRenderingContext2d, path: Path, fill: &str, time: f64) {
+    let ahead = if path.back { -1.0 } else { 1.0 };
+    let (dx, dy) = if path.vertical { (0.0, ahead) } else { (ahead, 0.0) };
     let chase = time / 140.0 % 3.0;
     for k in 0..3 {
-        let (tx, ty) = r.cell(k);
+        let (tx, ty) = path.cell(k);
         let (x, y) = pos(tx as f64 + 0.5, ty as f64 + 0.5);
         let on = 1.0 - ((chase - k as f64).rem_euclid(3.0) / 3.0);
         let s = T * 0.26;
@@ -1037,7 +1054,7 @@ fn draw_raid_warning(ctx: &CanvasRenderingContext2d, st: &State, r: Raid, time: 
         ctx.set_global_alpha(0.35 + 0.65 * on);
         ctx.set_line_cap("round");
         ctx.set_line_join("round");
-        for (width, color) in [(9.0, INK), (5.0, "#ff5a3c")] {
+        for (width, color) in [(9.0, INK), (5.0, fill)] {
             ctx.begin_path();
             ctx.move_to(pts[0].0, pts[0].1);
             ctx.line_to(pts[1].0, pts[1].1);
@@ -1048,6 +1065,17 @@ fn draw_raid_warning(ctx: &CanvasRenderingContext2d, st: &State, r: Raid, time: 
         }
     }
     ctx.set_global_alpha(1.0);
+}
+
+/// A wrapped present, `s` from its middle to its side.
+fn present(ctx: &CanvasRenderingContext2d, x: f64, y: f64, s: f64) {
+    for k in [-1.0, 1.0] {
+        oval(ctx, x + k * s * 0.45, y - s * 0.85, s * 0.45, s * 0.28, k * 0.5);
+        inked(ctx, GOLD, 1.5);
+    }
+    rrect(ctx, x - s, y - s * 0.6, s * 2.0, s * 1.6, 2.5);
+    inked(ctx, "#ff5a4a", 1.8);
+    rect(ctx, GOLD, x - s * 0.22, y - s * 0.5, s * 0.44, s * 1.4);
 }
 
 /// A yellow warning triangle with an exclamation mark, `s` from its middle to
@@ -1063,8 +1091,8 @@ fn warning_sign(ctx: &CanvasRenderingContext2d, x: f64, y: f64, s: f64) {
     ink_text(ctx, "!", (x, y + s * 0.2), s * 1.3, 800, INK, "center");
 }
 
-/// Height of a raiding plane above the floor, in px.
-const PLANE_Z: f64 = 74.0;
+/// Height of a plane above the floor, in px.
+pub(crate) const PLANE_Z: f64 = 74.0;
 
 /// The plane of an air raid and the bombs falling from it.
 fn draw_raid(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
@@ -1089,25 +1117,8 @@ fn draw_raid(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
     if s < -3.0 || s > r.steps() as f64 + 3.0 {
         return;
     }
-    let (gx, gy) = at(s);
-    let (x, y) = pos(gx, gy);
-    let angle = match (r.vertical, r.back) {
-        (false, false) => 0.0,
-        (false, true) => PI,
-        (true, false) => FRAC_PI_2,
-        (true, true) => -FRAC_PI_2,
-    };
     let n = planes::flying(st);
-    ctx.save();
-    let _ = ctx.translate(x + 6.0, y + 4.0);
-    let _ = ctx.rotate(angle);
-    planes::draw_shadow(ctx, n);
-    ctx.restore();
-    ctx.save();
-    let _ = ctx.translate(x, y - PLANE_Z + (time / 160.0).sin() * 2.5);
-    let _ = ctx.rotate(angle);
-    planes::draw_plane(ctx, n, time);
-    ctx.restore();
+    planes::over_board(ctx, r.path(), s, time, |ctx, shadow| if shadow { planes::draw_shadow(ctx, n) } else { planes::draw_plane(ctx, n, time) });
 }
 
 /// Peak height of a thrown bomb, in px.
@@ -1152,7 +1163,7 @@ fn draw_streaks(ctx: &CanvasRenderingContext2d, x: f64, y: f64, d: Dir, time: f6
 }
 
 /// A power-up on the floor: its icon alone, nearly as large as the cell.
-fn draw_item(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64) {
+pub(crate) fn draw_item(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64) {
     if !item_icon(ctx, item, x, y, ITEM_SIZE) {
         draw_badge(ctx, item, x, y, 15.0);
     }
@@ -2908,6 +2919,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     }
     let over = draw_flame_floor(ctx, layers.as_deref(), st, v.time, zoom, false);
     draw_warnings(ctx, st, v.time);
+    gifts::draw_floor(ctx, st, v.time);
     draw_homecomings(ctx, v);
 
     // everything standing up, from the back row forward
@@ -3004,6 +3016,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     bursts::draw_over(ctx, &over.bursts);
     draw_boss_moves(ctx, st, v.time);
     draw_raid(ctx, st, v.time);
+    gifts::draw_over(ctx, st, v.time);
     draw_ghosts(ctx, v, fx);
     for b in &fx.blinks {
         draw_blink(ctx, b.0, b.1, (v.time - b.2) / BLINK_MS);
@@ -3029,6 +3042,9 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     draw_boss_status(ctx, v);
     if let Some(r) = st.raid.filter(|r| r.t < RAID_WARN) {
         draw_raid_warning(ctx, st, r, v.time);
+    }
+    if let Some(a) = st.airdrop.as_ref().filter(|a| a.t < GIFT_WARN) {
+        draw_gift_warning(ctx, st, a.path, v.time);
     }
     draw_labels(ctx, v, fx, teams);
     draw_overlay(ctx, v, teams);

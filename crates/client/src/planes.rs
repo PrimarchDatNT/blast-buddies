@@ -1,11 +1,16 @@
 //! The planes that fly the air raids, seen from above with the nose toward
 //! +x: generated art with the propellers, flames and wing beats drawn here
 //! (plane_art.rs says where), or one vector plane until the art has loaded.
+//! And the plane that brings gifts, drawn by art-direction/cutout/airdrop_art.py.
+
+use std::f64::consts::{FRAC_PI_2, PI};
 
 use bb_sim::State;
+use bb_sim::raid::Path;
 use web_sys::CanvasRenderingContext2d;
 
 use crate::plane_art::PLANES;
+use crate::render::{PLANE_Z, pos};
 use crate::sprites::{self, Sheet};
 use crate::style::*;
 
@@ -15,6 +20,55 @@ const VECTOR_SCALE: f64 = 1.25;
 /// Outline width of the vector plane.
 const LW: f64 = 2.6;
 const SHADOW_ALPHA: f64 = 0.24;
+
+/// Side of the square the gift plane is drawn in, in px.
+const GIFT_SIZE: f64 = 150.0;
+/// Its propellers, like `Plane::props`.
+const GIFT_PROPS: [(f64, f64, f64); 2] = [(0.178, -0.203, 0.095), (0.178, 0.203, 0.095)];
+
+/// Draws a plane `s` cells along its path and its shadow: `paint` does either,
+/// around the origin with the nose toward +x.
+pub fn over_board(ctx: &CanvasRenderingContext2d, path: Path, s: f64, time: f64, paint: impl Fn(&CanvasRenderingContext2d, bool)) {
+    let i = if path.back { path.steps() as f64 - 1.0 - s } else { s };
+    let (x, y) = if path.vertical { pos(path.line as f64 + 0.5, i + 0.5) } else { pos(i + 0.5, path.line as f64 + 0.5) };
+    let angle = match (path.vertical, path.back) {
+        (false, false) => 0.0,
+        (false, true) => PI,
+        (true, false) => FRAC_PI_2,
+        (true, true) => -FRAC_PI_2,
+    };
+    for (x, y, shadow) in [(x + 6.0, y + 4.0, true), (x, y - PLANE_Z + (time / 160.0).sin() * 2.5, false)] {
+        ctx.save();
+        let _ = ctx.translate(x, y);
+        let _ = ctx.rotate(angle);
+        paint(ctx, shadow);
+        ctx.restore();
+    }
+}
+
+/// The plane that brings gifts, or its shadow.
+pub fn draw_gift_plane(ctx: &CanvasRenderingContext2d, shadow: bool, time: f64) {
+    let whole = (-GIFT_SIZE / 2.0, -GIFT_SIZE / 2.0, GIFT_SIZE, GIFT_SIZE);
+    if !sprites::loaded(Sheet::Airdrop) {
+        let _ = ctx.scale(VECTOR_SCALE, VECTOR_SCALE);
+        if shadow { vector_shadow(ctx) } else { draw_vector(ctx, time) }
+    } else if shadow {
+        ctx.set_global_alpha(SHADOW_ALPHA);
+        sprites::draw(ctx, Sheet::Airdrop, 0, true, whole);
+    } else {
+        for (x, y, r) in GIFT_PROPS {
+            propeller(ctx, x * GIFT_SIZE, y * GIFT_SIZE, r * GIFT_SIZE, time);
+        }
+        sprites::draw(ctx, Sheet::Airdrop, 0, false, whole);
+    }
+}
+
+fn vector_shadow(ctx: &CanvasRenderingContext2d) {
+    plane_shape(ctx, |ctx| {
+        ctx.set_fill_style_str("rgba(42,37,33,0.22)");
+        ctx.fill();
+    });
+}
 
 /// Which plane flies the raid under way. The wait for the next raid is drawn
 /// at random when a raid starts and stands still until it is over, so it picks
@@ -35,10 +89,7 @@ pub fn draw_shadow(ctx: &CanvasRenderingContext2d, n: usize) {
         sprite(ctx, n, true);
     } else {
         let _ = ctx.scale(VECTOR_SCALE, VECTOR_SCALE);
-        plane_shape(ctx, |ctx| {
-            ctx.set_fill_style_str("rgba(42,37,33,0.22)");
-            ctx.fill();
-        });
+        vector_shadow(ctx);
     }
     ctx.restore();
 }

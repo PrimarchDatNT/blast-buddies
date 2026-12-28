@@ -247,6 +247,29 @@ export const SOUNDS = {
     };
   })()).noise({ dur: 1.6, f0: 900, f1: 500, vol: 0.35, a: 0.5, d: 0.5 }).done(0.13),
 
+  // ---- the gift plane
+  // look up, presents: a post horn's call and little bells answering
+  gifts: () => tune(tune(clip(1.7, 32), 'horn', 'G4 C5 E5 G5 - E5 G5', 0.105, 0.62), 'bell', '- - - - - - - - G6 E6 G6 C7', 0.1, 0.55, 0.16)
+    .horn(0.63, note('C5'), 0.34, 0.4).bar(0, note('C4'), 0.5, 0.12).bar(0.42, note('G4'), 0.4, 0.12).echo(0.12, 0.25, 2).done(0.17),
+  // a stout old plane with two engines, put-put-putting by and falling as it leaves
+  cargo: () => clip(3.4, 33).layer(0, 3.35, 1, 1.5, 0.85, (() => {
+    let p = 0;
+    let q = 0;
+    return (t, u) => {
+      const by = 1 / (1 + Math.exp((u - 0.5) * 9)); // 1 as it comes, 0 as it goes
+      p += (TAU * (102 + 26 * by)) / RATE;
+      q += (TAU * (13 + 3 * by)) / RATE;
+      const put = Math.max(0, Math.sin(q)) ** 2 + 0.55 * Math.max(0, Math.sin(q * 1.03 + 2)) ** 2;
+      return Math.tanh(1.7 * Math.sin(p) + 0.5 * Math.sin(2.01 * p)) * (0.25 + 0.75 * put) + (0.34 * Math.sin(4.02 * p) + 0.24 * Math.sin(6.03 * p)) * put;
+    };
+  })()).noise({ dur: 3.3, f0: 800, f1: 450, vol: 0.25, a: 1.5, d: 0.8 }).done(0.12),
+  // a parachute: silk rushing out, then pomf, full of air
+  chute: () => clip(0.45, 34).noise({ dur: 0.13, f0: 900, f1: 2900, q: 1.1, vol: 0.8, a: 0.04, d: 0.06 })
+    .noise({ at: 0.11, dur: 0.26, f0: 620, f1: 260, q: 0.7, vol: 1.6, a: 0.008, d: 0.07 }).tone({ at: 0.11, dur: 0.2, f0: 235, f1: 150, bend: 0.7, vol: 0.55, a: 0.006, d: 0.06 }).done(0.11),
+  // a gift sets down: a soft thump and two small bells
+  parcel: () => clip(0.6, 35).tone({ dur: 0.16, f0: 260, f1: 120, bend: 0.6, vol: 1, a: 0.003, d: 0.045 }).noise({ dur: 0.07, f0: 700, f1: 350, vol: 0.5, a: 0.002, d: 0.02 })
+    .bell(0.06, note('E6'), 0.45, 0.09).bell(0.12, note('A6'), 0.45, 0.11).done(0.14),
+
   // ---- monsters and bosses
   squish: () => clip(0.42, 40).tone({ dur: 0.14, f0: 720, f1: 190, bend: 0.7, vol: 1, d: 0.06, vib: 0.08, rate: 30 }).noise({ dur: 0.07, f0: 1300, f1: 500, vol: 0.6, d: 0.02 })
     .drops(0.1, 0.22, 4, 500, 1200, 0.45).done(0.18),
@@ -310,7 +333,7 @@ export const SOUNDS = {
 };
 
 /** Those that come over and over: each time a shade higher or lower. */
-const VARIED = { place: 0.07, blast: 0.09, crate: 0.1, squish: 0.08, land: 0.06, kick: 0.05, hit: 0.05 };
+const VARIED = { place: 0.07, blast: 0.09, crate: 0.1, squish: 0.08, land: 0.06, kick: 0.05, hit: 0.05, chute: 0.07, parcel: 0.05 };
 /** Of one sound at once, no more than this: a chain of ten bombs is still one bang. */
 const MOST = 5;
 /** Nor two within so many seconds, unless the second is the louder. */

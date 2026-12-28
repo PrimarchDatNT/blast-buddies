@@ -46,10 +46,12 @@ pub enum Sheet {
     JungleBrush,
     LakeBrush,
     DesertBrush,
+    /// The gift plane and a parachute. Tinted: the silhouette in ink, for the shadow.
+    Airdrop,
 }
 
 /// File name and cell side in pixels, in the order of `Sheet`.
-const SHEETS: [(&str, f64); 24] = [
+const SHEETS: [(&str, f64); 25] = [
     ("planes", 256.0),
     ("boss", 320.0),
     ("crab", 320.0),
@@ -74,6 +76,7 @@ const SHEETS: [(&str, f64); 24] = [
     ("jungle-brush", 160.0),
     ("lake-brush", 160.0),
     ("desert-brush", 160.0),
+    ("airdrop", 256.0),
 ];
 /// Pixels between cells and around the sheet.
 const GAP: f64 = 4.0;
@@ -142,7 +145,7 @@ mod tests {
         use Sheet::*;
         let all = [
             Planes, Boss, Crab, Leopard, Bombs, Jungle, Lake, Desert, Meadow, Mole, Beetle, Hippo, Scorpion, Frost, Workshop, Lava, Christmas, MeadowBrush,
-            FrostBrush, WorkshopBrush, LavaBrush, JungleBrush, LakeBrush, DesertBrush,
+            FrostBrush, WorkshopBrush, LavaBrush, JungleBrush, LakeBrush, DesertBrush, Airdrop,
         ];
         assert_eq!(all.len(), SHEETS.len());
         for (k, sheet) in all.into_iter().enumerate() {

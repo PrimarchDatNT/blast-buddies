@@ -11,6 +11,7 @@
 use std::mem::discriminant;
 
 use bb_sim::monsters::{Act, FROST_CHARGE, Kind, LEAP_TICKS, Monster, SPRAY_CHARGE, ZAP_CHARGE};
+use bb_sim::airdrop::GIFT_WARN;
 use bb_sim::raid::RAID_WARN;
 use bb_sim::{BOSS_OWNER, Bomb, CELLS, FLAME_CENTER, Item, Phase, State, TICK_HZ, TILE, Tile, W, center, idx};
 
@@ -28,6 +29,7 @@ sounds! {
     Item "item", Power "power", Trap "trap", Free "free", Out "out", Shield "shield", Freeze "freeze", Back "back", Blink "blink", Curse "curse",
     Count "count", Go "go", Tick "tick", Win "win", Lose "lose", Draw "draw",
     Siren "siren", Plane "plane",
+    Gifts "gifts", Cargo "cargo", Chute "chute", Parcel "parcel",
     Squish "squish", Hit "hit", BossDown "bossdown", Alarm "alarm", Charge "charge", Slam "slam", Rumble "rumble",
     Ice "ice", Leap "leap", Dig "dig", Zap "zap", Spray "spray", Wind "wind", Spin "spin", Roar "roar", Dizzy "dizzy",
 }
@@ -197,6 +199,26 @@ impl Ears {
             let at = RAID_WARN - PLANE_AHEAD;
             if old.raid.is_some_and(|o| o.t < at) && r.t >= at {
                 self.say(st, Sound::Plane, 0, 1.0, 0.0);
+            }
+        }
+        if let Some(a) = &st.airdrop {
+            // whether tick `t` of its visit has just come
+            let was = old.airdrop.as_ref().map(|o| o.t);
+            let now = |t: u16| a.t >= t && was.is_some_and(|o| o < t);
+            if was.is_none() {
+                self.say(st, Sound::Gifts, 0, 1.0, 0.0);
+            }
+            if now(GIFT_WARN - PLANE_AHEAD) {
+                self.say(st, Sound::Cargo, 0, 1.0, 0.0);
+            }
+            for (k, g) in a.gifts.iter().enumerate() {
+                let pan = side(center(g.to.0 as i32));
+                if now(g.drops()) {
+                    self.say(st, Sound::Chute, k as u32, 1.0, pan);
+                }
+                if now(g.lands()) {
+                    self.say(st, Sound::Parcel, k as u32, 1.0, pan);
+                }
             }
         }
     }
@@ -504,6 +526,24 @@ mod tests {
         assert_eq!(heard.iter().filter(|n| **n == "siren").count(), 1);
         assert_eq!(heard.iter().filter(|n| **n == "plane").count(), 1);
         assert!(heard.iter().filter(|n| **n == "blast").count() >= 7);
+    }
+
+    #[test]
+    fn a_gift_plane_is_heard() {
+        let mut st = started(Mode::Battle, 2);
+        (st.airdrop_in, st.raid_in) = (1, u32::MAX);
+        let mut ears = Ears::default();
+        let mut heard = Vec::new();
+        let mut gifts = 0;
+        for _ in 0..500 {
+            heard.extend(ears.listen(&st, 0, 0));
+            step(&mut st, &[]);
+            gifts = gifts.max(st.airdrop.as_ref().map_or(0, |a| a.gifts.len()));
+        }
+        let count = |name: &str| names(&heard).iter().filter(|n| **n == name).count();
+        assert!(gifts >= 3);
+        assert_eq!([count("gifts"), count("cargo"), count("chute"), count("parcel")], [1, 1, gifts, gifts]);
+        assert_eq!(count("siren"), 0);
     }
 
     /// Waking up after a long sleep, or a new round, plays nothing old; a new
