@@ -870,7 +870,7 @@ fn item_fill(item: Item) -> &'static str {
     match item {
         Item::BombUp => "#5b97ea",
         Item::RangeUp => "#ee6f5c",
-        Item::SpeedUp => "#5fbf45",
+        Item::SpeedUp => "#e2453c",
         Item::RangeMax => "#f2b01c",
         Item::Needle => "#9271e3",
         Item::Kick => "#1fb5b0",
@@ -990,7 +990,7 @@ fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: f64, s: f64
             // a sneaker seen from the side, toe to the right
             let pts = [(-0.75, -0.85), (-0.2, -0.85), (-0.1, -0.2), (0.6, 0.0), (0.9, 0.35), (0.9, 0.6), (-0.75, 0.6)];
             poly(ctx, &pts.map(|(px, py)| (x + px * s, y + py * s)));
-            inked(ctx, "#e8413a", 1.3);
+            inked(ctx, "#5fcf3a", 1.3);
             rrect(ctx, x - s * 0.8, y + s * 0.45, s * 1.75, s * 0.4, s * 0.15);
             inked(ctx, PAPER, 1.1);
         }

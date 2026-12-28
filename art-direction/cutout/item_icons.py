@@ -185,7 +185,7 @@ def flask():
 
 
 def runner():
-    """The speed shoe: a low green trainer with a wing at its heel, leaning forward."""
+    """The speed shoe: a low red trainer with a wing at its heel, leaning forward."""
     i = Icon()
     lean = lambda pts, soft=False: [(*q, *p[2:]) for q, p in zip(turn(pts, -9), pts)]
     for k, (tip, low) in enumerate((((96, 60), (250, 236)), ((40, 156), (222, 290)), ((34, 262), (206, 336)))):
@@ -193,7 +193,7 @@ def runner():
         x1, y1 = low
         i.part(curve(lean([(x0, y0), (x0 + 96, y0 + 14), (x1 + 60, y1 - 44), (x1 + 40, y1 + 34), (x0 + 62, y0 + 96)])), SILVER, 0, edge=17, round_=.16)
     i.part(curve(lean([(96, 520), (590, 520), (628, 566), (590, 612), (112, 612), (70, 566)])), CREAM, 0)
-    i.part(curve(lean([(178, 292, 1), (330, 262, 1), (376, 330), (470, 384), (588, 412), (626, 480), (606, 540, 1), (96, 540, 1), (100, 430), (160, 380)])), GREEN, 12, round_=.18,
+    i.part(curve(lean([(178, 292, 1), (330, 262, 1), (376, 330), (470, 384), (588, 412), (626, 480), (606, 540, 1), (96, 540, 1), (100, 430), (160, 380)])), RED, 12, round_=.18,
            inside=[(curve(lean([(498, 380), (640, 400), (660, 560, 1), (486, 560, 1), (470, 450)])), H("#fff4dc")),
                    (curve(lean([(170, 470), (330, 440), (460, 500), (330, 498)])), H("#fff59a"))],
            glints=[(176, 412, 13, 40, 22)])
@@ -221,13 +221,13 @@ def burst():
 
 
 def boot():
-    """The kicking shoe: a red boot swung up into a bomb."""
+    """The kicking shoe: a green boot swung up into a bomb."""
     i = Icon()
     i.part(ring(500, 196, 122), NAVY, 0, glints=[(452, 146, 34, 20, -42)])
     i.part(rope([(566, 96), (590, 56), (624, 44)], 26), CREAM, 0, edge=15)
     lean = lambda pts: [(*q, *p[2:]) for q, p in zip(turn(pts, -26, (300, 420)), pts)]
     i.part(curve(lean([(98, 520), (500, 512), (526, 554), (498, 602), (120, 606), (88, 564)])), CREAM, 0)
-    i.part(curve(lean([(158, 226, 1), (344, 226, 1), (348, 322), (402, 368), (492, 394), (532, 468), (508, 530, 1), (106, 530, 1), (106, 430), (158, 342)])), RED, 12, round_=.2,
+    i.part(curve(lean([(158, 226, 1), (344, 226, 1), (348, 322), (402, 368), (492, 394), (532, 468), (508, 530, 1), (106, 530, 1), (106, 430), (158, 342)])), GREEN, 12, round_=.2,
            inside=[(curve(lean([(408, 386), (500, 396), (560, 470), (540, 546, 1), (390, 546, 1), (380, 444)])), H("#fff4dc"))],
            glints=[(*turn([(186, 330)], -26, (300, 420))[0], 13, 42, -14)])
     for k in range(2):
