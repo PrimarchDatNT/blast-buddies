@@ -152,7 +152,7 @@ mod tests {
         let mut largest = 0;
         // battle and boss maps: monsters take room too
         for map in 0..bb_sim::maps::MAPS.len() as u8 {
-            let boss = bb_sim::maps::get(map).mode == bb_sim::Mode::Boss;
+            let boss = bb_sim::maps::get(map).mode.rules().co_op();
             let specs: Vec<PlayerSpec> = (0..8).map(|i| PlayerSpec { team: if boss { 0 } else { i }, hero: i, skin: 0 }).collect();
             let mut st = bb_sim::new_game(map, 1, &specs);
             let mut brains: Vec<ai::Brain> = (0..8).map(ai::Brain::new).collect();

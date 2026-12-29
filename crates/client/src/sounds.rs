@@ -179,7 +179,7 @@ impl Ears {
             && !matches!(old.phase, Phase::Over { .. })
             && !self.over
         {
-            let boss = st.mode == bb_sim::Mode::Boss;
+            let boss = st.mode.rules().co_op();
             let sound = match winner {
                 Some(w) if boss || st.players.get(me).is_some_and(|p| p.team == w) => Sound::Win,
                 None if !boss => Sound::Draw,

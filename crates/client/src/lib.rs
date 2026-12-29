@@ -12,6 +12,7 @@ mod bursts;
 mod hero_art;
 mod item_art;
 mod heroes;
+mod modes;
 mod monsters;
 mod gifts;
 mod plane_art;
@@ -24,7 +25,7 @@ mod style;
 use std::collections::VecDeque;
 
 use bb_proto::{C2S, PROTOCOL, S2C};
-use bb_sim::{BOMB_SKINS, Dir, HEROES, Input, Mode as GameMode, Phase, PlayerSpec, State, TICK_HZ, ai::Brain, maps};
+use bb_sim::{BOMB_SKINS, Dir, HEROES, Input, Phase, PlayerSpec, State, TICK_HZ, ai::Brain, maps};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement};
@@ -175,7 +176,7 @@ impl App {
     pub fn catalog() -> String {
         let maps: Vec<&str> = maps::MAPS.iter().map(|m| m.name).collect();
         let slugs: Vec<&str> = maps::MAPS.iter().map(|m| m.slug).collect();
-        let boss: Vec<bool> = maps::MAPS.iter().map(|m| m.mode == GameMode::Boss).collect();
+        let boss: Vec<bool> = maps::MAPS.iter().map(|m| m.mode.rules().co_op()).collect();
         serde_json::json!({
             "heroes": HEROES,
             "skins": BOMB_SKINS,
@@ -253,7 +254,7 @@ impl App {
     /// boss lands as the round starts (to try out the bosses).
     #[allow(clippy::too_many_arguments)]
     pub fn start_offline(&mut self, name: &str, hero: u8, skin: u8, bots: u8, map: u8, teams: bool, straight: bool) {
-        let boss = maps::get(map).mode == GameMode::Boss;
+        let boss = maps::get(map).mode.rules().co_op();
         let bots = if boss { bots.min(7) } else { bots.clamp(1, 7) } as usize;
         let seed = random_seed();
         let mut rng = bb_sim::splitmix(seed);
@@ -268,8 +269,8 @@ impl App {
             names.push(bot);
         }
         let mut st = bb_sim::new_game(map, seed, &specs);
-        if boss && straight {
-            st.monsters.clear();
+        if straight {
+            st.mode.rules().straight(&mut st);
         }
         let brains = (0..specs.len()).map(|i| (i > 0).then(|| Brain::new(seed ^ ((i as u64) << 20)))).collect();
         self.offsets = vec![(0.0, 0.0); specs.len()];
@@ -496,7 +497,7 @@ impl App {
             "bombs": st.bombs.len(),
             "flames": st.flames.iter().filter(|&&f| f > 0).count(),
             "crates": st.tiles.iter().filter(|&&t| t == bb_sim::Tile::Crate).count(),
-            "boss": st.mode == GameMode::Boss,
+            "boss": st.mode.rules().co_op(),
             "wave": st.waves().map_or(0, |w| w.wave),
             "raid": st.raid.map(|r| serde_json::json!({ "t": r.t, "plane": plane_art::PLANES[planes::flying(st)].name })),
             "airdrop": st.airdrop.as_ref().map(|a| serde_json::json!({ "t": a.t, "gifts": a.gifts.len() })),

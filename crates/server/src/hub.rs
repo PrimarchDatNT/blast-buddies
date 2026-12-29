@@ -373,7 +373,7 @@ impl Hub {
             }
             C2S::Start if is_host => {
                 // the boss mode is co-operative: one player and one team are fine
-                if maps::get(room.map).mode == Mode::Battle {
+                if !maps::get(room.map).mode.rules().co_op() {
                     if room.slots.len() < 2 {
                         return self.error(id, "Cần ít nhất 2 người chơi (thêm bot nếu thiếu).");
                     }

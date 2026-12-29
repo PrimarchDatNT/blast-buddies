@@ -17,8 +17,8 @@ use bb_sim::monsters::{
 use bb_sim::airdrop::GIFT_WARN;
 use bb_sim::raid::{Path, RAID_FALL, RAID_WARN};
 use bb_sim::{
-    Act, BOSS_LIVES, BOSS_OWNER, BOSS_ROUND_TICKS, CELLS, COUNTDOWN_TICKS, Dir, FLAME_CENTER, FLAME_H, FLAME_TICKS, FLAME_V, H, Item, Kind, Mode, Monster, Phase, Player,
-    ROUND_TICKS, Raid, State, THROW_TICKS, TICK_HZ, TILE, TRAP_TICKS, Tile, W,
+    Act, BOSS_OWNER, CELLS, COUNTDOWN_TICKS, Dir, FLAME_CENTER, FLAME_H, FLAME_TICKS, FLAME_V, H, Item, Kind, Monster, Phase, Player,
+    Raid, State, THROW_TICKS, TICK_HZ, TILE, TRAP_TICKS, Tile, W,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -29,6 +29,7 @@ use crate::bursts::{self, Burst};
 use crate::bombs::{Look, draw_bomb};
 use crate::heroes::{self, Arms, Eyes, Moment, Pose};
 use crate::item_art;
+use crate::modes;
 use crate::monsters;
 use crate::gifts;
 use crate::plane_art::PLANES;
@@ -1028,7 +1029,7 @@ fn draw_gift_warning(ctx: &CanvasRenderingContext2d, st: &State, path: Path, tim
 
 /// A pill above the board, with `sign` painted around the point it is given.
 fn banner(ctx: &CanvasRenderingContext2d, st: &State, text: &str, fill: &str, sign: impl Fn(f64, f64)) {
-    let cy = HUD + MARGIN / 2.0 + if st.mode == Mode::Boss { 28.0 } else { 0.0 };
+    let cy = HUD + MARGIN / 2.0 + if st.waves().is_some() { 28.0 } else { 0.0 };
     let size = 17.0;
     let w = text_width(ctx, text, size, 800) + 34.0 + size;
     let h = size + 14.0;
@@ -3355,7 +3356,7 @@ fn draw_homecomings(ctx: &CanvasRenderingContext2d, v: &View) {
 /// strip above the board.
 fn draw_boss_status(ctx: &CanvasRenderingContext2d, v: &View) {
     let st = v.st;
-    if st.mode != Mode::Boss {
+    if st.waves().is_none() {
         return;
     }
     let cx = GAME_W as f64 / 2.0;
@@ -3402,7 +3403,7 @@ fn draw_boss_status(ctx: &CanvasRenderingContext2d, v: &View) {
 
 /// Length of a round in this mode.
 fn round_ticks(st: &State) -> u32 {
-    if st.mode == Mode::Boss { BOSS_ROUND_TICKS } else { ROUND_TICKS }
+    st.mode.rules().round_ticks()
 }
 
 /// A heart for lives in the HUD.
@@ -3435,7 +3436,7 @@ fn player_pose(v: &View, fx: &Fx, i: usize) -> Pose {
     let won = matches!(st.phase, Phase::Over { winner: Some(w), .. } if w == p.team);
     // a draw is not a loss; a boss round ends without a winner when it is lost
     let lost = matches!(st.phase, Phase::Over { winner, .. }
-        if winner.is_some_and(|w| w != p.team) || (winner.is_none() && st.mode == Mode::Boss));
+        if winner.is_some_and(|w| w != p.team) || (winner.is_none() && st.mode.rules().co_op()));
     let placing = fx.placed.get(i).is_some_and(|&t| v.time - t < PLACE_MS);
     let kicking = fx.kicked.get(i).is_some_and(|&t| v.time - t < KICK_MS);
     let throwing = fx.thrown.get(i).is_some_and(|&t| v.time - t < THROW_MS);
@@ -3762,9 +3763,10 @@ fn draw_hud(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
         if p.trapped > 0 {
             bubble(ctx, px + ps / 2.0, py + ps / 2.0, ps / 2.0 - 1.0, v.time);
         }
-        if st.mode == Mode::Boss {
-            for k in 0..BOSS_LIVES {
-                let hx = px + ps / 2.0 + (k as f64 - (BOSS_LIVES as f64 - 1.0) / 2.0) * 10.0;
+        let lives = st.mode.rules().lives();
+        if lives > 1 {
+            for k in 0..lives {
+                let hx = px + ps / 2.0 + (k as f64 - (lives as f64 - 1.0) / 2.0) * 10.0;
                 heart(ctx, hx, py + ps - 1.0, 4.2, k < p.lives);
             }
         }
@@ -3868,7 +3870,7 @@ fn draw_overlay(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
             inked(ctx, PAPER, 3.0);
             ink_text(ctx, &n.to_string(), (cx, cy + 2.0), 52.0 * pop, 800, INK, "center");
             if t == COUNTDOWN_TICKS || n == 3 {
-                let note = if st.mode == Mode::Boss { "Cùng nhau dọn quái, rồi hạ boss!" } else { "Sẵn sàng!" };
+                let note = modes::copy(st.mode).intro;
                 pill(ctx, cx, cy + r + 30.0, note, 14.0, None, AMBER);
             }
         }
@@ -3887,13 +3889,14 @@ fn draw_overlay(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
         Phase::Over { winner, .. } => {
             rect(ctx, "rgba(42,37,33,0.28)", 0.0, HUD, GAME_W as f64, GAME_H as f64 - HUD);
             let mine = v.me.map(|m| st.players[m].team);
-            let boss = st.mode == Mode::Boss;
+            let together = st.mode.rules().co_op();
+            let copy = modes::copy(st.mode);
             let title = match winner {
-                Some(_) if boss => "HẠ BOSS RỒI!".to_string(),
-                None if boss && st.time_left == 0 => "HẾT GIỜ!".to_string(),
-                None if boss => "THUA RỒI…".to_string(),
+                Some(_) if together => copy.win.to_string(),
+                None if together && st.time_left == 0 => "HẾT GIỜ!".to_string(),
+                None if together => "THUA RỒI…".to_string(),
                 None => "HOÀ!".to_string(),
-                Some(w) if mine == Some(w) => "THẮNG RỒI!".to_string(),
+                Some(w) if mine == Some(w) => copy.win.to_string(),
                 Some(w) if teams => format!("Đội {} thắng", TEAM_NAMES[w as usize % 4]),
                 Some(w) => {
                     let who = st.players.iter().position(|p| p.team == w).and_then(|i| v.names.get(i));
@@ -3901,8 +3904,8 @@ fn draw_overlay(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
                 }
             };
             let fill = match winner {
-                Some(_) if boss => GREEN,
-                None if boss => RED,
+                Some(_) if together => GREEN,
+                None if together => RED,
                 None => AMBER,
                 Some(w) if mine == Some(w) => GREEN,
                 _ => PAPER,
@@ -4181,6 +4184,7 @@ pub fn draw_plane_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bb_sim::Mode;
 
     /// However the bolts jump, none strays past the beam's glow and a tenth.
     #[test]
