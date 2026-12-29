@@ -22,7 +22,10 @@ const CAP: u32 = 19_000;
 const EVERY: u32 = 240;
 
 /// What a round looks like from outside: everything that plays (not `mode` or
-/// `theme`, which only name it).
+/// `theme`, which only name it). Heroes, bombs and monsters are listed field
+/// by field and cells are the ground's only, so that what a later change adds
+/// (a hero's layer, the cells of other layers) leaves old maps' lines alone;
+/// `layered` holds what differs from the ground, and is empty on old maps.
 #[derive(Serialize)]
 struct Seen<'a> {
     tick: u32,
@@ -34,39 +37,181 @@ struct Seen<'a> {
     flames: &'a [u8],
     flame_shape: &'a [u8],
     flame_foe: &'a [bool],
-    bombs: &'a [bb_sim::Bomb],
+    bombs: Vec<BombSeen<'a>>,
     next_bomb: u32,
-    players: &'a [bb_sim::Player],
-    monsters: &'a [bb_sim::monsters::Monster],
+    players: Vec<PlayerSeen<'a>>,
+    monsters: Vec<MonsterSeen<'a>>,
     next_monster: u32,
     raid: &'a Option<bb_sim::Raid>,
     raid_in: u32,
     airdrop: &'a Option<bb_sim::airdrop::Airdrop>,
     airdrop_in: u32,
     waves: Option<&'a bb_sim::Waves>,
+    layered: Vec<u8>,
+}
+
+/// A hero's fields, but the buttons it held last tick (`held`, private): what
+/// they do shows in the bombs.
+#[derive(Serialize)]
+struct PlayerSeen<'a> {
+    team: u8,
+    hero: u8,
+    skin: u8,
+    x: i32,
+    y: i32,
+    facing: &'a bb_sim::Dir,
+    moving: bool,
+    walk: &'a u16,
+    alive: bool,
+    trapped: &'a u16,
+    invuln: &'a u16,
+    frozen: &'a u16,
+    thaw: &'a u16,
+    bombs: &'a u8,
+    range: &'a u8,
+    speed: &'a u8,
+    needles: &'a u8,
+    kick: bool,
+    shield: &'a u8,
+    glove: bool,
+    remote: bool,
+    blinks: &'a u8,
+    boost: &'a u16,
+    slow: &'a u16,
+    dizzy: &'a u16,
+    lives: u8,
+    respawn: &'a u16,
+    home: (u8, u8),
+    input: &'a Input,
+}
+
+#[derive(Serialize)]
+struct BombSeen<'a> {
+    id: u32,
+    owner: u8,
+    tx: u8,
+    ty: u8,
+    fuse: u16,
+    range: u8,
+    pass: u8,
+    slide: &'a Option<bb_sim::Dir>,
+    off: i32,
+    fly: u8,
+    from: (u8, u8),
+    remote: bool,
+}
+
+#[derive(Serialize)]
+struct MonsterSeen<'a> {
+    id: u32,
+    kind: &'a bb_sim::Kind,
+    x: i32,
+    y: i32,
+    facing: &'a bb_sim::Dir,
+    moving: bool,
+    walk: &'a u16,
+    hp: u8,
+    max_hp: u8,
+    hurt: &'a u16,
+    act: &'a bb_sim::Act,
+    step_left: i32,
+    timer: &'a u16,
+    calls: u8,
 }
 
 fn fingerprint(st: &State) -> u64 {
+    let ground = bb_sim::CELLS;
     let seen = Seen {
         tick: st.tick,
         rng: st.rng,
         phase: &st.phase,
         time_left: st.time_left,
-        tiles: &st.tiles,
-        items: &st.items,
-        flames: &st.flames,
-        flame_shape: &st.flame_shape,
-        flame_foe: &st.flame_foe,
-        bombs: &st.bombs,
+        tiles: &st.tiles[..ground],
+        items: &st.items[..ground],
+        flames: &st.flames[..ground],
+        flame_shape: &st.flame_shape[..ground],
+        flame_foe: &st.flame_foe[..ground],
+        bombs: st
+            .bombs
+            .iter()
+            .map(|b| BombSeen {
+                id: b.id,
+                owner: b.owner,
+                tx: b.tx,
+                ty: b.ty,
+                fuse: b.fuse,
+                range: b.range,
+                pass: b.pass,
+                slide: &b.slide,
+                off: b.off,
+                fly: b.fly,
+                from: b.from,
+                remote: b.remote,
+            })
+            .collect(),
         next_bomb: st.next_bomb,
-        players: &st.players,
-        monsters: &st.monsters,
+        players: st
+            .players
+            .iter()
+            .map(|p| PlayerSeen {
+                team: p.team,
+                hero: p.hero,
+                skin: p.skin,
+                x: p.x,
+                y: p.y,
+                facing: &p.facing,
+                moving: p.moving,
+                walk: &p.walk,
+                alive: p.alive,
+                trapped: &p.trapped,
+                invuln: &p.invuln,
+                frozen: &p.frozen,
+                thaw: &p.thaw,
+                bombs: &p.bombs,
+                range: &p.range,
+                speed: &p.speed,
+                needles: &p.needles,
+                kick: p.kick,
+                shield: &p.shield,
+                glove: p.glove,
+                remote: p.remote,
+                blinks: &p.blinks,
+                boost: &p.boost,
+                slow: &p.slow,
+                dizzy: &p.dizzy,
+                lives: p.lives,
+                respawn: &p.respawn,
+                home: p.home,
+                input: &p.input,
+            })
+            .collect(),
+        monsters: st
+            .monsters
+            .iter()
+            .map(|m| MonsterSeen {
+                id: m.id,
+                kind: &m.kind,
+                x: m.x,
+                y: m.y,
+                facing: &m.facing,
+                moving: m.moving,
+                walk: &m.walk,
+                hp: m.hp,
+                max_hp: m.max_hp,
+                hurt: &m.hurt,
+                act: &m.act,
+                step_left: m.step_left,
+                timer: &m.timer,
+                calls: m.calls,
+            })
+            .collect(),
         next_monster: st.next_monster,
         raid: &st.raid,
         raid_in: st.raid_in,
         airdrop: &st.airdrop,
         airdrop_in: st.airdrop_in,
         waves: st.waves(),
+        layered: Vec::new(),
     };
     let bytes = postcard::to_allocvec(&seen).expect("a game serializes");
     // FNV-1a, 64 bits: the same on every machine and every Rust release
@@ -147,4 +292,20 @@ fn golden_rounds_play_to_the_end() {
             assert!(matches!(st.phase, bb_sim::Phase::Over { left: 0, .. }), "map {map} {name} stops at tick {} in {:?}", st.tick, st.phase);
         }
     }
+}
+
+/// The fingerprint reads the ground's cells only: cells of other layers that
+/// nobody uses (all empty) leave it as it was, so old maps keep their lines.
+#[test]
+fn extra_layers_of_cells_leave_the_fingerprint() {
+    let specs: Vec<PlayerSpec> = (0..2).map(|i| PlayerSpec { team: i, hero: i, skin: 0 }).collect();
+    let st = new_game(maps::first(Mode::Battle), 1, &specs);
+    let mut more = st.clone();
+    let cells = bb_sim::CELLS;
+    more.tiles.extend(vec![bb_sim::Tile::Floor; 3 * cells]);
+    more.items.extend(vec![None; 3 * cells]);
+    more.flames.extend(vec![0; 3 * cells]);
+    more.flame_shape.extend(vec![0; 3 * cells]);
+    more.flame_foe.extend(vec![false; 3 * cells]);
+    assert_eq!(fingerprint(&more), fingerprint(&st));
 }
