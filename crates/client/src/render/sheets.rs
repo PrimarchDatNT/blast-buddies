@@ -99,7 +99,10 @@ pub fn draw_bomb_portrait(ctx: &CanvasRenderingContext2d, skin: usize, size: f64
     let _ = ctx.set_transform(scale, 0.0, 0.0, scale, 0.0, 0.0);
     ctx.clear_rect(0.0, 0.0, size, size);
     ctx.set_line_join("round");
-    draw_bomb(ctx, Look::Skin(skin as u8), size / 2.0, size * 0.95, size * 0.3, 0.0, false, 0.0);
+    let look = Look::Skin(skin as u8);
+    // the energy orb's light needs room round the ball
+    let (y, r) = if look.is_orb() { (0.86, 0.24) } else { (0.95, 0.3) };
+    draw_bomb(ctx, look, size / 2.0, size * y, size * r, 0.0, false, 0.0);
 }
 
 pub(super) const BEAST_CELL: (f64, f64) = (135.0, 80.0);
