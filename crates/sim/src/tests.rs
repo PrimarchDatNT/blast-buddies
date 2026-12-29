@@ -535,7 +535,7 @@ fn bots_finish_rounds_on_every_map() {
             assert!(crates < 50, "seed {seed}: bots broke only a few crates ({crates} left)");
         }
     }
-    assert!(decided >= 6, "only {decided}/24 bot rounds had a winner");
+    assert!(decided >= 8, "only {decided}/24 bot rounds had a winner");
 }
 
 
@@ -2216,6 +2216,23 @@ fn a_flying_bot_takes_a_short_cut_through_walls() {
         }
         let (x, y) = (tile_of(st.players[0].x), tile_of(st.players[0].y));
         assert!(st.players[0].kick, "{kind:?}: picked up the kick behind the wall, at ({x}, {y})");
+    }
+}
+
+/// A bot does not trade its ride for a worse one: on a fresh plane it leaves
+/// a jetpack alone, with the plane nearly dry it takes it.
+#[test]
+fn a_bot_keeps_the_better_ride() {
+    for (fuel, wants) in [(900, MountKind::Plane), (100, MountKind::Jetpack)] {
+        let mut st = board(&[(2, 2, 0), (20, 12, 1)]);
+        st.players[0].mount = plane(fuel);
+        st.items[idx(5, 2)] = Some(Item::Jetpack);
+        let mut brain = ai::Brain::new(3);
+        for _ in 0..90 {
+            let input = ai::think(&st, 0, &mut brain);
+            step(&mut st, &[input, IDLE]);
+        }
+        assert_eq!(st.players[0].mount.map(|m| m.kind), Some(wants), "with {fuel} fuel on the plane");
     }
 }
 

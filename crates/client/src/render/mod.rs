@@ -597,9 +597,9 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
     }
     for (i, p) in st.players.iter().enumerate() {
         if on(p) {
-            // up in the air, over the blocks of the row in front of it too
-            let gy = player_grid(v, i).1 + if p.flying() { 1.5 } else { 0.0 };
-            objs.push((gy, 5, Obj::Player(i)));
+            let (gx, gy) = player_grid(v, i);
+            let open = boards.map(|d| &d.open[..]);
+            objs.push((hero_order(gy, p.flying(), (gx as i32, gy as i32), open), 5, Obj::Player(i)));
         }
     }
     for (k, m) in st.monsters.iter().enumerate() {
@@ -715,10 +715,37 @@ fn monster_feet(m: &Monster) -> (f64, f64) {
     if m.big() { pos(gx, gy + 0.9) } else { feet(gx, gy) }
 }
 
+/// Where a hero whose feet are in row `gy` comes in the draw order of its
+/// level. One up in the air goes over the blocks of the row in front of it
+/// too, unless the upper floor (`open`, the cells it covers) is over it or
+/// over a cell in front of it or beside: the floor stays over it.
+fn hero_order(gy: f64, flying: bool, (tx, ty): (i32, i32), open: Option<&[bool]>) -> f64 {
+    let covered = |x: i32, y: i32| in_bounds(x, y) && open.is_some_and(|o| o[idx(x, y)]);
+    let roofed = (ty..=ty + 1).any(|y| (tx - 1..=tx + 1).any(|x| covered(x, y)));
+    gy + if flying && !roofed { 1.5 } else { 0.0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use bb_sim::Mode;
+
+    /// A flier is drawn after the row in front of it, but not after an upper
+    /// floor over it or just in front of it.
+    #[test]
+    fn a_flier_stays_under_the_upper_floor() {
+        let mut open = vec![false; CELLS];
+        open[idx(5, 6)] = true;
+        let gy = 5.5;
+        assert_eq!(hero_order(gy, false, (8, 5), Some(&open)), gy, "on foot");
+        assert_eq!(hero_order(gy, true, (8, 5), None), gy + 1.5, "no upper floor");
+        assert_eq!(hero_order(gy, true, (8, 5), Some(&open)), gy + 1.5, "the floor is away from it");
+        for x in 4..=6 {
+            assert_eq!(hero_order(gy, true, (x, 5), Some(&open)), gy, "the floor is in front of it, from column {x}");
+        }
+        assert_eq!(hero_order(6.5, true, (5, 6), Some(&open)), 6.5, "under the floor");
+        assert_eq!(hero_order(gy, true, (5, 4), Some(&open)), gy + 1.5, "the floor two rows ahead");
+    }
 
     /// However the bolts jump, none strays past the beam's glow and a tenth.
     #[test]

@@ -369,6 +369,8 @@ fn item_value(p: &Player, item: Item) -> i32 {
         Item::RangeUp if p.range >= MAX_RANGE => 0,
         Item::SpeedUp if p.speed >= MAX_SPEED => 0,
         Item::Needle if p.needles >= MAX_NEEDLES => 0,
+        // a ride with no more tank and no more hits than the one it is on
+        _ if item.mount().is_some_and(|k| p.mount.is_some_and(|m| m.fuel >= k.spec().fuel && m.hits >= k.spec().hits)) => 0,
         _ => 40,
     }
 }
