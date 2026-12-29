@@ -1,5 +1,5 @@
 //! Bombs in every look: the skins players choose, the boss's lava bomb and the
-//! ones planes drop. Generated art with the sparks, arcs and lights drawn here,
+//! ones planes drop. Generated art with the sparks and lights drawn here,
 //! orbs that are loops of frames (art-direction/cutout/orb_paint.py), or
 //! the vector bomb for all of them until the art has loaded.
 
@@ -14,11 +14,17 @@ use crate::style::*;
 const LW: f64 = 2.6;
 /// Patterns of the red eye, each a cell of its sheet (art-direction/cutout/eye_paint.py).
 /// The last has only a pupil: the cell after it is the triangle that moves over it.
-const EYES: usize = 10;
+const EYES: usize = 5;
 /// How long the eye takes to turn round once.
 const EYE_MS: f64 = 1600.0;
 /// How long the last pattern takes to open and close.
 const EYE_OPENS_MS: f64 = 3000.0;
+/// Strikes of lightning in the storm orb's sheet, after the ball: two small bolts
+/// each (art-direction/cutout/storm_paint.py).
+const STRIKES: usize = 10;
+/// How bright a strike is from one step to the next: it flashes, flickers and dies away.
+const FLASH: [f64; 6] = [1.0, 0.4, 1.0, 0.8, 0.5, 0.2];
+const FLASH_MS: f64 = 40.0;
 /// Frames in an orb's loop; as many follow in red, for the end of the fuse.
 const ORB_FRAMES: usize = 48;
 /// How long the loop takes.
@@ -69,23 +75,53 @@ pub fn draw_bomb(ctx: &CanvasRenderingContext2d, look: Look, x: f64, y: f64, r: 
         // as wide as the balls of the orbs
         return draw_eye(ctx, x, y - r * 1.5, r * 3.1, time, flash, seed);
     }
+    if look == Look::Skin(2) && sprites::loaded(Sheet::Storm) {
+        return draw_storm(ctx, x, y - r * 1.5, r * 3.75, time, flash, seed);
+    }
     if !sprites::loaded(Sheet::Bombs) {
         return draw_vector(ctx, x, y, r, time, flash, seed, look == Look::Lava);
     }
     let side = r * 3.0;
-    let cy = y - side / 2.0;
     ctx.save();
-    if look == Look::Skin(2) {
-        glow(ctx, x, cy, side * 0.6, "255,226,90", if (time / 70.0 + seed).sin() > 0.3 { 0.9 } else { 0.5 });
-    }
     sprites::draw(ctx, Sheet::Bombs, look.cell(), flash, (x - side / 2.0, y - side, side, side));
     match look {
         Look::Skin(0) => spark(ctx, (x + side * 0.185, y - side * 0.945), time, seed),
-        Look::Skin(2) => arcs(ctx, x, cy, side * 0.38, side * 0.62, time, seed),
         Look::Skin(3) if (time / if hurry { 90.0 } else { 260.0 } + seed) as i64 % 2 == 0 => {
             glow(ctx, x + side * 0.072, y - side * 0.33, side * 0.24, "255,60,40", 1.0);
         }
         _ => {}
+    }
+    ctx.restore();
+}
+
+/// The lightning in the storm orb of bomb `seed`: which strike of its sheet, turned
+/// how far, how bright. Up to five come and go, each at its own pace; which one
+/// strikes, where, and whether it does are left to chance.
+fn strikes(time: f64, seed: f64) -> impl Iterator<Item = (usize, f64, f64)> {
+    [240.0, 270.0, 310.0, 350.0, 400.0].into_iter().filter_map(move |pace| {
+        let clock = time / pace + seed * 0.37;
+        let turn = clock.floor();
+        let mut dice = (turn as u64 ^ (seed as u64) << 40 ^ (pace as u64) << 52).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        if bb_sim::rand_next(&mut dice) % 5 >= 3 {
+            return None;
+        }
+        let level = *FLASH.get(((clock - turn) * pace / FLASH_MS) as usize)?;
+        let strike = 1 + bb_sim::rand_next(&mut dice) as usize % STRIKES;
+        Some((strike, bb_sim::rand_next(&mut dice) as f64 / u32::MAX as f64 * TAU, level))
+    })
+}
+
+/// The lightning orb: a dark ball, and lightning jumping about in it.
+fn draw_storm(ctx: &CanvasRenderingContext2d, x: f64, y: f64, side: f64, time: f64, flash: bool, seed: f64) {
+    let at = (-side / 2.0, -side / 2.0, side, side);
+    ctx.save();
+    let _ = ctx.translate(x, y);
+    sprites::draw(ctx, Sheet::Storm, 0, flash, at);
+    let _ = ctx.set_global_composite_operation("lighter");
+    for (strike, angle, level) in strikes(time, seed) {
+        let _ = ctx.rotate(angle);
+        ctx.set_global_alpha(level);
+        sprites::draw(ctx, Sheet::Storm, strike, flash, at);
     }
     ctx.restore();
 }
@@ -132,26 +168,6 @@ fn glow(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, rgb: &str, alpha
     circle(ctx, x, y, r);
     ctx.set_fill_style_canvas_gradient(&g);
     ctx.fill();
-}
-
-/// Sparks jumping off the lightning orb, from radius `r0` to `r1`; a new set
-/// every few frames.
-fn arcs(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r0: f64, r1: f64, time: f64, seed: f64) {
-    let beat = (time / 80.0).floor() + seed * 7.0;
-    for k in 0..3 {
-        let a = (beat * 2.4 + k as f64 * 2.1) % TAU;
-        let at = |r: f64, turn: f64| (x + (a + turn).cos() * r, y + (a + turn).sin() * r);
-        let mid = (r0 + r1) / 2.0;
-        ctx.begin_path();
-        for (i, p) in [at(r0, 0.0), at(mid, 0.22), at(mid * 1.05, -0.12), at(r1, 0.1)].into_iter().enumerate() {
-            if i == 0 { ctx.move_to(p.0, p.1) } else { ctx.line_to(p.0, p.1) }
-        }
-        for (color, width) in [("#ffb300", 3.4), ("#fffbd0", 1.5)] {
-            ctx.set_stroke_style_str(color);
-            ctx.set_line_width(width);
-            ctx.stroke();
-        }
-    }
 }
 
 /// The round black bomb, or the boss's cracked one.
@@ -203,5 +219,25 @@ mod tests {
             let cell = Look::Skin(skin).cell();
             assert!(cell != Look::Lava.cell() && cell != Look::Aerial.cell(), "skin {skin} uses cell {cell}");
         }
+    }
+
+    #[test]
+    fn lightning_jumps_about_at_random() {
+        assert!(strikes(0.0, 0.0).any(|(_, _, level)| level == 1.0), "the menu's picture has lightning");
+        for seed in [1.0, 2.0, 77.0] {
+            // a minute, looked at 50 times a second
+            let seen: Vec<Vec<_>> = (0..3000).map(|k| strikes(k as f64 * 20.0, seed).collect()).collect();
+            let dark = seen.iter().filter(|s| s.is_empty()).count();
+            assert!((20..600).contains(&dark), "bomb {seed} is dark {dark} times of 3000");
+            for n in 1..=STRIKES {
+                assert!(seen.iter().flatten().any(|s| s.0 == n), "bomb {seed} never shows strike {n}");
+            }
+            let quarters: std::collections::HashSet<_> = seen.iter().flatten().map(|s| (s.1 / TAU * 4.0) as u8).collect();
+            assert!(quarters.len() >= 4, "bomb {seed} strikes only towards {quarters:?}");
+        }
+        let minute = |seed| -> std::collections::HashSet<_> {
+            (0..3000).flat_map(|k| strikes(k as f64 * 20.0, seed).map(|s| (s.0, s.1.to_bits())).collect::<Vec<_>>()).collect()
+        };
+        assert!(minute(1.0).is_disjoint(&minute(2.0)), "two bombs share their lightning");
     }
 }
