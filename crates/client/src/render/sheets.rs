@@ -1,0 +1,260 @@
+//! Pictures for the menus and the console: the idle board, portraits, sheets of heroes, monsters and planes.
+
+use super::*;
+
+/// The screen behind the menus: a quiet board with the heroes walking by.
+pub fn draw_idle(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, time: f64, zoom: f64) {
+    let kind = ((time / 9000.0) as usize) % THEMES.len();
+    // walls on every other cell of every other row
+    let tiles: Vec<Tile> = (0..CELLS).map(cell_grid).map(|(tx, ty)| if tx % 2 == 1 && ty % 2 == 1 { Tile::Wall } else { Tile::Floor }).collect();
+    floor(ctx, layers.as_deref_mut(), kind, &tiles, zoom);
+    begin(ctx, zoom);
+
+    let row = H as f64 / 2.0;
+    let mut objs: Vec<(f64, Option<usize>, i32)> = (0..H).map(|ty| (ty as f64 + 0.5, None, ty)).collect();
+    let span = W as f64 - 0.6;
+    let walkers: Vec<(usize, f64)> = (0..heroes::HERO_COLORS.len()).map(|h| (h, 0.3 + (time / 700.0 + h as f64 * span / heroes::HERO_COLORS.len() as f64) % span)).collect();
+    for &(_, gx) in &walkers {
+        let (x, y) = feet(gx, row);
+        shadow(ctx, x, y, 12.0, 5.5);
+    }
+    for h in 0..walkers.len() {
+        objs.push((row, Some(h), 0));
+    }
+    objs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, hero, ty) in objs {
+        match hero {
+            None => lay_row(ctx, layers.as_deref_mut(), kind, ty, &tiles, zoom),
+            Some(h) => {
+                let gx = walkers[h].1;
+                let (x, y) = feet(gx, row);
+                let fade = ((gx - 0.3) / 0.6).min((span + 0.3 - gx) / 0.6).clamp(0.0, 1.0);
+                ctx.set_global_alpha(fade);
+                let pose = Pose { flip: true, side: true, walk: Some((time / 470.0 + h as f64 * 0.3) % 1.0), time, ..Pose::default() };
+                heroes::draw_hero(ctx, h, x, y, 1.0, &pose);
+                ctx.set_global_alpha(1.0);
+            }
+        }
+    }
+}
+
+pub(super) const SHEET_CELL: (f64, f64) = (64.0, 84.0);
+pub(super) const SHEET_COLUMNS: [&str; 18] = [
+    "trước", "bước 1", "bước 2", "chớp mắt", "nghiêng", "sải", "đổi chân", "sau", "bước 1", "bước 2", "bị nhốt", "thắng", "đặt bom", "choáng",
+    "đá bom", "ném bom", "đóng băng", "thua",
+];
+/// Size of the hero sheet in CSS pixels.
+pub const HERO_SHEET: (f64, f64) =
+    (SHEET_CELL.0 * SHEET_COLUMNS.len() as f64 + 20.0, SHEET_CELL.1 * heroes::HERO_COLORS.len() as f64 + 30.0);
+
+/// Every hero in every pose, for checking the art.
+pub fn draw_hero_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64) {
+    let _ = ctx.set_transform(scale, 0.0, 0.0, scale, 0.0, 0.0);
+    rect(ctx, BG, 0.0, 0.0, HERO_SHEET.0, HERO_SHEET.1);
+    let (cw, ch) = SHEET_CELL;
+    for (col, label) in SHEET_COLUMNS.iter().enumerate() {
+        ink_text(ctx, label, (20.0 + (col as f64 + 0.5) * cw, 14.0), 10.0, 600, MUTED, "center");
+    }
+    for hero in 0..heroes::HERO_COLORS.len() {
+        for col in 0..SHEET_COLUMNS.len() {
+            let (x, y) = (20.0 + (col as f64 + 0.5) * cw, 30.0 + (hero as f64 + 1.0) * ch - 12.0);
+            if (hero + col) % 2 == 0 {
+                rect(ctx, GRID, x - cw / 2.0, y - ch + 12.0, cw, ch);
+            }
+            blob(ctx, SHADOW, x, y, 12.0, 5.5);
+            let base = Pose { time, ..Pose::default() };
+            // a blink comes every 3.4 s, at its own time for each hero
+            let blink = 3400.0 * 9.0 - hero as f64 * 911.0 + 40.0;
+            let pose = match col {
+                0 => Pose { blink: false, ..base },
+                1 | 2 => Pose { walk: Some(if col == 1 { 0.0 } else { 0.5 }), ..base },
+                3 => Pose { time: blink, ..base },
+                4 => Pose { side: true, ..base },
+                5 | 6 => Pose { side: true, walk: Some(if col == 5 { 0.0 } else { 0.25 }), ..base },
+                7 => Pose { back: true, ..base },
+                8 | 9 => Pose { back: true, walk: Some(if col == 8 { 0.0 } else { 0.5 }), ..base },
+                10 => Pose { arms: Arms::Up, eyes: Eyes::Wide, ..base },
+                11 => Pose { arms: Arms::Up, eyes: Eyes::Happy, ..base },
+                12 => Pose { arms: Arms::Forward, ..base },
+                13 => Pose { eyes: Eyes::Dizzy, ..base },
+                14 => Pose { side: true, moment: Moment::Kick, ..base },
+                15 => Pose { moment: Moment::Throw, ..base },
+                16 => Pose { eyes: Eyes::Wide, moment: Moment::Frozen, ..base },
+                _ => Pose { moment: Moment::Sad, ..base },
+            };
+            heroes::draw_hero(ctx, hero, x, y, 1.0, &pose);
+        }
+    }
+}
+
+/// A hero portrait for the page's menus, on a canvas of its own.
+pub fn draw_portrait(ctx: &CanvasRenderingContext2d, hero: usize, size: f64, scale: f64) {
+    let _ = ctx.set_transform(scale, 0.0, 0.0, scale, 0.0, 0.0);
+    ctx.clear_rect(0.0, 0.0, size, size);
+    heroes::portrait(ctx, hero, size / 2.0, size / 2.0, size);
+}
+
+/// A bomb for the page's menus, on a canvas of its own.
+pub fn draw_bomb_portrait(ctx: &CanvasRenderingContext2d, skin: usize, size: f64, scale: f64) {
+    let _ = ctx.set_transform(scale, 0.0, 0.0, scale, 0.0, 0.0);
+    ctx.clear_rect(0.0, 0.0, size, size);
+    ctx.set_line_join("round");
+    draw_bomb(ctx, Look::Skin(skin as u8), size / 2.0, size * 0.95, size * 0.3, 0.0, false, 0.0);
+}
+
+pub(super) const BEAST_CELL: (f64, f64) = (135.0, 80.0);
+pub(super) const BOSS_ROW: f64 = 165.0;
+pub(super) const BEAST_COLUMNS: [&str; 8] = ["trước", "bước", "nghiêng", "bước", "sau", "trúng đòn", "tan 30%", "tan 70%"];
+pub(super) const BOSS_COLUMNS: [[&str; 8]; 5] = [
+    ["trước", "bước", "nghiêng", "sau", "dậm (gồng)", "phun bom", "xoay mai", "gầm"],
+    ["đang rơi", "choáng", "trúng đòn", "giận", "chết 25%", "chết 55%", "chết 80%", ""],
+    ["gồng băng", "phóng băng", "rình", "rình phải", "lấy đà", "bay", "bay phải", "sắp đáp"],
+    ["đào xuống", "dưới đất", "trồi lên", "vừa trồi", "tích điện", "phồng má", "phun nước", "quẫy cát"],
+    ["bước 1", "bước 2", "sải", "đổi chân", "đi lên 1", "đi lên 2", "dậm chạm đất", "trúng bom"],
+];
+pub(super) const BEAST_KINDS: [Kind; 5] = [Kind::Slime, Kind::Shroom, Kind::Bee, Kind::Beetle, Kind::Twister];
+/// Size of the monster sheet in CSS pixels.
+pub const MONSTER_SHEET: (f64, f64) = (
+    BEAST_CELL.0 * 8.0 + 20.0,
+    30.0 + BEAST_CELL.1 * BEAST_KINDS.len() as f64 + (monsters::BOSSES.len() * BOSS_COLUMNS.len()) as f64 * (BOSS_ROW + 20.0),
+);
+
+pub(super) fn sample(kind: Kind, facing: Dir, act: Act) -> Monster {
+    Monster { id: 3, kind, x: 0, y: 0, facing, moving: false, walk: 0, hp: 9, max_hp: 9, hurt: 0, act, step_left: 0, timer: 0, calls: 0 }
+}
+
+/// Every monster in every pose, for checking the art.
+pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64) {
+    let _ = ctx.set_transform(scale, 0.0, 0.0, scale, 0.0, 0.0);
+    ctx.set_line_join("round");
+    rect(ctx, BG, 0.0, 0.0, MONSTER_SHEET.0, MONSTER_SHEET.1);
+    let (cw, ch) = BEAST_CELL;
+    for (col, label) in BEAST_COLUMNS.iter().enumerate() {
+        ink_text(ctx, label, (20.0 + (col as f64 + 0.5) * cw, 14.0), 10.0, 600, MUTED, "center");
+    }
+    for (row, &kind) in BEAST_KINDS.iter().enumerate() {
+        for col in 0..8 {
+            let (x, y) = (20.0 + (col as f64 + 0.5) * cw, 30.0 + (row as f64 + 1.0) * ch - 12.0);
+            if (row + col) % 2 == 0 {
+                rect(ctx, GRID, x - cw / 2.0, y - ch + 12.0, cw, ch);
+            }
+            let dying = bb_sim::monsters::DYING_TICKS as f64;
+            let mut m = sample(kind, Dir::Down, Act::Roam);
+            match col {
+                1 | 3 => {
+                    m.moving = true;
+                    m.walk = 6;
+                    if col == 3 {
+                        m.facing = Dir::Left;
+                    }
+                }
+                2 => m.facing = Dir::Left,
+                4 => m.facing = Dir::Up,
+                5 => {
+                    m.hurt = 8;
+                    m.hp = 1;
+                }
+                6 => m.act = Act::Dying((dying * 0.7) as u16),
+                7 => m.act = Act::Dying((dying * 0.3) as u16),
+                _ => {}
+            }
+            blob(ctx, SHADOW, x, y, 14.0, 6.0);
+            monsters::draw_monster(ctx, &m, monsters::BOSSES[0], x, y, time);
+        }
+    }
+    let top = 30.0 + ch * BEAST_KINDS.len() as f64;
+    let dying = bb_sim::monsters::BOSS_DYING_TICKS as f64;
+    for n in 0..monsters::BOSSES.len() * BOSS_COLUMNS.len() {
+        let (look, row) = (monsters::BOSSES[n / BOSS_COLUMNS.len()], n % BOSS_COLUMNS.len());
+        let y0 = top + n as f64 * (BOSS_ROW + 20.0);
+        for (col, label) in BOSS_COLUMNS[row].iter().enumerate() {
+            let x = 20.0 + (col as f64 + 0.5) * cw;
+            if label.is_empty() {
+                ink_text(ctx, look.name, (x, y0 + 20.0 + BOSS_ROW / 2.0), 13.0, 800, INK, "center");
+                continue;
+            }
+            ink_text(ctx, label, (x, y0 + 10.0), 10.0, 600, MUTED, "center");
+            if (row + col) % 2 == 0 {
+                rect(ctx, GRID, x - cw / 2.0, y0 + 20.0, cw, BOSS_ROW);
+            }
+            let y = y0 + 20.0 + BOSS_ROW - 18.0;
+            let mut m = sample(Kind::Boss, Dir::Down, Act::Roam);
+            match (row, col) {
+                (0, 1) => {
+                    m.moving = true;
+                    m.walk = 6;
+                }
+                (0, 2) => m.facing = Dir::Left,
+                (0, 3) => m.facing = Dir::Up,
+                (0, 4) => m.act = Act::Stomp(6),
+                (0, 5) => m.act = Act::Erupt(4),
+                // the leopard has no shell to slide in
+                (0, 6) if look.name != monsters::boss_of(bb_sim::maps::JUNGLE).name => m.act = Act::Slide,
+                (0, 7) => m.act = Act::Roar(10),
+                (1, 0) => m.act = Act::Land(bb_sim::monsters::LAND_TICKS / 5),
+                (1, 1) => m.act = Act::Dazed(30),
+                (1, 2) => m.hurt = 8,
+                (1, 3) => m.hp = 2,
+                (1, 4) => m.act = Act::Dying((dying * 0.75) as u16),
+                (1, 5) => m.act = Act::Dying((dying * 0.45) as u16),
+                (1, 6) => m.act = Act::Dying((dying * 0.2) as u16),
+                (2, 0) => m.act = Act::Frost { t: FROST_CHARGE / 2, range: 6 },
+                (2, 1) => m.act = Act::Frost { t: FROST_CHARGE, range: 6 },
+                (2, 2..) => {
+                    let t = [60, 60, 29, 20, 20, 3][col - 2];
+                    m.facing = if col == 3 || col == 6 { Dir::Right } else { Dir::Left };
+                    m.act = Act::Pounce { t, to: (0, 0), left: 0 };
+                }
+                (3, 0) => m.act = Act::Dig(bb_sim::monsters::DIG_TICKS / 3),
+                (3, 1) => {
+                    m.act = Act::Tunnel(100);
+                    m.moving = true;
+                }
+                (3, 2) => m.act = Act::Rise { t: 4, to: (0, 0) },
+                (3, 3) => m.act = Act::Dazed(bb_sim::monsters::DAZED_TICKS - 4),
+                (3, 4) => m.act = Act::Zap { t: ZAP_CHARGE - 4, at: [None; 4] },
+                (3, 5) => m.act = Act::Spray { t: 10, dir: Dir::Down },
+                (3, 6) => {
+                    m.facing = Dir::Left;
+                    m.act = Act::Spray { t: SPRAY_CHARGE + 4, dir: Dir::Left };
+                }
+                (3, 7) => m.act = Act::Swirl(30),
+                (4, 0..=5) => {
+                    m.moving = true;
+                    m.walk = [0, 12, 0, 6, 0, 12][col];
+                    m.facing = [Dir::Down, Dir::Down, Dir::Left, Dir::Left, Dir::Up, Dir::Up][col];
+                }
+                (4, 6) => m.act = Act::Stomp(4),
+                (4, 7) => m.hurt = bb_sim::monsters::BOSS_HURT_TICKS - 4,
+                _ => {}
+            }
+            blob(ctx, SHADOW, x, y - 18.0, 54.0, 18.0);
+            monsters::draw_monster(ctx, &m, look, x, y, time);
+        }
+    }
+}
+
+pub(super) const PLANE_CELL: (f64, f64) = (176.0, 185.0);
+pub(super) const PLANE_COLUMNS: usize = 5;
+/// Size of the plane sheet in CSS pixels.
+pub const PLANE_SHEET: (f64, f64) =
+    (PLANE_CELL.0 * PLANE_COLUMNS as f64, PLANE_CELL.1 * PLANES.len().div_ceil(PLANE_COLUMNS) as f64);
+
+/// Every air raid plane over its shadow, for checking the art.
+pub fn draw_plane_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64) {
+    let _ = ctx.set_transform(scale, 0.0, 0.0, scale, 0.0, 0.0);
+    ctx.set_line_join("round");
+    rect(ctx, GREEN, 0.0, 0.0, PLANE_SHEET.0, PLANE_SHEET.1);
+    let (cw, ch) = PLANE_CELL;
+    for (n, plane) in PLANES.iter().enumerate() {
+        let (x, y) = (((n % PLANE_COLUMNS) as f64 + 0.5) * cw, ((n / PLANE_COLUMNS) as f64 + 0.44) * ch);
+        ctx.save();
+        let _ = ctx.translate(x + 6.0, y + 16.0);
+        planes::draw_shadow(ctx, n);
+        let _ = ctx.translate(-6.0, -16.0);
+        planes::draw_plane(ctx, n, time);
+        ctx.restore();
+        ink_text(ctx, &format!("{}. {}", n + 1, plane.name), (x, y + ch * 0.44), 11.0, 700, INK, "center");
+    }
+}
+

@@ -1,0 +1,172 @@
+//! Air raids and gift drops: warnings, the plane, its fire as explosions, the screen shake.
+
+use super::*;
+
+/// The warning before an air raid: a flashing banner, and arrows where the plane
+/// will come in.
+pub(super) fn draw_raid_warning(ctx: &CanvasRenderingContext2d, st: &State, r: Raid, time: f64) {
+    let blink = (time / 180.0) as i64 % 2 == 0;
+    banner(ctx, st, "MÁY BAY DỘI BOM!", if blink { "#e23e28" } else { RED_D }, |x, y| warning_sign(ctx, x, y, 17.0 * 0.55));
+    arrows_in(ctx, r.path(), "#ff5a3c", time);
+}
+
+/// The same for the plane that brings gifts, in glad colours.
+pub(super) fn draw_gift_warning(ctx: &CanvasRenderingContext2d, st: &State, path: Path, time: f64) {
+    let blink = (time / 260.0) as i64 % 2 == 0;
+    banner(ctx, st, "MÁY BAY THẢ QUÀ!", if blink { "#23a455" } else { "#1b8546" }, |x, y| present(ctx, x, y, 9.0));
+    arrows_in(ctx, path, "#b8f04a", time);
+}
+
+/// A pill above the board, with `sign` painted around the point it is given.
+pub(super) fn banner(ctx: &CanvasRenderingContext2d, st: &State, text: &str, fill: &str, sign: impl Fn(f64, f64)) {
+    let cy = HUD + MARGIN / 2.0 + if st.waves().is_some() { 28.0 } else { 0.0 };
+    let size = 17.0;
+    let w = text_width(ctx, text, size, 800) + 34.0 + size;
+    let h = size + 14.0;
+    let x = GAME_W as f64 / 2.0 - w / 2.0;
+    card(ctx, (x, cy - h / 2.0, w, h), h / 2.0, fill, 2.5);
+    sign(x + 12.0 + size * 0.55, cy);
+    ink_text(ctx, text, (x + 22.0 + size, cy + 0.5), size, 800, PAPER, "left");
+}
+
+/// Arrows chasing in over the cells where a plane will come in, the way it will fly.
+pub(super) fn arrows_in(ctx: &CanvasRenderingContext2d, path: Path, fill: &str, time: f64) {
+    let ahead = if path.back { -1.0 } else { 1.0 };
+    let (dx, dy) = if path.vertical { (0.0, ahead) } else { (ahead, 0.0) };
+    let chase = time / 140.0 % 3.0;
+    for k in 0..3 {
+        let (tx, ty) = path.cell(k);
+        let (x, y) = pos(tx as f64 + 0.5, ty as f64 + 0.5);
+        let on = 1.0 - ((chase - k as f64).rem_euclid(3.0) / 3.0);
+        let s = T * 0.26;
+        // a chevron pointing (dx, dy)
+        let (px, py) = (-dy, dx);
+        let pts = [(x - dx * s + px * s, y - dy * s + py * s), (x + dx * s * 0.6, y + dy * s * 0.6), (x - dx * s - px * s, y - dy * s - py * s)];
+        ctx.set_global_alpha(0.35 + 0.65 * on);
+        ctx.set_line_cap("round");
+        ctx.set_line_join("round");
+        for (width, color) in [(9.0, INK), (5.0, fill)] {
+            ctx.begin_path();
+            ctx.move_to(pts[0].0, pts[0].1);
+            ctx.line_to(pts[1].0, pts[1].1);
+            ctx.line_to(pts[2].0, pts[2].1);
+            ctx.set_stroke_style_str(color);
+            ctx.set_line_width(width);
+            ctx.stroke();
+        }
+    }
+    ctx.set_global_alpha(1.0);
+}
+
+/// A wrapped present, `s` from its middle to its side.
+pub(super) fn present(ctx: &CanvasRenderingContext2d, x: f64, y: f64, s: f64) {
+    for k in [-1.0, 1.0] {
+        oval(ctx, x + k * s * 0.45, y - s * 0.85, s * 0.45, s * 0.28, k * 0.5);
+        inked(ctx, GOLD, 1.5);
+    }
+    rrect(ctx, x - s, y - s * 0.6, s * 2.0, s * 1.6, 2.5);
+    inked(ctx, "#ff5a4a", 1.8);
+    rect(ctx, GOLD, x - s * 0.22, y - s * 0.5, s * 0.44, s * 1.4);
+}
+
+/// A yellow warning triangle with an exclamation mark, `s` from its middle to
+/// its top.
+pub(super) fn warning_sign(ctx: &CanvasRenderingContext2d, x: f64, y: f64, s: f64) {
+    poly(ctx, &[(x, y - s), (x + s * 1.1, y + s * 0.85), (x - s * 1.1, y + s * 0.85)]);
+    ctx.set_fill_style_str(GOLD);
+    ctx.fill();
+    ctx.set_stroke_style_str(INK);
+    ctx.set_line_width(2.0);
+    ctx.set_line_join("round");
+    ctx.stroke();
+    ink_text(ctx, "!", (x, y + s * 0.2), s * 1.3, 800, INK, "center");
+}
+
+/// Height of a plane above the floor, in px.
+pub(crate) const PLANE_Z: f64 = 74.0;
+
+/// The plane of an air raid and the bombs falling from it.
+pub(super) fn draw_raid(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
+    let Some(r) = st.raid else { return };
+    let at = |k: f64| {
+        let i = if r.back { r.steps() as f64 - 1.0 - k } else { k };
+        if r.vertical { (r.line as f64 + 0.5, i + 0.5) } else { (i + 0.5, r.line as f64 + 0.5) }
+    };
+    for k in (0..r.steps()).step_by(2) {
+        let lands = Raid::lands(k);
+        if r.t + RAID_FALL >= lands && r.t < lands {
+            let f = 1.0 - (lands - r.t) as f64 / RAID_FALL as f64;
+            let (gx, gy) = at(k as f64);
+            let (x, y) = pos(gx, gy);
+            oval(ctx, x, y + BOMB_DROP, 6.0 + 5.0 * f, 3.0 + 2.5 * f, 0.0);
+            ctx.set_fill_style_str(SHADOW);
+            ctx.fill();
+            draw_bomb(ctx, Look::Aerial, x, y + BOMB_DROP - PLANE_Z * (1.0 - f * f), 9.0, time, true, k as f64);
+        }
+    }
+    let s = r.plane();
+    if s < -3.0 || s > r.steps() as f64 + 3.0 {
+        return;
+    }
+    let n = planes::flying(st);
+    planes::over_board(ctx, r.path(), s, time, |ctx, shadow| if shadow { planes::draw_shadow(ctx, n) } else { planes::draw_plane(ctx, n, time) });
+}
+
+thread_local! {
+    /// The last air raid seen, and the tick it was announced at: its fire burns
+    /// and the screen shakes a moment after it is over.
+    pub(super) static LAST_RAID: Cell<Option<(Raid, u32)>> = const { Cell::new(None) };
+}
+
+/// The air raid under way or just over, and the ticks since it was announced.
+pub(super) fn recent_raid(st: &State) -> Option<(Raid, u32)> {
+    if let Some(r) = st.raid {
+        LAST_RAID.with(|l| l.set(Some((r, st.tick.saturating_sub(r.t as u32)))));
+        return Some((r, r.t as u32));
+    }
+    let (r, start) = LAST_RAID.with(Cell::get)?;
+    let t = st.tick.checked_sub(start)?;
+    (t <= Raid::lands(r.steps() - 1) as u32 + FLAME_TICKS as u32).then_some((r, t))
+}
+
+/// The fire of an air raid apart from the rest, as two copies of `st`: the
+/// rest, and the raid's alone.
+pub(super) fn split_raid_fire(st: &State) -> Option<(State, State)> {
+    let (r, _) = recent_raid(st)?;
+    let mut raid = [false; CELLS];
+    for (x, y, _, _) in r.targets() {
+        raid[(y * W + x) as usize] = true;
+    }
+    if !(0..CELLS).any(|c| raid[c] && st.flames[c] > 0) {
+        return None;
+    }
+    let (mut rest, mut fire) = (st.clone(), st.clone());
+    for (c, &hit) in raid.iter().enumerate() {
+        if hit {
+            rest.flames[c] = 0;
+        } else {
+            fire.flames[c] = 0;
+        }
+    }
+    Some((rest, fire))
+}
+
+/// Ticks the screen shakes after each of a raid's bombs goes off.
+pub(super) const SHAKE_TICKS: f64 = 14.0;
+/// How far it shakes at most, in CSS px.
+pub const SHAKE_PX: f64 = 6.0;
+
+/// How far to shift the screen while an air raid's bombs go off: each one
+/// jolts it, and it settles in SHAKE_TICKS.
+pub fn raid_shake(st: &State, time: f64) -> (f64, f64) {
+    let Some((r, t)) = recent_raid(st) else { return (0.0, 0.0) };
+    let k: f64 = (0..r.steps())
+        .step_by(2)
+        .map(|step| t as f64 - Raid::lands(step) as f64)
+        .filter(|age| (0.0..SHAKE_TICKS).contains(age))
+        .map(|age| (1.0 - age / SHAKE_TICKS).powi(2))
+        .sum();
+    let a = SHAKE_PX * k.min(1.0);
+    (a * (time / 23.0).sin(), a * 0.7 * (time / 31.0 + 1.3).sin())
+}
+

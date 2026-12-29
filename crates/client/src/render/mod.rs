@@ -1,0 +1,778 @@
+//! Canvas drawing of a game state, seen from above at a slant: the floor
+//! is the simulation's square grid, and blocks, bombs and heroes stand up
+//! from it showing their top and front. Vector shapes with ink outlines, and
+//! generated art (sprites.rs) where there is some.
+//!
+//! Coordinates are game pixels (GAME_W × GAME_H); `draw` scales them to the
+//! canvas, whose backing store follows its on-screen size.
+
+use std::cell::{Cell, RefCell};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::rc::Rc;
+
+use bb_sim::monsters::{
+    FROST_CHARGE, SPIKE_TICKS, SPRAY_CHARGE, STOMP_TICKS, ZAP_CHARGE, ZAP_SHOW, frost_cells, spike_at, spray_cells, spray_lanes, stomp_cells,
+    zap_cells, zap_lanes,
+};
+use bb_sim::airdrop::GIFT_WARN;
+use bb_sim::raid::{Path, RAID_FALL, RAID_WARN};
+use bb_sim::{
+    Act, BOSS_OWNER, CELLS, COUNTDOWN_TICKS, Dir, FLAME_CENTER, FLAME_H, FLAME_TICKS, FLAME_V, H, Item, Kind, Monster, Phase, Player,
+    Raid, State, THROW_TICKS, TICK_HZ, TILE, TRAP_TICKS, Tile, W,
+};
+use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement};
+
+use crate::ambient;
+use crate::bursts::{self, Burst};
+use crate::bombs::{Look, draw_bomb};
+use crate::heroes::{self, Arms, Eyes, Moment, Pose};
+use crate::item_art;
+use crate::modes;
+use crate::monsters;
+use crate::gifts;
+use crate::plane_art::PLANES;
+use crate::planes;
+use crate::sprites::{self, Sheet};
+use crate::style::*;
+
+mod fx;
+mod themes;
+mod board;
+mod items;
+mod raid;
+mod blasts;
+mod boss;
+mod players;
+mod hud;
+mod sheets;
+
+pub(crate) use fx::*;
+pub(crate) use themes::*;
+use board::*;
+pub(crate) use items::*;
+pub(crate) use raid::*;
+pub(crate) use blasts::*;
+use boss::*;
+use players::*;
+use hud::*;
+pub(crate) use sheets::*;
+
+
+/// Size of a floor tile.
+pub(crate) const T: f64 = 48.0;
+pub const HUD: f64 = 72.0;
+/// Space between the board and the edges of the picture.
+const MARGIN: f64 = 30.0;
+/// Screen position of the board's top-left corner.
+pub(crate) const OX: f64 = MARGIN;
+pub(crate) const OY: f64 = HUD + MARGIN;
+pub const GAME_W: u32 = (2.0 * MARGIN) as u32 + W as u32 * T as u32;
+pub const GAME_H: u32 = (HUD + 2.0 * MARGIN) as u32 + H as u32 * T as u32;
+/// Thickness of the slab the board sits on.
+const SLAB: f64 = 10.0;
+const WALL_H: f64 = 19.0;
+const CRATE_H: f64 = 15.0;
+/// How far below a hero's centre its feet are drawn.
+const FEET: f64 = 2.0;
+/// Outline width of the scenery.
+const LW: f64 = 2.6;
+const SHADOW: &str = "rgba(42,37,33,0.2)";
+/// The toy blocks' shadows.
+const TOY_SHADOW: &str = "rgba(30,24,60,0.26)";
+/// How far below the cell's centre a bomb rests, so it sits in its cell.
+const BOMB_DROP: f64 = 4.0;
+
+const BREAK_MS: f64 = 420.0;
+const DEATH_MS: f64 = 1700.0;
+const PLACE_MS: f64 = 320.0;
+/// How long a hero shows its kick, and its throw.
+const KICK_MS: f64 = 260.0;
+const THROW_MS: f64 = 340.0;
+const SPARKLE_MS: f64 = 380.0;
+/// How long the puffs and the streak of a jump are seen.
+const BLINK_MS: f64 = 420.0;
+/// How long a bomb the boss throws takes to fall.
+const DROP_MS: f64 = 380.0;
+const DROP_HEIGHT: f64 = 260.0;
+
+pub struct View<'a> {
+    pub st: &'a State,
+    pub me: Option<usize>,
+    pub names: &'a [String],
+    /// Per-player offsets in tiles that smooth out prediction corrections.
+    pub offsets: &'a [(f64, f64)],
+    pub time: f64,
+    pub ping: Option<f64>,
+    pub hint: Option<&'a str>,
+}
+
+/// An offscreen canvas the size of the game's.
+pub struct Layer {
+    canvas: HtmlCanvasElement,
+    ctx: CanvasRenderingContext2d,
+    /// Set when the browser hands the canvas back empty, after its graphics
+    /// process died.
+    wiped: Rc<Cell<bool>>,
+}
+
+impl Layer {
+    fn new(doc: &web_sys::Document) -> Option<Layer> {
+        let canvas: HtmlCanvasElement = doc.create_element("canvas").ok()?.dyn_into().ok()?;
+        let ctx = canvas.get_context("2d").ok()??.dyn_into().ok()?;
+        let wiped = Rc::new(Cell::new(false));
+        let flag = wiped.clone();
+        let on_restored = Closure::<dyn Fn()>::new(move || flag.set(true)).into_js_value();
+        canvas.add_event_listener_with_callback("contextrestored", on_restored.unchecked_ref()).ok()?;
+        Some(Layer { canvas, ctx, wiped })
+    }
+
+    /// Makes it w × h pixels and empty, ready for `begin`.
+    fn reset(&self, w: u32, h: u32) {
+        if self.canvas.width() != w || self.canvas.height() != h {
+            self.canvas.set_width(w);
+            self.canvas.set_height(h);
+        }
+        let _ = self.ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+        self.ctx.clear_rect(0.0, 0.0, w as f64, h as f64);
+    }
+
+    /// Lays it onto `ctx`, each of its pixels `scale` wide there, its top at
+    /// pixel row `y`.
+    fn paint(&self, ctx: &CanvasRenderingContext2d, y: f64, scale: f64) {
+        let (w, h) = (self.canvas.width() as f64 * scale, self.canvas.height() as f64 * scale);
+        ctx.save();
+        let _ = ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+        // the best quality, left on by the art, is slow over a whole canvas
+        heroes::smooth(ctx, "low");
+        let _ = ctx.draw_image_with_html_canvas_element_and_dw_and_dh(&self.canvas, 0.0, y, w, h);
+        ctx.restore();
+    }
+}
+
+fn canvas_size(ctx: &CanvasRenderingContext2d) -> (u32, u32) {
+    ctx.canvas().map_or((0, 0), |c| (c.width(), c.height()))
+}
+
+/// The tiles of one row.
+type RowTiles = [Tile; W as usize];
+
+/// What the picture of a row depends on: theme, whether its art has loaded,
+/// canvas width and tiles.
+type RowKey = (usize, bool, u32, RowTiles);
+
+/// How far a row's picture reaches above and below its cells: the height of
+/// a wall and the moss hanging over it.
+const ROW_ABOVE: f64 = WALL_H + 13.0;
+const ROW_BELOW: f64 = 13.0;
+
+/// How many pixels of the game one pixel of a glow covers. Blurring at full
+/// size cost more than the rest of a frame, and a blur hides the difference.
+pub(crate) const GLOW_SCALE: f64 = 4.0;
+
+/// Offscreen canvases. Most keep the scenery and are redrawn only when it
+/// changes: drawing the walls and crates anew took most of a frame.
+pub struct Layers {
+    ground: Layer,
+    /// Theme, whether its art has loaded and pixel size, as last drawn.
+    ground_key: Option<(usize, bool, u32, u32)>,
+    /// The ground with the shadows of the walls and crates on it.
+    floor: Layer,
+    /// Theme, pixel size and tiles, as last drawn.
+    floor_key: Option<(usize, u32, u32, Vec<Tile>)>,
+    /// The walls and crates of each row: whoever walks between two rows is
+    /// drawn between their pictures.
+    rows: Vec<(Layer, Option<RowKey>)>,
+    /// Scratch space for the glow of a blast, drawn anew every frame.
+    glow: Layer,
+}
+
+impl Layers {
+    pub fn new(doc: &web_sys::Document) -> Option<Layers> {
+        let rows = (0..H).map(|_| Some((Layer::new(doc)?, None))).collect::<Option<_>>()?;
+        Some(Layers {
+            ground: Layer::new(doc)?,
+            ground_key: None,
+            floor: Layer::new(doc)?,
+            floor_key: None,
+            rows,
+            glow: Layer::new(doc)?,
+        })
+    }
+
+    /// Lays the backdrop, the board and the shadows of its blocks onto `ctx`,
+    /// redrawing only what changed.
+    fn paint_floor(&mut self, ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile], zoom: f64) {
+        let (w, h) = canvas_size(ctx);
+        let key = (kind, art(kind).is_some(), w, h);
+        let bare = self.ground.wiped.take() || self.ground_key != Some(key);
+        if bare {
+            self.ground.reset(w, h);
+            draw_ground(&self.ground.ctx, kind, zoom);
+            self.ground_key = Some(key);
+        }
+        let drawn = self.floor_key.as_ref().is_some_and(|(k, fw, fh, t)| (*k, *fw, *fh) == (kind, w, h) && t == tiles);
+        if self.floor.wiped.take() || bare || !drawn {
+            self.floor.reset(w, h);
+            self.ground.paint(&self.floor.ctx, 0.0, 1.0);
+            begin(&self.floor.ctx, zoom);
+            draw_on_floor(&self.floor.ctx, kind, tiles);
+            self.floor_key = Some((kind, w, h, tiles.to_vec()));
+        }
+        self.floor.paint(ctx, 0.0, 1.0);
+    }
+
+    /// Lays a glow onto `ctx`: what `draw` draws, at a fraction of the size.
+    fn paint_glow(&self, ctx: &CanvasRenderingContext2d, zoom: f64, draw: impl FnOnce(&CanvasRenderingContext2d)) {
+        let glow = &self.glow;
+        let (w, h) = canvas_size(ctx);
+        glow.reset((w as f64 / GLOW_SCALE).ceil() as u32, (h as f64 / GLOW_SCALE).ceil() as u32);
+        begin(&glow.ctx, zoom / GLOW_SCALE);
+        draw(&glow.ctx);
+        glow.paint(ctx, 0.0, GLOW_SCALE);
+    }
+
+    /// Lays the walls and crates of row `ty` onto `ctx`, redrawing them only
+    /// when one of them or the canvas size changed.
+    fn paint_row(&mut self, ctx: &CanvasRenderingContext2d, kind: usize, ty: i32, tiles: &RowTiles, zoom: f64) {
+        let (layer, drawn) = &mut self.rows[ty as usize];
+        let (w, _) = canvas_size(ctx);
+        // whole pixels, so the picture lands exactly where it was drawn
+        let top = ((OY + ty as f64 * T - ROW_ABOVE) * zoom).floor();
+        let key = (kind, art(kind).is_some(), w, *tiles);
+        if layer.wiped.take() || *drawn != Some(key) {
+            layer.reset(w, ((T + ROW_ABOVE + ROW_BELOW) * zoom).ceil() as u32 + 1);
+            begin(&layer.ctx, zoom);
+            let _ = layer.ctx.set_transform(zoom, 0.0, 0.0, zoom, 0.0, -top);
+            draw_row(&layer.ctx, kind, ty, tiles);
+            *drawn = Some(key);
+        }
+        layer.paint(ctx, top, 1.0);
+    }
+}
+
+pub fn units_to_tiles(u: i32) -> f64 {
+    u as f64 / TILE as f64
+}
+
+/// The screen point of a floor point in grid space.
+pub(crate) fn pos(gx: f64, gy: f64) -> (f64, f64) {
+    (OX + gx * T, OY + gy * T)
+}
+
+/// A point `z` px above the floor.
+fn pos3(gx: f64, gy: f64, z: f64) -> (f64, f64) {
+    let (x, y) = pos(gx, gy);
+    (x, y - z)
+}
+
+pub(crate) fn cell_grid(c: usize) -> (i32, i32) {
+    (c as i32 % W, c as i32 / W)
+}
+
+fn cell_center(c: usize) -> (f64, f64) {
+    let (tx, ty) = cell_grid(c);
+    (tx as f64 + 0.5, ty as f64 + 0.5)
+}
+
+/// A stable pseudo-random number per cell, for variations.
+pub(crate) fn cell_hash(c: usize, salt: u32) -> u32 {
+    let mut h = (c as u32).wrapping_mul(0x9E37_79B1) ^ salt.wrapping_mul(0x85EB_CA77);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    h
+}
+
+/// Peak height of a thrown bomb, in px.
+const THROW_Z: f64 = 70.0;
+
+/// Where a bomb is drawn: its floor point in grid space, rolling or in
+/// flight, and how high a thrown one is.
+fn bomb_spot(b: &bb_sim::Bomb) -> (f64, f64, f64) {
+    let (dx, dy) = b.slide.map_or((0, 0), |d| d.delta());
+    let k = b.off as f64 / TILE as f64;
+    let (gx, gy) = (b.tx as f64 + 0.5 + dx as f64 * k, b.ty as f64 + 0.5 + dy as f64 * k);
+    if b.fly == 0 {
+        return (gx, gy, 0.0);
+    }
+    let f = 1.0 - b.fly as f64 / THROW_TICKS as f64;
+    let (fx, fy) = (b.from.0 as f64 + 0.5, b.from.1 as f64 + 0.5);
+    (fx + (gx - fx) * f, fy + (gy - fy) * f, THROW_Z * 4.0 * f * (1.0 - f))
+}
+
+/// The antenna on a remote bomb whose centre is (x, cy), its light blinking.
+fn antenna(ctx: &CanvasRenderingContext2d, x: f64, cy: f64, r: f64, time: f64) {
+    let tip = (x - r * 0.95, cy - r * 1.65);
+    ctx.set_line_cap("round");
+    line(ctx, (x - r * 0.5, cy - r * 0.8), tip, 2.4, INK);
+    circle(ctx, tip.0, tip.1, 3.0);
+    inked(ctx, if (time / 250.0) as i64 % 2 == 0 { "#ff3b30" } else { "#7a1d16" }, 1.2);
+}
+
+/// Wind lines trailing a rolling bomb.
+fn draw_streaks(ctx: &CanvasRenderingContext2d, x: f64, y: f64, d: Dir, time: f64) {
+    let (dx, dy) = d.delta();
+    let (ux, uy) = (-(dx as f64), -(dy as f64));
+    let (nx, ny) = (-uy, ux);
+    ctx.set_line_cap("round");
+    for (k, side) in [-1.0, 0.0, 1.0].into_iter().enumerate() {
+        let wob = (time / 40.0 + k as f64 * 2.1).sin() * 2.0;
+        let start = 15.0 + wob + if side == 0.0 { 3.0 } else { 0.0 };
+        let len = if side == 0.0 { 13.0 } else { 9.0 };
+        let (ox, oy) = (x + nx * side * 7.0, y + ny * side * 7.0);
+        line(ctx, (ox + ux * start, oy + uy * start), (ox + ux * (start + len), oy + uy * (start + len)), 2.6, PAPER);
+    }
+}
+
+// ---------------------------------------------------------------- frame
+
+fn begin(ctx: &CanvasRenderingContext2d, zoom: f64) {
+    let _ = ctx.set_transform(zoom, 0.0, 0.0, zoom, 0.0, 0.0);
+    ctx.set_line_join("round");
+    ctx.set_line_cap("butt");
+    ctx.set_global_alpha(1.0);
+}
+
+#[derive(Clone, Copy)]
+enum Obj {
+    /// The walls and crates of a row.
+    Row(i32),
+    Break(usize, f64),
+    Item(usize),
+    /// An ice spike on a cell, ticks since it came out.
+    Spike(usize, u16),
+    Bomb(usize),
+    Death(usize),
+    Player(usize),
+    Monster(usize),
+}
+
+/// Where a hero standing at grid (gx, gy) has its feet on screen.
+fn feet(gx: f64, gy: f64) -> (f64, f64) {
+    let (x, y) = pos(gx, gy);
+    (x, y + FEET)
+}
+
+pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: &View, fx: &Fx, zoom: f64) {
+    let st = v.st;
+    let kind = theme_kind(st.theme);
+    let th = theme(kind);
+    let teams = is_team_game(st);
+    floor(ctx, layers.as_deref_mut(), kind, &st.tiles, zoom);
+    begin(ctx, zoom);
+    if base(kind) == LAKE {
+        let below_lanterns: Vec<usize> = lanterns(&st.tiles).into_iter().map(|c| c + W as usize).filter(|&c| c < CELLS && st.tiles[c] == Tile::Wall).collect();
+        ambient::water(ctx, &st.tiles, art(kind), &below_lanterns, v.time, |ctx| mirror_players(ctx, v, fx));
+    }
+
+    for b in &st.bombs {
+        let (gx, gy, z) = bomb_spot(b);
+        let (x, y) = pos(gx, gy);
+        let k = 1.0 - z / THROW_Z * 0.4;
+        shadow(ctx, x + 2.0, y + BOMB_DROP, 11.0 * k, 5.5 * k);
+    }
+    for (c, item) in st.items.iter().enumerate() {
+        if item.is_some() {
+            let (gx, gy) = cell_center(c);
+            let (x, y) = pos(gx, gy);
+            shadow(ctx, x, y + 14.0, 14.0, 5.0);
+        }
+    }
+    for (i, p) in st.players.iter().enumerate() {
+        if p.alive {
+            let (gx, gy) = player_grid(v, i);
+            let (x, y) = feet(gx, gy);
+            shadow(ctx, x, y, 12.0, 5.5);
+        }
+    }
+    for m in &st.monsters {
+        let (gx, gy) = (units_to_tiles(m.x), units_to_tiles(m.y));
+        if m.big() {
+            let k = 1.0 - monsters::hover(m, v.time) / monsters::LAND_HEIGHT * 0.7;
+            let (x, y) = pos(gx, gy + 0.55);
+            shadow(ctx, x, y, 54.0 * k, 18.0 * k);
+        } else if matches!(m.act, Act::Roam) {
+            let (x, y) = feet(gx, gy);
+            let k = if m.kind == Kind::Bee { 0.6 } else { 1.0 };
+            shadow(ctx, x, y, 14.0 * k, 6.0 * k);
+        }
+    }
+    for (i, p) in st.players.iter().enumerate() {
+        if p.alive {
+            let (gx, gy) = player_grid(v, i);
+            let (x, y) = feet(gx, gy);
+            oval(ctx, x, y, 15.0, 7.0, 0.0);
+            ctx.set_stroke_style_str(player_color(st, i, teams));
+            ctx.set_line_width(3.2);
+            ctx.stroke();
+        }
+    }
+    let over = draw_flame_floor(ctx, layers.as_deref(), st, v.time, zoom, false);
+    draw_warnings(ctx, st, v.time);
+    gifts::draw_floor(ctx, st, v.time);
+    draw_homecomings(ctx, v);
+
+    // everything standing up, from the back row forward
+    let mut objs: Vec<(f64, u8, Obj)> = Vec::new();
+    for ty in 0..H {
+        objs.push((ty as f64 + 0.5, 0, Obj::Row(ty)));
+    }
+    for (c, item) in st.items.iter().enumerate() {
+        if item.is_some() {
+            objs.push((cell_center(c).1, 1, Obj::Item(c)));
+        }
+    }
+    for &(c, t) in &fx.breaks {
+        objs.push((cell_center(c).1, 0, Obj::Break(c, t)));
+    }
+    for (k, b) in st.bombs.iter().enumerate() {
+        objs.push((bomb_spot(b).1, 2, Obj::Bomb(k)));
+    }
+    for (k, d) in fx.deaths.iter().enumerate() {
+        objs.push((d.gy, 4, Obj::Death(k)));
+    }
+    for (i, p) in st.players.iter().enumerate() {
+        if p.alive {
+            objs.push((player_grid(v, i).1, 5, Obj::Player(i)));
+        }
+    }
+    for (k, m) in st.monsters.iter().enumerate() {
+        objs.push((monster_feet(m).1, 5, Obj::Monster(k)));
+        if let Act::Frost { t, .. } = m.act {
+            for (c, r) in frost_cells(st, m) {
+                if let Some(age) = t.checked_sub(spike_at(r)).filter(|&age| age < SPIKE_TICKS) {
+                    objs.push((cell_center(c).1, 3, Obj::Spike(c, age)));
+                }
+            }
+        }
+    }
+    objs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    for &(_, _, obj) in &objs {
+        match obj {
+            Obj::Row(ty) => lay_row(ctx, layers.as_deref_mut(), kind, ty, &st.tiles, zoom),
+            Obj::Break(c, t) => draw_break(ctx, th, kind, c, ((v.time - t) / BREAK_MS).clamp(0.0, 1.0)),
+            Obj::Item(c) => {
+                if let Some(item) = st.items[c] {
+                    let (gx, gy) = cell_center(c);
+                    let bob = (v.time / 260.0 + c as f64 * 0.7).sin() * 2.0;
+                    // high enough that a block in the row below does not hide its foot
+                    let (x, y) = pos3(gx, gy, 14.0 + bob);
+                    draw_item(ctx, item, x, y);
+                }
+            }
+            Obj::Spike(c, age) => {
+                let (gx, gy) = cell_center(c);
+                let (x, y) = pos(gx, gy);
+                ice_spikes(ctx, x, y + T * 0.34, spike_height(age));
+            }
+            Obj::Bomb(k) => {
+                let b = &st.bombs[k];
+                let (gx, gy, z) = bomb_spot(b);
+                let (x, y) = pos3(gx, gy, z);
+                if let Some(d) = b.slide {
+                    draw_streaks(ctx, x, y + BOMB_DROP - 12.0, d, v.time);
+                }
+                let hurry = b.fuse < 45;
+                let r = 12.0 * (1.0 + (v.time / if hurry { 60.0 } else { 150.0 }).sin() * if hurry { 0.08 } else { 0.04 });
+                let look = if b.owner == BOSS_OWNER { Look::Lava } else { Look::Skin(st.players[b.owner as usize].skin) };
+                let fall = fx.falling(b.id, v.time);
+                if fall > 0.0 {
+                    // a target ring where it will land
+                    oval(ctx, x, y + BOMB_DROP - 2.0, 15.0 * (1.2 - fall * 0.5), 7.0 * (1.2 - fall * 0.5), 0.0);
+                    ctx.set_stroke_style_str(RED_D);
+                    ctx.set_line_width(2.5);
+                    ctx.stroke();
+                }
+                let by = y + BOMB_DROP - fall * fall * DROP_HEIGHT;
+                draw_bomb(ctx, look, x, by, r, v.time, hurry, b.id as f64);
+                if b.remote {
+                    antenna(ctx, x, by - r - 1.0, r, v.time);
+                }
+            }
+            Obj::Death(k) => draw_death(ctx, &fx.deaths[k], v.time),
+            Obj::Player(i) => draw_player(ctx, v, fx, i),
+            Obj::Monster(k) => {
+                let m = &st.monsters[k];
+                let (x, y) = monster_feet(m);
+                monsters::draw_monster(ctx, m, monsters::boss_of(st.theme), x, y, v.time);
+            }
+        }
+    }
+    draw_flame_floor(ctx, layers.as_deref(), st, v.time, zoom, true);
+    // blades fall from above and drills fly: over the rows behind them too
+    let style = &BLAST_STYLES[BLAST_STYLE.with(Cell::get)];
+    draw_slashes(ctx, &over.cuts, style);
+    draw_drills(ctx, &over.drills, style);
+    bursts::draw_over(ctx, &over.bursts);
+    draw_boss_moves(ctx, st, v.time);
+    draw_raid(ctx, st, v.time);
+    gifts::draw_over(ctx, st, v.time);
+    draw_ghosts(ctx, v, fx);
+    for b in &fx.blinks {
+        draw_blink(ctx, b.0, b.1, (v.time - b.2) / BLINK_MS);
+    }
+    for s in &fx.sparkles {
+        let t = (v.time - s.2) / SPARKLE_MS;
+        let (x, y) = pos3(s.0, s.1, 6.0);
+        let r = 6.0 + t * 18.0;
+        ctx.set_global_alpha(1.0 - t);
+        for k in 0..6 {
+            let a = k as f64 / 6.0 * TAU + t;
+            star(ctx, x + a.cos() * r, y + a.sin() * r * 0.8, 3.5, 4, if k % 2 == 0 { GOLD } else { PAPER }, 1.0);
+        }
+        ctx.set_global_alpha(1.0);
+    }
+    match base(kind) {
+        LAKE => ambient::fireflies(ctx, v.time),
+        CHRISTMAS => ambient::snowfall(ctx, v.time),
+        _ => {}
+    }
+    // the HUD goes over bubbles and ghosts that rise past the top row
+    draw_hud(ctx, v, teams);
+    draw_boss_status(ctx, v);
+    if let Some(r) = st.raid.filter(|r| r.t < RAID_WARN) {
+        draw_raid_warning(ctx, st, r, v.time);
+    }
+    if let Some(a) = st.airdrop.as_ref().filter(|a| a.t < GIFT_WARN) {
+        draw_gift_warning(ctx, st, a.path, v.time);
+    }
+    draw_labels(ctx, v, fx, teams);
+    draw_overlay(ctx, v, teams);
+}
+
+/// Where a monster's feet are on screen: the boss stands along the front
+/// of its 2×2 cells.
+fn monster_feet(m: &Monster) -> (f64, f64) {
+    let (gx, gy) = (units_to_tiles(m.x), units_to_tiles(m.y));
+    if m.big() { pos(gx, gy + 0.9) } else { feet(gx, gy) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bb_sim::Mode;
+
+    /// However the bolts jump, none strays past the beam's glow and a tenth.
+    #[test]
+    fn blades_stay_on_the_cross() {
+        let mut st = bb_sim::new_game(bb_sim::maps::first(Mode::Battle), 7, &[bb_sim::PlayerSpec { team: 0, hero: 0, skin: 0 }]);
+        st.tiles.iter_mut().for_each(|t| *t = Tile::Floor);
+        let (bx, by, r) = (11i32, 7i32, 4i32);
+        let (cx, cy) = pos(bx as f64 + 0.5, by as f64 + 0.5);
+        let rf = r as f64;
+        let mut seen = 0;
+        for age in 0..FLAME_TICKS {
+            let mut burn = |x: i32, y: i32, shape: u8| {
+                let c = (y * W + x) as usize;
+                st.flames[c] = FLAME_TICKS - age;
+                st.flame_shape[c] |= shape;
+            };
+            burn(bx, by, FLAME_CENTER);
+            for k in 1..=r {
+                burn(bx - k, by, FLAME_H);
+                burn(bx + k, by, FLAME_H);
+                burn(bx, by - k, FLAME_V);
+                burn(bx, by + k, FLAME_V);
+            }
+            for cut in slashes(&st) {
+                for &(x, y) in cut.shape.iter().chain(cut.sparks.iter().flat_map(|(a, b)| [a, b])) {
+                    let (dx, dy) = (x - cx, y - cy);
+                    // standing on a sideways arm, or lying across an up and down one
+                    let side_arm = dx.abs() <= (rf + 1.2) * T && (-2.0 * T..=0.6 * T).contains(&dy);
+                    let up_down = dx.abs() <= 0.7 * T && dy.abs() <= (rf + 1.0) * T;
+                    assert!(side_arm || up_down, "age {age}: ({dx:.1}, {dy:.1}) is off the cross");
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 1000, "hardly any blades: {seen} points");
+    }
+
+    #[test]
+    fn drills_bore_each_arm_to_its_end() {
+        let mut st = bb_sim::new_game(bb_sim::maps::first(Mode::Battle), 7, &[bb_sim::PlayerSpec { team: 0, hero: 0, skin: 0 }]);
+        st.tiles.iter_mut().for_each(|t| *t = Tile::Floor);
+        let (bx, by) = (11i32, 7i32);
+        // arms of different lengths: left, right, up, down
+        let arms = [((-1, 0), 2), ((1, 0), 4), ((0, -1), 3), ((0, 1), 1)];
+        let (cx, cy) = pos(bx as f64 + 0.5, by as f64 + 0.5);
+        for age in 0..FLAME_TICKS {
+            let mut burn = |x: i32, y: i32, shape: u8| {
+                let c = (y * W + x) as usize;
+                st.flames[c] = FLAME_TICKS - age;
+                st.flame_shape[c] |= shape;
+            };
+            burn(bx, by, FLAME_CENTER);
+            for ((dx, dy), n) in arms {
+                for k in 1..=n {
+                    burn(bx + dx * k, by + dy * k, if dx != 0 { FLAME_H } else { FLAME_V });
+                }
+            }
+            // another blast's fire running up and down just past the left arm
+            burn(bx - 3, by, FLAME_V);
+            let drills = drills(&st, 1000.0);
+            assert_eq!(drills.len(), 4, "age {age}");
+            for d in &drills {
+                let n = arms.iter().find(|&&((dx, dy), _)| (dx as f64, dy as f64) == d.dir).map(|a| a.1).unwrap() as f64;
+                let (ax, ay) = (d.tip.0 - cx, d.tip.1 - cy);
+                let (along, across) = (ax * d.dir.0 + ay * d.dir.1, (ax * d.dir.1 - ay * d.dir.0).abs());
+                assert!(across < T * 0.1 && along <= (n + 0.5) * T, "age {age}: tip {along:.0} along, {across:.0} across, arm {n}");
+                // there in about a quarter of a second
+                if age >= 16 {
+                    assert!(along >= (n + 0.1) * T, "age {age}: stopped at {along:.0}, short of the arm's end ({n})");
+                    assert!(d.sparks.is_empty(), "age {age}: sparks once it has stopped");
+                }
+                for &(x, y) in d.sparks.iter().flat_map(|(a, b)| [a, b]) {
+                    let (sx, sy) = (x - cx, y - cy);
+                    let (along, across) = (sx * d.dir.0 + sy * d.dir.1, (sx * d.dir.1 - sy * d.dir.0).abs());
+                    assert!(across <= T && (-T * 0.5..=(n + 0.5) * T).contains(&along), "age {age}: spark at {along:.0} along, {across:.0} across, arm {n}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lightning_stays_on_the_beams() {
+        let mut st = bb_sim::new_game(bb_sim::maps::first(Mode::Battle), 7, &[bb_sim::PlayerSpec { team: 0, hero: 0, skin: 0 }]);
+        st.tiles.iter_mut().for_each(|t| *t = Tile::Floor);
+        let (bx, by, r) = (11i32, 7i32, 4i32);
+        let mut burn = |x: i32, y: i32, shape: u8| {
+            let c = (y * W + x) as usize;
+            st.flames[c] = FLAME_TICKS - 8;
+            st.flame_shape[c] |= shape;
+        };
+        burn(bx, by, FLAME_CENTER);
+        for k in 1..=r {
+            burn(bx - k, by, FLAME_H);
+            burn(bx + k, by, FLAME_H);
+            burn(bx, by - k, FLAME_V);
+            burn(bx, by + k, FLAME_V);
+        }
+        let (cx, cy) = pos(bx as f64 + 0.5, by as f64 + 0.5);
+        let lim = HALO_W * 1.1 * T + 1e-6;
+        let reach = r as f64 * T + HALO_W * 1.1 * T + 1e-6;
+        for frame in 0..200 {
+            for b in lightning(&st, frame as f64 * ARC_MS) {
+                for &(x, y) in &b.pts {
+                    let (dx, dy) = (x - cx, y - cy);
+                    let on = (dy.abs() <= lim && dx.abs() <= reach) || (dx.abs() <= lim && dy.abs() <= reach);
+                    assert!(on, "frame {frame}: ({dx:.1}, {dy:.1}) is off the cross");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cut_names_still_tell_bots_apart() {
+        assert_eq!(short_name("Bot Chuột 2", 11), "Bot Chuột 2");
+        assert_eq!(short_name("Bot Chuột 2", 10), "Bot Chuộ…2");
+        assert_eq!(short_name("Bot Bò 3", 7), "Bot B…3");
+        assert_eq!(short_name("Bot Bò 3", 3), "B…3");
+        assert_eq!(short_name("Nguyễn Văn An", 7), "Nguyễn…");
+        assert_eq!(short_name("An 123456789", 7), "An 123…");
+    }
+
+    /// A disc is left out only where the boxes cover it.
+    #[test]
+    fn beams_without_a_disc_are_still_round() {
+        for shape in 0..16 {
+            let arm = |bit: usize| if shape >> bit & 1 == 1 { 0.5 } else { 0.0 };
+            // as wide as a beam gets: the widest band of a wobbling flame
+            let b = Beam { x: 3.5, y: 2.5, w: 1.05, hub: false, h: [arm(0), arm(1)], v: [arm(2), arm(3)] };
+            for width in [HALO_W, BODY_W, INNER_W, CORE_W * 1.5 * 1.25] {
+                if b.disc(width).is_some() {
+                    continue;
+                }
+                let r = width * b.w;
+                for k in 0..64 {
+                    let a = k as f64 / 64.0 * TAU;
+                    let (x, y) = (b.x + r * a.cos(), b.y + r * a.sin());
+                    let inside = b.boxes(width, 0.0).any(|(bx, by, w, h)| x > bx - 1e-9 && x < bx + w + 1e-9 && y > by - 1e-9 && y < by + h + 1e-9);
+                    assert!(inside, "arms {shape:04b}, band {width}, angle {a:.2}");
+                }
+            }
+        }
+    }
+
+    fn raid_game() -> State {
+        bb_sim::new_game(bb_sim::maps::first(Mode::Battle), 7, &[bb_sim::PlayerSpec { team: 0, hero: 0, skin: 0 }])
+    }
+
+    /// The plane's fire is drawn on its own, as explosions; the rest of the
+    /// fire stays as it was.
+    #[test]
+    fn a_raids_fire_is_split_off_the_rest() {
+        let mut st = raid_game();
+        st.tick = 1000;
+        let r = Raid { vertical: false, line: 6, back: false, t: Raid::lands(4) };
+        st.raid = Some(r);
+        let (hit, other) = ((6 * W + 4) as usize, (2 * W + 2) as usize);
+        assert!(r.targets().iter().any(|t| (t.1 * W + t.0) as usize == hit) && !r.targets().iter().any(|t| (t.1 * W + t.0) as usize == other));
+        assert!(split_raid_fire(&st).is_none(), "nothing burns yet");
+        st.flames[hit] = FLAME_TICKS;
+        st.flames[other] = FLAME_TICKS;
+        let (rest, fire) = split_raid_fire(&st).expect("the raid's fire burns");
+        assert_eq!((rest.flames[hit], rest.flames[other]), (0, FLAME_TICKS));
+        assert_eq!((fire.flames[hit], fire.flames[other]), (FLAME_TICKS, 0));
+        // its last cells burn on after it is over
+        let start = st.tick - r.t as u32;
+        st.raid = None;
+        st.tick = start + Raid::lands(r.steps() - 1) as u32 + 10;
+        let (rest, fire) = split_raid_fire(&st).expect("the raid's fire still burns");
+        assert_eq!((rest.flames[hit], fire.flames[hit]), (0, FLAME_TICKS));
+    }
+
+    /// Each bomb jolts the screen, never further than SHAKE_PX, and it is
+    /// still once they are all off, also after the raid is over.
+    #[test]
+    fn a_raids_bombs_shake_the_screen_and_it_settles() {
+        let mut st = raid_game();
+        let peak = 23.0 * FRAC_PI_2; // sin = 1
+        st.tick = 1000;
+        let mut r = Raid { vertical: true, line: 3, back: true, t: Raid::lands(0) - 1 };
+        st.raid = Some(r);
+        assert_eq!(raid_shake(&st, peak), (0.0, 0.0), "no bomb has gone off yet");
+        for t in Raid::lands(0)..=Raid::lands(r.steps() - 1) {
+            r.t = t;
+            st.raid = Some(r);
+            st.tick = 1000 + (t - (Raid::lands(0) - 1)) as u32;
+            let (dx, dy) = raid_shake(&st, peak);
+            assert!(dx.abs() <= SHAKE_PX + 1e-9 && dy.abs() <= SHAKE_PX, "{t}: {dx} {dy}");
+        }
+        r.t = Raid::lands(0);
+        st.raid = Some(r);
+        st.tick = 2000;
+        assert!((raid_shake(&st, peak).0 - SHAKE_PX).abs() < 1e-9, "a bomb that just went off shakes it fully");
+        // over: the last bomb still settles, then it is still
+        let start = st.tick - r.t as u32;
+        st.raid = None;
+        let last = Raid::lands(r.steps() - 1) as u32;
+        let even_last = Raid::lands((r.steps() - 1) / 2 * 2) as u32;
+        st.tick = start + even_last + 2;
+        assert!(raid_shake(&st, peak).0 > 0.0, "the last bomb shakes it after the raid is over");
+        st.tick = start + last + SHAKE_TICKS as u32;
+        assert_eq!(raid_shake(&st, peak), (0.0, 0.0));
+    }
+
+    /// Every theme and every toy set has a sheet of its own; a toy set keeps its
+    /// theme's rules on a floor of its own, and the sets the maps were made with
+    /// are not toys.
+    #[test]
+    fn toy_sets_have_their_own_sheets_and_floors() {
+        let sheets: Vec<usize> = (0..BRUSH + TOY_THEMES.len()).map(|k| tile_sheet(k).expect("a sheet") as usize).collect();
+        for (k, s) in sheets.iter().enumerate() {
+            assert!(!sheets[..k].contains(s), "kind {k} shares a sheet");
+        }
+        for k in 0..TOY_THEMES.len() {
+            assert_eq!(base(BRUSH + k), k);
+            assert!(toy(BRUSH + k) && !toy(k));
+            assert_ne!(theme(BRUSH + k).floor, theme(k).floor);
+        }
+        assert!(toy(CHRISTMAS));
+        for m in bb_sim::maps::MAPS.iter() {
+            assert_eq!(theme_kind(m.theme), m.theme as usize, "{} has a theme this client draws", m.name);
+        }
+    }
+}
