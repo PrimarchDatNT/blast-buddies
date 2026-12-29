@@ -9,26 +9,32 @@ pub(super) fn draw_ground(ctx: &CanvasRenderingContext2d, kind: usize, zoom: f64
 
 /// The board and the shadows of its blocks, on a clear canvas: the page's
 /// picture of the map shows round the board.
-pub(super) fn floor(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usize, tiles: &[Tile], zoom: f64) {
+/// With `deck`, the cells an upper floor covers, its shadow.
+pub(super) fn floor(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usize, tiles: &[Tile], deck: Option<&[bool]>, zoom: f64) {
     let (w, h) = canvas_size(ctx);
     let _ = ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
     ctx.clear_rect(0.0, 0.0, w as f64, h as f64);
     match layers {
-        Some(l) => l.paint_floor(ctx, kind, tiles, zoom),
+        Some(l) => l.paint_floor(ctx, kind, tiles, deck, zoom),
         None => {
             draw_ground(ctx, kind, zoom);
-            draw_on_floor(ctx, kind, tiles);
+            draw_on_floor(ctx, kind, tiles, deck);
         }
     }
 }
 
-/// What lies in the floor itself: the lake's holes, then the shadows of the blocks.
-pub(super) fn draw_on_floor(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile]) {
+/// What lies in the floor itself: the lake's holes, the ways to the other
+/// layers, then the shadows of the blocks and of the upper floor (`deck`).
+pub(super) fn draw_on_floor(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile], deck: Option<&[bool]>) {
     if base(kind) == LAKE {
         draw_moss(ctx, tiles);
         draw_holes(ctx, theme(kind), tiles);
     }
+    draw_ways(ctx, tiles);
     draw_block_shadows(ctx, kind, tiles);
+    if let Some(open) = deck {
+        draw_deck_shadow(ctx, open);
+    }
     if base(kind) == LAKE {
         ambient::floor_light(ctx, &lanterns(tiles), "6,40,32");
     }
@@ -97,15 +103,16 @@ pub(super) fn draw_toy_shadows(ctx: &CanvasRenderingContext2d, kind: usize, tile
     ctx.fill();
 }
 
-/// The walls and crates of row `ty`.
-pub(super) fn lay_row(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usize, ty: i32, tiles: &[Tile], zoom: f64) {
+/// The walls and crates of row `ty`; with `cols`, where their pictures are
+/// kept, a column of cells at a time at its alpha (`Layers::paint_cols`).
+pub(super) fn lay_row(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usize, ty: i32, tiles: &[Tile], zoom: f64, cols: Option<&[f64]>) {
     let from = (ty * W) as usize;
     let tiles: &RowTiles = &std::array::from_fn(|tx| tiles[from + tx]);
-    if tiles.iter().all(|&t| t == Tile::Floor) {
+    if tiles.iter().all(|&t| matches!(t, Tile::Floor | Tile::Void | Tile::Stairs | Tile::Hole)) {
         return;
     }
     match layers {
-        Some(l) => l.paint_row(ctx, kind, ty, tiles, zoom),
+        Some(l) => l.paint_row(ctx, kind, ty, tiles, zoom, cols),
         None => draw_row(ctx, kind, ty, tiles),
     }
 }

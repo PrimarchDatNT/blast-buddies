@@ -7,7 +7,7 @@ pub fn draw_idle(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>
     let kind = ((time / 9000.0) as usize) % THEMES.len();
     // walls on every other cell of every other row
     let tiles: Vec<Tile> = (0..CELLS).map(cell_grid).map(|(tx, ty)| if tx % 2 == 1 && ty % 2 == 1 { Tile::Wall } else { Tile::Floor }).collect();
-    floor(ctx, layers.as_deref_mut(), kind, &tiles, zoom);
+    floor(ctx, layers.as_deref_mut(), kind, &tiles, None, zoom);
     begin(ctx, zoom);
 
     let row = H as f64 / 2.0;
@@ -24,7 +24,7 @@ pub fn draw_idle(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>
     objs.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, hero, ty) in objs {
         match hero {
-            None => lay_row(ctx, layers.as_deref_mut(), kind, ty, &tiles, zoom),
+            None => lay_row(ctx, layers.as_deref_mut(), kind, ty, &tiles, zoom, None),
             Some(h) => {
                 let gx = walkers[h].1;
                 let (x, y) = feet(gx, row);

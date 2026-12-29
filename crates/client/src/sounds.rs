@@ -13,7 +13,7 @@ use std::mem::discriminant;
 use bb_sim::monsters::{Act, FROST_CHARGE, Kind, LEAP_TICKS, Monster, SPRAY_CHARGE, ZAP_CHARGE};
 use bb_sim::airdrop::GIFT_WARN;
 use bb_sim::raid::RAID_WARN;
-use bb_sim::{BOSS_OWNER, Bomb, CELLS, FLAME_CENTER, Item, Phase, State, TICK_HZ, TILE, Tile, W, center, idx};
+use bb_sim::{BOSS_OWNER, Bomb, CELLS, FLAME_CENTER, Item, Layer, Phase, State, TICK_HZ, TILE, Tile, W, center, lidx};
 
 macro_rules! sounds {
     ($($id:ident $name:literal),* $(,)?) => {
@@ -225,8 +225,12 @@ impl Ears {
     }
 
     fn board(&mut self, old: &State, st: &State, me: usize) {
-        for c in 0..CELLS {
-            let (x, y) = (c as i32 % W, c as i32 / W);
+        for c in 0..st.tiles.len().min(old.tiles.len()) {
+            let layer = Layer::of(c);
+            if !heard(st, me, layer) {
+                continue;
+            }
+            let (x, y) = ((c % CELLS) as i32 % W, (c % CELLS) as i32 / W);
             let pan = side(center(x));
             if old.tiles[c] == Tile::Crate && st.tiles[c] == Tile::Floor {
                 self.say(st, Sound::Crate, c as u32, 0.8, pan);
@@ -234,7 +238,7 @@ impl Ears {
             // The middle of a blast, of a bomb or of the plane's: a cell that
             // one lit before may only have been crossed by another.
             let middle = |s: &State| s.flames[c] > 0 && s.flame_shape[c] & FLAME_CENTER != 0;
-            if middle(st) && st.flames[c] > old.flames[c] && (!middle(old) || old.bomb_at(x, y).is_some()) {
+            if middle(st) && st.flames[c] > old.flames[c] && (!middle(old) || old.bomb_on(layer, x, y).is_some()) {
                 self.say(st, Sound::Blast, c as u32, 1.0, pan);
             }
             if let (Some(item), None) = (old.items[c], st.items[c])
@@ -242,7 +246,7 @@ impl Ears {
             {
                 let near = |i: &usize| {
                     let p = &st.players[*i];
-                    p.alive && (p.x - center(x)).abs() < TILE && (p.y - center(y)).abs() < TILE
+                    p.alive && p.layer == layer && (p.x - center(x)).abs() < TILE && (p.y - center(y)).abs() < TILE
                 };
                 let far = |i: &usize| (st.players[*i].x - center(x)).abs() + (st.players[*i].y - center(y)).abs();
                 if let Some(i) = (0..st.players.len()).filter(near).min_by_key(far) {
@@ -256,10 +260,10 @@ impl Ears {
     }
 
     fn bombs(&mut self, old: &State, st: &State, me: usize) {
-        for b in &st.bombs {
+        for b in st.bombs.iter().filter(|b| heard(st, me, b.layer)) {
             let gain = if b.owner as usize == me { 1.0 } else { OTHERS };
             let pan = side(center(b.tx as i32));
-            let spot = b.owner as u32 * CELLS as u32 + idx(b.tx as i32, b.ty as i32) as u32;
+            let spot = b.owner as u32 * (bb_sim::LAYERS * CELLS) as u32 + lidx(b.layer, b.tx as i32, b.ty as i32) as u32;
             // The server may number bombs otherwise than we did: one of the
             // same owner on the same cell is the same bomb.
             let same = |o: &&Bomb| o.owner == b.owner && (o.id == b.id || (o.tx, o.ty) == (b.tx, b.ty));
@@ -283,6 +287,9 @@ impl Ears {
     fn players(&mut self, old: &State, st: &State, me: usize, confirm: u32) {
         for (i, (o, p)) in old.players.iter().zip(&st.players).enumerate() {
             let mine = i == me;
+            if !mine && !heard(st, me, p.layer) {
+                continue;
+            }
             let (gain, key, pan) = (if mine { 1.0 } else { OTHERS }, i as u32, side(p.x));
             if o.alive && !p.alive {
                 self.hold(Sound::Out, i, st.tick + confirm, if mine { 1.0 } else { 0.8 }, pan);
@@ -375,6 +382,12 @@ fn doings(o: &Monster, m: &Monster) -> Vec<Sound> {
 }
 
 /// Where something at `x`, in world units, is heard: never all on one side.
+/// Whether player `me` hears what happens on `layer`: the tunnels only from
+/// inside them.
+fn heard(st: &State, me: usize, layer: Layer) -> bool {
+    layer != Layer::Under || st.players.get(me).is_some_and(|p| p.layer == Layer::Under)
+}
+
 fn side(x: i32) -> f64 {
     (x as f64 / (W * TILE) as f64 * 2.0 - 1.0).clamp(-1.0, 1.0) * 0.6
 }
@@ -420,6 +433,32 @@ mod tests {
 
     fn names(plays: &[Play]) -> Vec<&'static str> {
         plays.iter().map(|p| p.sound.name()).collect()
+    }
+
+    /// What breaks in the tunnels is heard only from inside them; upstairs
+    /// is heard from anywhere.
+    #[test]
+    fn the_tunnels_are_heard_only_from_inside() {
+        use bb_sim::{Layer, lidx};
+        let mut st = started(Mode::Battle, 2);
+        let (under, upper) = (lidx(Layer::Under, 4, 7), lidx(Layer::Upper, 9, 6));
+        st.tiles[under] = Tile::Crate;
+        st.tiles[upper] = Tile::Crate;
+        let heard = |st: &State, me_layer: Layer| {
+            let mut st = st.clone();
+            st.players[0].layer = me_layer;
+            let mut ears = Ears::default();
+            ears.listen(&st, 0, 0);
+            let mut broken = st.clone();
+            broken.tick += 1;
+            broken.tiles[under] = Tile::Floor;
+            broken.tiles[upper] = Tile::Floor;
+            // as they come out, before those of one tick are merged
+            ears.listen(&broken, 0, 0);
+            ears.out.iter().filter(|p| p.sound == Sound::Crate).count()
+        };
+        assert_eq!(heard(&st, Layer::Ground), 1, "upstairs only");
+        assert_eq!(heard(&st, Layer::Under), 2, "both, from the tunnels");
     }
 
     /// Bots play whole rounds; what is heard is what happened.

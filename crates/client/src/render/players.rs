@@ -312,12 +312,13 @@ pub(super) fn ghost_out(v: &View, fx: &Fx, i: usize) -> f64 {
 
 /// The dead, flying over everything on the board: faint, our own less so.
 pub(super) fn draw_ghosts(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx) {
-    let mut dead: Vec<usize> = (0..v.st.players.len()).filter(|&i| !v.st.players[i].alive).collect();
+    let mut dead: Vec<usize> = (0..v.st.players.len()).filter(|&i| !v.st.players[i].alive && seen(v, v.st.players[i].layer)).collect();
     dead.sort_by_key(|&i| (v.me == Some(i), v.st.players[i].y));
     for i in dead {
         let p = &v.st.players[i];
         let (gx, gy) = player_grid(v, i);
         let (x, y) = feet(gx, gy);
+        let y = y - height(p.layer);
         let pose = Pose {
             back: p.facing == Dir::Up,
             side: matches!(p.facing, Dir::Left | Dir::Right),
@@ -342,7 +343,7 @@ pub(super) fn draw_labels(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, tea
     let st = v.st;
     let h = LABEL_SIZE + 9.0;
     let step = h + 3.0;
-    let mut order: Vec<usize> = (0..st.players.len()).collect();
+    let mut order: Vec<usize> = (0..st.players.len()).filter(|&i| seen(v, st.players[i].layer)).collect();
     // heroes further forward keep their place, the ones behind them move
     order.sort_by(|&a, &b| {
         let (pa, pb) = (&st.players[a], &st.players[b]);
@@ -353,6 +354,7 @@ pub(super) fn draw_labels(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, tea
         let p = &st.players[i];
         let (gx, gy) = player_grid(v, i);
         let (cx, fy) = feet(gx, gy);
+        let fy = fy - height(p.layer);
         let lift = if !p.alive { -10.0 } else if p.trapped > 0 || cursed(p) { -26.0 } else { 0.0 };
         // under the hero when there is no room above it
         let above = fy - 70.0 + lift;

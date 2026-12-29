@@ -10,7 +10,11 @@ pub(super) struct Death {
     pub(super) gx: f64,
     pub(super) gy: f64,
     pub(super) start: f64,
+    pub(super) layer: Level,
 }
+
+/// A jump: from where, to where, when, and on which layer.
+pub(super) type Jump = ((f64, f64), (f64, f64), f64, Level);
 
 /// Animations the simulation has no state for (a crate breaking, a hero
 /// fading out), started by comparing each frame's state with the last.
@@ -21,6 +25,7 @@ pub struct Fx {
     pub(super) items: Vec<Option<Item>>,
     pub(super) alive: Vec<bool>,
     pub(super) bombs: Vec<u32>,
+    /// Crates breaking: their cell (`lidx`) and when.
     pub(super) breaks: Vec<(usize, f64)>,
     pub(super) deaths: Vec<Death>,
     pub(super) placed: Vec<f64>,
@@ -29,11 +34,12 @@ pub struct Fx {
     pub(super) thrown: Vec<f64>,
     /// Where each player stood and how many jumps it had, last frame.
     pub(super) stood: Vec<(f64, f64, u8)>,
-    /// Jumps lately made: from where, to where, and when.
-    pub(super) blinks: Vec<((f64, f64), (f64, f64), f64)>,
+    /// Jumps lately made: from where, to where, when, and on which layer.
+    pub(super) blinks: Vec<Jump>,
     /// Bombs last frame: id, rolling, in the air.
     pub(super) moves: Vec<(u32, bool, bool)>,
-    pub(super) sparkles: Vec<(f64, f64, f64)>,
+    /// Items picked up: where, when, and on which layer.
+    pub(super) sparkles: Vec<(f64, f64, f64, Level)>,
     /// Bombs the boss threw and when they appeared.
     pub(super) drops: Vec<(u32, f64)>,
 }
@@ -51,25 +57,25 @@ impl Fx {
             self.kicked = vec![f64::MIN; st.players.len()];
             self.thrown = vec![f64::MIN; st.players.len()];
         } else {
-            for c in 0..CELLS {
+            for c in 0..st.tiles.len() {
                 if self.tiles[c] == Tile::Crate && st.tiles[c] == Tile::Floor {
                     self.breaks.push((c, now));
                 }
                 if self.items[c].is_some() && st.items[c].is_none() && st.flames[c] == 0 {
-                    let (gx, gy) = cell_center(c);
-                    self.sparkles.push((gx, gy, now));
+                    let (gx, gy) = cell_center(c % CELLS);
+                    self.sparkles.push((gx, gy, now, Level::of(c)));
                 }
             }
             for (p, &(gx, gy, had)) in st.players.iter().zip(&self.stood) {
                 let to = (units_to_tiles(p.x), units_to_tiles(p.y));
                 if p.alive && p.blinks < had && (to.0 - gx).abs() + (to.1 - gy).abs() > 1.0 {
-                    self.blinks.push(((gx, gy), to, now));
+                    self.blinks.push(((gx, gy), to, now, p.layer));
                 }
             }
             for (i, p) in st.players.iter().enumerate() {
                 if self.alive[i] && !p.alive {
                     let (gx, gy) = (units_to_tiles(p.x), units_to_tiles(p.y));
-                    self.deaths.push(Death { player: i, hero: p.hero as usize, gx, gy, start: now });
+                    self.deaths.push(Death { player: i, hero: p.hero as usize, gx, gy, start: now, layer: p.layer });
                 }
             }
             for b in &st.bombs {

@@ -493,7 +493,7 @@ impl App {
         let players: Vec<_> = st
             .players
             .iter()
-            .map(|p| serde_json::json!({ "x": p.x, "y": p.y, "alive": p.alive, "trapped": p.trapped, "team": p.team, "skin": p.skin }))
+            .map(|p| serde_json::json!({ "x": p.x, "y": p.y, "layer": format!("{:?}", p.layer), "alive": p.alive, "trapped": p.trapped, "team": p.team, "skin": p.skin }))
             .collect();
         serde_json::json!({
             "mode": mode,
@@ -567,6 +567,30 @@ pub fn blast_preview(canvas: &HtmlCanvasElement, map: u8, style: usize, scale: f
             }
             if by + k < bb_sim::H {
                 burn(bx, by + k, FLAME_V);
+            }
+        }
+    }
+    // and one on the upper floor, where the map has one: its rays stop at
+    // walls and at the edge of the floor
+    if st.levels & bb_sim::Layer::Upper.bit() != 0 {
+        let (bx, by, r) = (11i32, 6i32, 3i32);
+        let mut burn = |x: i32, y: i32, shape: u8| -> bool {
+            let c = bb_sim::lidx(bb_sim::Layer::Upper, x, y);
+            if !bb_sim::in_bounds(x, y) || matches!(st.tiles[c], Tile::Wall | Tile::Void) {
+                return false;
+            }
+            st.tiles[c] = Tile::Floor;
+            st.items[c] = None;
+            st.flames[c] = FLAME_TICKS.saturating_sub(age).max(1);
+            st.flame_shape[c] |= shape;
+            true
+        };
+        burn(bx, by, FLAME_CENTER);
+        for (dx, dy, shape) in [(1, 0, FLAME_H), (-1, 0, FLAME_H), (0, 1, FLAME_V), (0, -1, FLAME_V)] {
+            for k in 1..=r {
+                if !burn(bx + dx * k, by + dy * k, shape) {
+                    break;
+                }
             }
         }
     }

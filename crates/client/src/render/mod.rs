@@ -18,8 +18,9 @@ use bb_sim::airdrop::GIFT_WARN;
 use bb_sim::raid::{Path, RAID_FALL, RAID_WARN};
 use bb_sim::{
     Act, BOSS_OWNER, CELLS, COUNTDOWN_TICKS, Dir, FLAME_CENTER, FLAME_H, FLAME_TICKS, FLAME_V, H, Item, Kind, Monster, Phase, Player,
-    Raid, State, THROW_TICKS, TICK_HZ, TILE, TRAP_TICKS, Tile, W,
+    Raid, State, THROW_TICKS, TICK_HZ, TILE, TRAP_TICKS, Tile, W, in_bounds, idx,
 };
+use bb_sim::Layer as Level;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement};
@@ -47,6 +48,7 @@ mod boss;
 mod players;
 mod hud;
 mod sheets;
+mod layers;
 
 pub(crate) use fx::*;
 pub(crate) use themes::*;
@@ -58,6 +60,7 @@ use boss::*;
 use players::*;
 use hud::*;
 pub(crate) use sheets::*;
+use layers::*;
 
 
 /// Size of a floor tile.
@@ -151,6 +154,37 @@ impl Layer {
     }
 }
 
+impl Layer {
+    /// As `paint` at scale 1, a column of cells at a time, each at its own
+    /// alpha (`alphas`, one a column of the board); none at 0.
+    fn paint_cols(&self, ctx: &CanvasRenderingContext2d, y: f64, zoom: f64, alphas: &[f64]) {
+        let (w, h) = (self.canvas.width() as f64, self.canvas.height() as f64);
+        // whole pixels, the same for both runs a boundary is between
+        let edge = |x: i32| match x {
+            0 => 0.0,
+            W => w,
+            _ => (pos(x as f64, 0.0).0 * zoom).floor().min(w),
+        };
+        ctx.save();
+        let _ = ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+        heroes::smooth(ctx, "low");
+        let mut x = 0;
+        while x < W {
+            let alpha = alphas[x as usize];
+            let from = x;
+            while x < W && alphas[x as usize] == alpha {
+                x += 1;
+            }
+            let (a, b) = (edge(from), edge(x));
+            if b > a && alpha > 0.0 {
+                ctx.set_global_alpha(alpha);
+                let _ = ctx.draw_image_with_html_canvas_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(&self.canvas, a, 0.0, b - a, h, a, y, b - a, h);
+            }
+        }
+        ctx.restore();
+    }
+}
+
 fn canvas_size(ctx: &CanvasRenderingContext2d) -> (u32, u32) {
     ctx.canvas().map_or((0, 0), |c| (c.width(), c.height()))
 }
@@ -161,6 +195,13 @@ type RowTiles = [Tile; W as usize];
 /// What the picture of a row depends on: theme, whether its art has loaded,
 /// canvas width and tiles.
 type RowKey = (usize, bool, u32, RowTiles);
+
+/// What the floor's picture depends on: theme, pixel size, the ground's tiles
+/// and the cells an upper floor covers.
+type FloorKey = (usize, u32, u32, Vec<Tile>, Option<Vec<bool>>);
+
+/// A picture kept, and what it was drawn from.
+type Cached<K> = (Layer, Option<K>);
 
 /// How far a row's picture reaches above and below its cells: the height of
 /// a wall and the moss hanging over it.
@@ -179,31 +220,40 @@ pub struct Layers {
     ground_key: Option<(usize, bool, u32, u32)>,
     /// The ground with the shadows of the walls and crates on it.
     floor: Layer,
-    /// Theme, pixel size and tiles, as last drawn.
-    floor_key: Option<(usize, u32, u32, Vec<Tile>)>,
-    /// The walls and crates of each row: whoever walks between two rows is
-    /// drawn between their pictures.
-    rows: Vec<(Layer, Option<RowKey>)>,
+    /// Theme, pixel size, tiles and the cells the upper floor covers, as
+    /// last drawn.
+    floor_key: Option<FloorKey>,
+    /// The walls and crates of each row of each layer (`Level::slot` × H):
+    /// whoever walks between two rows is drawn between their pictures. The
+    /// ground's are made at once, the other layers' when first needed.
+    rows: Vec<Option<Cached<RowKey>>>,
+    /// The layer being drawn: what rows are of, and how high (`height`).
+    pub(super) at: Level,
+    /// The upper floor's rows of boards, made when first needed.
+    decks: Vec<Option<Cached<(u32, DeckKey)>>>,
     /// Scratch space for the glow of a blast, drawn anew every frame.
     glow: Layer,
 }
 
 impl Layers {
     pub fn new(doc: &web_sys::Document) -> Option<Layers> {
-        let rows = (0..H).map(|_| Some((Layer::new(doc)?, None))).collect::<Option<_>>()?;
+        let mut rows = (0..H).map(|_| Layer::new(doc).map(|l| Some((l, None)))).collect::<Option<Vec<_>>>()?;
+        rows.resize_with(bb_sim::LAYERS * H as usize, || None);
         Some(Layers {
             ground: Layer::new(doc)?,
             ground_key: None,
             floor: Layer::new(doc)?,
             floor_key: None,
             rows,
+            at: Level::Ground,
+            decks: (0..H).map(|_| None).collect(),
             glow: Layer::new(doc)?,
         })
     }
 
     /// Lays the backdrop, the board and the shadows of its blocks onto `ctx`,
     /// redrawing only what changed.
-    fn paint_floor(&mut self, ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile], zoom: f64) {
+    fn paint_floor(&mut self, ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile], deck: Option<&[bool]>, zoom: f64) {
         let (w, h) = canvas_size(ctx);
         let key = (kind, art(kind).is_some(), w, h);
         let bare = self.ground.wiped.take() || self.ground_key != Some(key);
@@ -212,13 +262,13 @@ impl Layers {
             draw_ground(&self.ground.ctx, kind, zoom);
             self.ground_key = Some(key);
         }
-        let drawn = self.floor_key.as_ref().is_some_and(|(k, fw, fh, t)| (*k, *fw, *fh) == (kind, w, h) && t == tiles);
+        let drawn = self.floor_key.as_ref().is_some_and(|(k, fw, fh, t, d)| (*k, *fw, *fh) == (kind, w, h) && t == tiles && d.as_deref() == deck);
         if self.floor.wiped.take() || bare || !drawn {
             self.floor.reset(w, h);
             self.ground.paint(&self.floor.ctx, 0.0, 1.0);
             begin(&self.floor.ctx, zoom);
-            draw_on_floor(&self.floor.ctx, kind, tiles);
-            self.floor_key = Some((kind, w, h, tiles.to_vec()));
+            draw_on_floor(&self.floor.ctx, kind, tiles, deck);
+            self.floor_key = Some((kind, w, h, tiles.to_vec(), deck.map(<[bool]>::to_vec)));
         }
         self.floor.paint(ctx, 0.0, 1.0);
     }
@@ -230,13 +280,22 @@ impl Layers {
         glow.reset((w as f64 / GLOW_SCALE).ceil() as u32, (h as f64 / GLOW_SCALE).ceil() as u32);
         begin(&glow.ctx, zoom / GLOW_SCALE);
         draw(&glow.ctx);
-        glow.paint(ctx, 0.0, GLOW_SCALE);
+        glow.paint(ctx, -(height(self.at) * zoom).round(), GLOW_SCALE);
     }
 
-    /// Lays the walls and crates of row `ty` onto `ctx`, redrawing them only
-    /// when one of them or the canvas size changed.
-    fn paint_row(&mut self, ctx: &CanvasRenderingContext2d, kind: usize, ty: i32, tiles: &RowTiles, zoom: f64) {
-        let (layer, drawn) = &mut self.rows[ty as usize];
+    /// Lays the walls and crates of row `ty` of the layer `at` onto `ctx`,
+    /// lifted to its height, redrawing them only when one of them or the
+    /// canvas size changed; with `cols`, a column of cells at a time, each at
+    /// its alpha.
+    fn paint_row(&mut self, ctx: &CanvasRenderingContext2d, kind: usize, ty: i32, tiles: &RowTiles, zoom: f64, cols: Option<&[f64]>) {
+        let slot = self.at.slot() * H as usize + ty as usize;
+        if self.rows[slot].is_none() {
+            self.rows[slot] = web_sys::window().and_then(|w| w.document()).and_then(|d| Layer::new(&d)).map(|l| (l, None));
+        }
+        let lift = (height(self.at) * zoom).round();
+        let Some((layer, drawn)) = &mut self.rows[slot] else {
+            return draw_row(ctx, kind, ty, tiles);
+        };
         let (w, _) = canvas_size(ctx);
         // whole pixels, so the picture lands exactly where it was drawn
         let top = ((OY + ty as f64 * T - ROW_ABOVE) * zoom).floor();
@@ -248,7 +307,36 @@ impl Layers {
             draw_row(&layer.ctx, kind, ty, tiles);
             *drawn = Some(key);
         }
-        layer.paint(ctx, top, 1.0);
+        match cols {
+            Some(a) => layer.paint_cols(ctx, top - lift, zoom, a),
+            None => layer.paint(ctx, top - lift, 1.0),
+        }
+    }
+
+    /// Lays row `ty` of the upper floor's boards onto `ctx`, drawn again only
+    /// when the floor round it or the canvas width changed, see-through over
+    /// the heroes on the ground (`Deck::alphas`).
+    fn paint_deck(&mut self, ctx: &CanvasRenderingContext2d, deck: &Deck, ty: i32, zoom: f64) {
+        let slot = ty as usize;
+        if self.decks[slot].is_none() {
+            self.decks[slot] = web_sys::window().and_then(|w| w.document()).and_then(|d| Layer::new(&d)).map(|l| (l, None));
+        }
+        let Some((layer, drawn)) = &mut self.decks[slot] else {
+            return deck.draw_row(ctx, ty, Some(&deck.fade));
+        };
+        let (w, _) = canvas_size(ctx);
+        // its back edge's outline above, its fronts below
+        let pad = 4.0;
+        let top = ((OY + ty as f64 * T - UPPER_Z - pad) * zoom).floor();
+        let key = (w, deck.key(ty));
+        if layer.wiped.take() || *drawn != Some(key) {
+            layer.reset(w, ((T + UPPER_Z + 2.0 * pad) * zoom).ceil() as u32 + 1);
+            begin(&layer.ctx, zoom);
+            let _ = layer.ctx.set_transform(zoom, 0.0, 0.0, zoom, 0.0, -top);
+            deck.draw_row(&layer.ctx, ty, None);
+            *drawn = Some(key);
+        }
+        layer.paint_cols(ctx, top, zoom, &deck.alphas(ty));
     }
 }
 
@@ -339,6 +427,8 @@ fn begin(ctx: &CanvasRenderingContext2d, zoom: f64) {
 enum Obj {
     /// The walls and crates of a row.
     Row(i32),
+    /// A row of the upper floor's boards.
+    Deck(i32),
     Break(usize, f64),
     Item(usize),
     /// An ice spike on a cell, ticks since it came out.
@@ -358,17 +448,69 @@ fn feet(gx: f64, gy: f64) -> (f64, f64) {
 pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: &View, fx: &Fx, zoom: f64) {
     let st = v.st;
     let kind = theme_kind(st.theme);
-    let th = theme(kind);
     let teams = is_team_game(st);
     // the ground's cells: the other layers are drawn on their own
     let ground = &st.tiles[..CELLS];
-    floor(ctx, layers.as_deref_mut(), kind, ground, zoom);
+    let deck = Deck::of(v);
+    floor(ctx, layers.as_deref_mut(), kind, ground, deck.as_ref().map(|d| &d.open[..]), zoom);
     begin(ctx, zoom);
     if base(kind) == LAKE {
         let below_lanterns: Vec<usize> = lanterns(ground).into_iter().map(|c| c + W as usize).filter(|&c| c < CELLS && st.tiles[c] == Tile::Wall).collect();
         ambient::water(ctx, ground, art(kind), &below_lanterns, v.time, |ctx| mirror_players(ctx, v, fx));
     }
+    // a map of the ground only is drawn from its state as it is
+    let ground_st;
+    let ground_view;
+    let gv = if st.levels == Level::Ground.bit() {
+        v
+    } else {
+        ground_st = layer_view(st, Level::Ground);
+        ground_view = view_of(v, &ground_st);
+        &ground_view
+    };
+    draw_level(ctx, layers.as_deref_mut(), gv, fx, zoom, Level::Ground, deck.as_ref());
+    if let Some(d) = &deck {
+        draw_upper(ctx, layers.as_deref_mut(), v, fx, zoom, d);
+    }
+    draw_boss_moves(ctx, st, v.time);
+    draw_raid(ctx, st, v.time);
+    gifts::draw_over(ctx, st, v.time);
+    draw_ghosts(ctx, v, fx);
+    draw_sparks(ctx, v, fx, Level::Ground);
+    match base(kind) {
+        LAKE => ambient::fireflies(ctx, v.time),
+        CHRISTMAS => ambient::snowfall(ctx, v.time),
+        _ => {}
+    }
+    draw_sky(ctx, v);
+    draw_under(ctx, layers, v, fx, zoom);
+    // the HUD goes over bubbles and ghosts that rise past the top row
+    draw_hud(ctx, v, teams);
+    draw_boss_status(ctx, v);
+    if let Some(r) = st.raid.filter(|r| r.t < RAID_WARN) {
+        draw_raid_warning(ctx, st, r, v.time);
+    }
+    if let Some(a) = st.airdrop.as_ref().filter(|a| a.t < GIFT_WARN) {
+        draw_gift_warning(ctx, st, a.path, v.time);
+    }
+    draw_labels(ctx, v, fx, teams);
+    draw_overlay(ctx, v, teams);
+}
 
+/// One layer of the world, from `v`, which shows that layer's cells where
+/// the ground's are (`layer_view`): the shadows on its floor and the beams of
+/// its blasts, then everything standing on it from the back row forward, then
+/// what stands over all of that. Only the heroes on `level` are drawn. On the
+/// ground the rows of the upper floor (`deck`) go between the ground's, which
+/// they cover, and what stands over everything is kept off them; upstairs its
+/// walls and crates are see-through where a hero stands under them.
+fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: &View, fx: &Fx, zoom: f64, level: Level, deck: Option<&Deck>) {
+    let st = v.st;
+    let kind = theme_kind(st.theme);
+    let th = theme(kind);
+    let teams = is_team_game(st);
+    let tiles = &st.tiles[..CELLS];
+    let on = |p: &Player| p.alive && p.layer == level;
     for b in &st.bombs {
         let (gx, gy, z) = bomb_spot(b);
         let (x, y) = pos(gx, gy);
@@ -383,7 +525,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
         }
     }
     for (i, p) in st.players.iter().enumerate() {
-        if p.alive {
+        if on(p) {
             let (gx, gy) = player_grid(v, i);
             let (x, y) = feet(gx, gy);
             shadow(ctx, x, y, 12.0, 5.5);
@@ -402,7 +544,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
         }
     }
     for (i, p) in st.players.iter().enumerate() {
-        if p.alive {
+        if on(p) {
             let (gx, gy) = player_grid(v, i);
             let (x, y) = feet(gx, gy);
             oval(ctx, x, y, 15.0, 7.0, 0.0);
@@ -412,31 +554,42 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
         }
     }
     let over = draw_flame_floor(ctx, layers.as_deref(), st, v.time, zoom, false);
-    draw_warnings(ctx, st, v.time);
-    gifts::draw_floor(ctx, st, v.time);
-    draw_homecomings(ctx, v);
+    if level == Level::Ground {
+        draw_warnings(ctx, st, v.time);
+        gifts::draw_floor(ctx, st, v.time);
+        draw_homecomings(ctx, v);
+    }
 
     // everything standing up, from the back row forward
     let mut objs: Vec<(f64, u8, Obj)> = Vec::new();
     for ty in 0..H {
         objs.push((ty as f64 + 0.5, 0, Obj::Row(ty)));
     }
+    let boards = deck.filter(|_| level == Level::Ground);
+    if let Some(d) = boards {
+        // in front of all that stands in the row under it
+        for ty in d.rows() {
+            objs.push((ty as f64 + 1.0, 0, Obj::Deck(ty)));
+        }
+    }
     for (c, item) in st.items[..CELLS].iter().enumerate() {
         if item.is_some() {
             objs.push((cell_center(c).1, 1, Obj::Item(c)));
         }
     }
-    for &(c, t) in &fx.breaks {
-        objs.push((cell_center(c).1, 0, Obj::Break(c, t)));
+    for &(c, t) in fx.breaks.iter().filter(|b| Level::of(b.0) == level) {
+        objs.push((cell_center(c % CELLS).1, 0, Obj::Break(c % CELLS, t)));
     }
     for (k, b) in st.bombs.iter().enumerate() {
         objs.push((bomb_spot(b).1, 2, Obj::Bomb(k)));
     }
     for (k, d) in fx.deaths.iter().enumerate() {
-        objs.push((d.gy, 4, Obj::Death(k)));
+        if d.layer == level {
+            objs.push((d.gy, 4, Obj::Death(k)));
+        }
     }
     for (i, p) in st.players.iter().enumerate() {
-        if p.alive {
+        if on(p) {
             objs.push((player_grid(v, i).1, 5, Obj::Player(i)));
         }
     }
@@ -453,7 +606,15 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     objs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     for &(_, _, obj) in &objs {
         match obj {
-            Obj::Row(ty) => lay_row(ctx, layers.as_deref_mut(), kind, ty, ground, zoom),
+            Obj::Row(ty) => {
+                let cols = deck.map(|d| if level == Level::Ground { d.over_ground(ty) } else { d.over_blocks(ty, tiles) });
+                lay_row(ctx, layers.as_deref_mut(), kind, ty, tiles, zoom, cols.as_ref().map(|c| &c[..]));
+            }
+            Obj::Deck(ty) => match (boards, layers.as_deref_mut()) {
+                (Some(d), Some(l)) => l.paint_deck(ctx, d, ty, zoom),
+                (Some(d), None) => d.draw_row(ctx, ty, Some(&d.fade)),
+                _ => {}
+            },
             Obj::Break(c, t) => draw_break(ctx, th, kind, c, ((v.time - t) / BREAK_MS).clamp(0.0, 1.0)),
             Obj::Item(c) => {
                 if let Some(item) = st.items[c] {
@@ -502,20 +663,30 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
             }
         }
     }
+    // kept off the upper floor, when there is something to keep off it
+    let burning_walls = st.flames[..CELLS].iter().zip(tiles).any(|(&f, &t)| f > 0 && t == Tile::Wall);
+    let clip = boards.filter(|_| burning_walls || !over.cuts.is_empty() || !over.drills.is_empty() || !over.bursts.is_empty());
+    if let Some(d) = clip {
+        ctx.save();
+        d.clip_off(ctx);
+    }
     draw_flame_floor(ctx, layers.as_deref(), st, v.time, zoom, true);
     // blades fall from above and drills fly: over the rows behind them too
     let style = &BLAST_STYLES[BLAST_STYLE.with(Cell::get)];
     draw_slashes(ctx, &over.cuts, style);
     draw_drills(ctx, &over.drills, style);
     bursts::draw_over(ctx, &over.bursts);
-    draw_boss_moves(ctx, st, v.time);
-    draw_raid(ctx, st, v.time);
-    gifts::draw_over(ctx, st, v.time);
-    draw_ghosts(ctx, v, fx);
-    for b in &fx.blinks {
+    if clip.is_some() {
+        ctx.restore();
+    }
+}
+
+/// The jumps made and the items picked up on `level`.
+fn draw_sparks(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, level: Level) {
+    for b in fx.blinks.iter().filter(|b| b.3 == level) {
         draw_blink(ctx, b.0, b.1, (v.time - b.2) / BLINK_MS);
     }
-    for s in &fx.sparkles {
+    for s in fx.sparkles.iter().filter(|s| s.3 == level) {
         let t = (v.time - s.2) / SPARKLE_MS;
         let (x, y) = pos3(s.0, s.1, 6.0);
         let r = 6.0 + t * 18.0;
@@ -526,22 +697,6 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
         }
         ctx.set_global_alpha(1.0);
     }
-    match base(kind) {
-        LAKE => ambient::fireflies(ctx, v.time),
-        CHRISTMAS => ambient::snowfall(ctx, v.time),
-        _ => {}
-    }
-    // the HUD goes over bubbles and ghosts that rise past the top row
-    draw_hud(ctx, v, teams);
-    draw_boss_status(ctx, v);
-    if let Some(r) = st.raid.filter(|r| r.t < RAID_WARN) {
-        draw_raid_warning(ctx, st, r, v.time);
-    }
-    if let Some(a) = st.airdrop.as_ref().filter(|a| a.t < GIFT_WARN) {
-        draw_gift_warning(ctx, st, a.path, v.time);
-    }
-    draw_labels(ctx, v, fx, teams);
-    draw_overlay(ctx, v, teams);
 }
 
 /// Where a monster's feet are on screen: the boss stands along the front
