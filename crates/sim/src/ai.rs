@@ -260,10 +260,16 @@ fn search(st: &State, me: usize, enter: impl Fn(usize, u32) -> bool) -> Search {
         for d in Dir::ALL {
             let (dx, dy) = d.delta();
             let (nx, ny) = (x + dx, y + dy);
-            if !in_bounds(nx, ny) || st.solid_on(layer, nx, ny, me) {
+            if !in_bounds(nx, ny) {
                 continue;
             }
-            let n = lidx(led_to(st.tile_at(layer, nx, ny), layer), nx, ny);
+            // off stairs or a hole, a step may go onto either layer they join
+            let here = st.tile_at(layer, x, y);
+            let other = if matches!(here, Tile::Stairs | Tile::Hole) { led_to(here, layer) } else { layer };
+            if st.solid_on(layer, nx, ny, me) && st.solid_on(other, nx, ny, me) {
+                continue;
+            }
+            let n = lidx(st.step_layer(layer, (x, y), (nx, ny)), nx, ny);
             if s.dist[n] != u32::MAX || !enter(n, (s.dist[c] + 1) * tpt) {
                 continue;
             }
@@ -442,6 +448,7 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
 
     let can_bomb = brain.bomb_cooldown == 0
         && !p.input.bomb
+        && st.tile_at(p.layer, tx, ty) == Tile::Floor
         && st.bomb_on(p.layer, tx, ty).is_none()
         && st.active_bombs(me) < p.bombs as usize;
     if can_bomb && bomb_value(st, me, here, &bomb_cells, &enemies) > 0 && brain.rand() % 100 < 85 {
@@ -481,7 +488,8 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
                 v += 4;
             }
         }
-        if can_bomb {
+        // bombs go on plain floor only
+        if can_bomb && st.tiles[c] == Tile::Floor {
             v += bomb_value(st, me, c, &bomb_cells, &enemies);
         }
         if v == 0 {
@@ -547,7 +555,9 @@ fn random_step(st: &State, me: usize, brain: &mut Brain, danger: Option<&[u16]>)
         .filter(|d| {
             let (dx, dy) = d.delta();
             let (x, y) = (tx + dx, ty + dy);
-            !st.solid_for(x, y, me) && danger.is_none_or(|dm| dm[lidx(layer, x, y)] == SAFE && st.items[lidx(layer, x, y)] != Some(Item::Skull))
+            // past stairs or a hole is the other layer
+            let c = || lidx(st.step_layer(layer, (tx, ty), (x, y)), x, y);
+            !st.solid_for(x, y, me) && danger.is_none_or(|dm| dm[c()] == SAFE && st.items[c()] != Some(Item::Skull))
         })
         .collect();
     if open.is_empty() {

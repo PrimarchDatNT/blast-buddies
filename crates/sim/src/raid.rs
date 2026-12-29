@@ -146,7 +146,7 @@ fn burn(st: &mut State, x: i32, y: i32, shape: u8) {
     } else {
         st.items[c] = None;
     }
-    for b in st.bombs.iter_mut().filter(|b| (b.tx as i32, b.ty as i32) == (x, y)) {
+    for b in st.bombs.iter_mut().filter(|b| b.layer == crate::Layer::Ground && (b.tx as i32, b.ty as i32) == (x, y)) {
         b.fuse = b.fuse.min(1);
     }
 }

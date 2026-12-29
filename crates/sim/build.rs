@@ -117,12 +117,19 @@ fn map_def(slug: &str, text: &str) -> Result<String, String> {
             return Err(format!("{name} has {} rows, a layer has {H}", rows.len()));
         }
     }
-    // stairs lead between the ground and the upper floor, holes between the
-    // ground and the tunnels: at the same cell on both, with a way off each
-    let at_cell = |rows: &[&str], x: usize, y: usize| rows.get(y).and_then(|r| r.chars().nth(x));
-    for (way, other, open) in [('H', &upper, " .12345678mBHO=_"), ('O', &under, " .12345678mBHO=_")] {
-        for y in 0..H {
-            for x in 0..W {
+    // Stairs lead between the ground and the upper floor, holes between the
+    // ground and the tunnels: at the same cell on both. Each layer has its
+    // own sides of it, so that stepping back off goes back to where one came
+    // from, and on each a way off that is never a crate, so that whoever
+    // comes through is never boxed in. No two are side by side.
+    let at_cell = |rows: &[&str], x: i32, y: i32| {
+        if x < 0 || y < 0 { None } else { rows.get(y as usize).and_then(|r| r.chars().nth(x as usize)) }
+    };
+    // what is never a crate, and what is never open, on each layer
+    let ground_free = " 12345678mB";
+    for (way, other, other_free, other_shut) in [('H', &upper, "=", " #"), ('O', &under, "_", "#")] {
+        for y in 0..H as i32 {
+            for x in 0..W as i32 {
                 let here = at_cell(&rows, x, y) == Some(way);
                 let there = at_cell(other, x, y) == Some(way);
                 if here != there {
@@ -131,13 +138,20 @@ fn map_def(slug: &str, text: &str) -> Result<String, String> {
                 if !here {
                     continue;
                 }
-                for side in [&rows, other] {
-                    let off = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy): &(i32, i32)| {
-                        let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-                        nx >= 0 && ny >= 0 && at_cell(side, nx as usize, ny as usize).is_some_and(|c| open.contains(c))
-                    });
-                    if !off {
-                        return Err(format!("{way} at ({x}, {y}) leads nowhere"));
+                let sides = [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(dx, dy)| (x + dx, y + dy));
+                for (side, free) in [(&rows, ground_free), (other, other_free)] {
+                    if !sides.iter().any(|&(nx, ny)| at_cell(side, nx, ny).is_some_and(|c| free.contains(c))) {
+                        return Err(format!("{way} at ({x}, {y}) has no way off that is never a crate"));
+                    }
+                }
+                for &(nx, ny) in &sides {
+                    if at_cell(&rows, nx, ny).is_some_and(|c| "HO".contains(c)) {
+                        return Err(format!("{way} at ({x}, {y}) is next to another way between layers"));
+                    }
+                    let open_below = at_cell(&rows, nx, ny).is_some_and(|c| c != '#');
+                    let open_above = at_cell(other, nx, ny).is_some_and(|c| !other_shut.contains(c));
+                    if open_below && open_above {
+                        return Err(format!("{way} at ({x}, {y}) is open to ({nx}, {ny}) on both layers: each needs its own side"));
                     }
                 }
             }

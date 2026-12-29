@@ -165,8 +165,8 @@ mod tests {
     /// it on each.
     #[test]
     fn every_stair_and_hole_leads_somewhere() {
-        for m in MAPS.iter().filter(|m| m.levels != Layer::Ground.bit()) {
-            let b = m.build(&mut 1);
+        for (m, seed) in MAPS.iter().filter(|m| m.levels != Layer::Ground.bit()).flat_map(|m| (1..=40u64).map(move |s| (m, s))) {
+            let b = m.build(&mut seed.clone());
             for c in 0..CELLS {
                 let (x, y) = ((c % W as usize) as i32, (c / W as usize) as i32);
                 for (t, other) in [(Tile::Stairs, &b.upper), (Tile::Hole, &b.under)] {
@@ -175,11 +175,18 @@ mod tests {
                     }
                     let other = other.as_ref().unwrap_or_else(|| panic!("{}: {t:?} with no layer to lead to", m.name));
                     assert_eq!(other[c], t, "{}: {t:?} at ({x}, {y}) on one layer only", m.name);
+                    // a crate is no way off: whoever came through would be boxed in
+                    let open = |side: &[Tile], x: i32, y: i32| in_bounds(x, y) && crate::walkable(side[idx(x, y)]);
+                    let shut = |side: &[Tile], x: i32, y: i32| !in_bounds(x, y) || matches!(side[idx(x, y)], Tile::Wall | Tile::Void);
+                    let sides = [(1, 0), (-1, 0), (0, 1), (0, -1)];
                     for side in [&b.tiles, other] {
-                        let off = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| {
-                            in_bounds(x + dx, y + dy) && side[idx(x + dx, y + dy)] != Tile::Wall && side[idx(x + dx, y + dy)] != Tile::Void
-                        });
-                        assert!(off, "{}: {t:?} at ({x}, {y}) leads nowhere", m.name);
+                        let off = sides.iter().any(|&(dx, dy)| open(side, x + dx, y + dy));
+                        assert!(off, "{} seed {seed}: {t:?} at ({x}, {y}) leads nowhere", m.name);
+                    }
+                    // each layer has its own side: stepping back off goes back
+                    for &(dx, dy) in &sides {
+                        let both = !shut(&b.tiles, x + dx, y + dy) && !shut(other, x + dx, y + dy);
+                        assert!(!both, "{}: {t:?} at ({x}, {y}) is open to ({}, {}) on both layers", m.name, x + dx, y + dy);
                     }
                 }
             }

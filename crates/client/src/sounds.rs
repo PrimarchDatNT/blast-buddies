@@ -381,13 +381,13 @@ fn doings(o: &Monster, m: &Monster) -> Vec<Sound> {
     out
 }
 
-/// Where something at `x`, in world units, is heard: never all on one side.
 /// Whether player `me` hears what happens on `layer`: the tunnels only from
 /// inside them.
 fn heard(st: &State, me: usize, layer: Layer) -> bool {
     layer != Layer::Under || st.players.get(me).is_some_and(|p| p.layer == Layer::Under)
 }
 
+/// Where something at `x`, in world units, is heard: never all on one side.
 fn side(x: i32) -> f64 {
     (x as f64 / (W * TILE) as f64 * 2.0 - 1.0).clamp(-1.0, 1.0) * 0.6
 }

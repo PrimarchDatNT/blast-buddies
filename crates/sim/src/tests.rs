@@ -1717,10 +1717,13 @@ fn a_hero_losing_a_life_upstairs_comes_back_on_the_ground() {
 #[test]
 fn raid_fire_spares_heroes_upstairs() {
     let mut st = layered_board(&[(5, 6, 0, Layer::Ground), (9, 6, 1, Layer::Upper)]);
+    // a bomb upstairs on the plane's row, next to the hero there
+    st.bombs.push(Bomb { fuse: 5000, range: 2, layer: Layer::Upper, ..bomb_at_rest(1, 1, 10, 6) });
     st.raid = Some(Raid { vertical: false, line: 6, back: false, t: 0 });
     hold(&mut st, 0, IDLE, Raid::lands(W - 1) as u32 + 2);
     assert!(st.players[0].trapped > 0 || !st.players[0].alive, "the raid burns the ground");
     assert!(st.players[1].alive && st.players[1].trapped == 0, "and not upstairs");
+    assert!(st.bombs.iter().any(|b| b.layer == Layer::Upper && b.fuse > 1000), "nor sets off the bombs there");
 }
 
 /// Monsters walk the ground and only touch heroes there.
@@ -1856,4 +1859,92 @@ fn bots_fight_on_the_four_layer_map() {
         }
     }
     assert!(matches!(st.phase, Phase::Over { .. }), "the round did not end");
+}
+
+/// Stairs whose foot is on one side and top on another (each layer its
+/// own side): stepping back off the way one came goes back down.
+#[test]
+fn stepping_back_off_the_stairs_comes_back_down() {
+    let mut st = layered_board(&[(6, 8, 0, Layer::Ground), (12, 12, 1, Layer::Ground)]);
+    let upper = |x: i32, y: i32| lidx(Layer::Upper, x, y);
+    for c in CELLS..2 * CELLS {
+        st.tiles[Layer::Upper.slot() * CELLS + c % CELLS] = Tile::Void;
+    }
+    st.tiles[idx(6, 6)] = Tile::Stairs;
+    st.tiles[upper(6, 6)] = Tile::Stairs;
+    // the foot below on the ground, the top above upstairs
+    for (x, y) in [(5, 6), (7, 6), (6, 5)] {
+        st.tiles[idx(x, y)] = Tile::Wall;
+    }
+    for (x, y) in [(6, 5), (6, 4)] {
+        st.tiles[upper(x, y)] = Tile::Floor;
+    }
+    while tile_of(st.players[0].y) > 6 {
+        hold(&mut st, 0, go(Dir::Up), 1);
+    }
+    assert_eq!(st.players[0].layer, Layer::Upper, "on the stairs");
+    let walk = |st: &mut State, d: Dir, to: i32| {
+        for _ in 0..90 {
+            if tile_of(st.players[0].y) == to {
+                break;
+            }
+            hold(st, 0, go(d), 1);
+        }
+        (tile_of(st.players[0].y), st.players[0].layer)
+    };
+    assert_eq!(walk(&mut st, Dir::Down, 7), (7, Layer::Ground), "back down at their foot");
+    assert_eq!(walk(&mut st, Dir::Up, 4), (4, Layer::Upper), "and up past their top");
+}
+
+/// Bombs lie on plain floor only: not on stairs or holes, where they would
+/// stand on one layer and be walked into from the other.
+#[test]
+fn bombs_go_only_on_the_floor() {
+    let mut st = layered_board(&[(4, 2, 0, Layer::Ground), (12, 12, 1, Layer::Ground)]);
+    st.tiles[idx(4, 2)] = Tile::Stairs;
+    st.tiles[lidx(Layer::Upper, 4, 2)] = Tile::Stairs;
+    st.tiles[idx(8, 2)] = Tile::Hole;
+    st.tiles[lidx(Layer::Under, 8, 2)] = Tile::Hole;
+    hold(&mut st, 0, Input { bomb: true, ..IDLE }, 1);
+    assert!(st.bombs.is_empty(), "none placed on the stairs");
+    // one kicked towards the hole stops before it
+    st.bombs.push(Bomb { slide: Some(Dir::Right), ..bomb_at_rest(1, 1, 6, 2) });
+    hold(&mut st, 0, IDLE, 30);
+    assert_eq!((st.bombs[0].tx, st.bombs[0].ty), (7, 2), "the kicked bomb stops short of the hole");
+    // one thrown over the hole lands beyond it
+    st.bombs.clear();
+    st.players[0].glove = true;
+    st.players[0].facing = Dir::Right;
+    st.bombs.push(bomb_at_rest(2, 0, 5, 2));
+    (st.players[0].x, st.players[0].y) = (center(5), center(2));
+    let mut b = st.clone();
+    b.bombs[0].tx = 5;
+    hold(&mut st, 0, Input { bomb: true, ..IDLE }, 1);
+    assert!(st.bombs[0].fly > 0, "thrown");
+    assert_ne!((st.bombs[0].tx, st.bombs[0].ty), (8, 2), "not onto the hole");
+}
+
+/// A bot in the tunnels does not climb out of a hole into a blast on the
+/// ground: what lies past stairs and holes is the other layer.
+#[test]
+fn a_bot_does_not_climb_out_into_a_blast() {
+    for seed in 0..12 {
+        let mut st = layered_board(&[(4, 4, 0, Layer::Under), (20, 12, 1, Layer::Ground)]);
+        for c in 0..CELLS {
+            st.tiles[Layer::Under.slot() * CELLS + c] = Tile::Wall;
+        }
+        st.tiles[idx(4, 2)] = Tile::Hole;
+        for (x, y) in [(4, 2), (4, 3), (4, 4), (4, 5)] {
+            st.tiles[lidx(Layer::Under, x, y)] = if y == 2 { Tile::Hole } else { Tile::Floor };
+        }
+        // a bomb on the ground whose blast covers the hole's top
+        st.bombs.push(Bomb { fuse: 90, range: 2, ..bomb_at_rest(1, 1, 6, 2) });
+        let mut brain = ai::Brain::new(seed);
+        for _ in 0..140 {
+            let input = ai::think(&st, 0, &mut brain);
+            step(&mut st, &[input, IDLE]);
+        }
+        let p = &st.players[0];
+        assert!(p.alive && p.trapped == 0, "seed {seed}: the bot climbed out into the blast ({:?} at {}, {})", p.layer, tile_of(p.x), tile_of(p.y));
+    }
 }

@@ -524,9 +524,33 @@ impl State {
         self.bombs.iter().position(|b| b.layer == layer && b.tx as i32 == tx && b.ty as i32 == ty)
     }
 
-    /// Whether player `pid` cannot enter cell (tx, ty).
+    /// Whether player `pid` cannot enter cell (tx, ty). Off stairs or a
+    /// hole a step may go onto either layer they join.
     pub fn solid_for(&self, tx: i32, ty: i32, pid: usize) -> bool {
-        self.solid_on(self.players[pid].layer, tx, ty, pid)
+        let layer = self.players[pid].layer;
+        let (hx, hy) = self.player_tile(pid);
+        let here = self.tile_at(layer, hx, hy);
+        if (tx, ty) != (hx, hy) && matches!(here, Tile::Stairs | Tile::Hole) {
+            return self.solid_on(layer, tx, ty, pid) && self.solid_on(led_to(here, layer), tx, ty, pid);
+        }
+        self.solid_on(layer, tx, ty, pid)
+    }
+
+    /// The layer a hero on `layer` is on after stepping from cell `from` to
+    /// the next cell `to`. Off stairs or a hole it goes onto whichever of
+    /// the two layers they join is open there (its own if both are), so
+    /// that stepping back off the way it came takes it back; onto stairs or
+    /// into a hole, to the layer they lead to.
+    pub fn step_layer(&self, layer: Layer, from: (i32, i32), to: (i32, i32)) -> Layer {
+        let here = self.tile_at(layer, from.0, from.1);
+        let mut layer = layer;
+        if matches!(here, Tile::Stairs | Tile::Hole) {
+            let other = led_to(here, layer);
+            if !walkable(self.tile_at(layer, to.0, to.1)) && walkable(self.tile_at(other, to.0, to.1)) {
+                layer = other;
+            }
+        }
+        led_to(self.tile_at(layer, to.0, to.1), layer)
     }
 
     /// Whether player `pid`, were it on `layer`, could not enter cell (tx, ty).
@@ -810,14 +834,15 @@ fn update_player(st: &mut State, i: usize) {
 }
 
 /// A hero that walked onto stairs or into a hole this tick, from cell `was`,
-/// is on the layer they lead to. Standing on them changes nothing.
+/// is on the layer they lead to; one that walked off them, on the layer it
+/// stepped onto (`State::step_layer`). Standing on them changes nothing.
 fn climb(st: &mut State, i: usize, was: (i32, i32)) {
     let (tx, ty) = st.player_tile(i);
     if (tx, ty) == was {
         return;
     }
     let layer = st.players[i].layer;
-    st.players[i].layer = led_to(st.tile_at(layer, tx, ty), layer);
+    st.players[i].layer = st.step_layer(layer, was, (tx, ty));
 }
 
 /// The layer one is on after walking onto a cell of `tile` from `layer`:
@@ -878,7 +903,8 @@ fn place_bomb(st: &mut State, i: usize) -> bool {
     let (tx, ty) = st.player_tile(i);
     let p = &st.players[i];
     let layer = p.layer;
-    if !walkable(st.tile_at(layer, tx, ty)) || st.bomb_on(layer, tx, ty).is_some() || st.active_bombs(i) >= p.bombs as usize {
+    // plain floor only: a bomb on stairs or a hole would be walked into from the other layer
+    if st.tile_at(layer, tx, ty) != Tile::Floor || st.bomb_on(layer, tx, ty).is_some() || st.active_bombs(i) >= p.bombs as usize {
         return false;
     }
     let mut pass = 0u8;
@@ -981,7 +1007,8 @@ fn kick(st: &mut State, i: usize, d: Dir) {
 /// Whether bomb `k` cannot roll into cell (tx, ty).
 fn roll_blocked(st: &State, k: usize, tx: i32, ty: i32) -> bool {
     let layer = st.bombs[k].layer;
-    !walkable(st.tile_at(layer, tx, ty))
+    // nor onto stairs or into a hole
+    st.tile_at(layer, tx, ty) != Tile::Floor
         || st.bombs.iter().enumerate().any(|(j, b)| j != k && b.layer == layer && (b.tx as i32, b.ty as i32) == (tx, ty))
         || st.players.iter().any(|q| q.alive && q.layer == layer && overlaps(q, tx, ty))
         || (layer == Layer::Ground && st.monsters.iter().any(|m| m.solid() && m.cells().contains(&(tx, ty))))
