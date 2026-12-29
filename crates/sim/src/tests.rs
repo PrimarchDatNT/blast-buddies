@@ -682,11 +682,11 @@ fn player_fire_kills_monsters_but_boss_fire_does_not() {
     walls_around(&mut st, 8, 6);
     st.tiles[idx(9, 6)] = Tile::Floor;
     monsters::spawn(&mut st, Kind::Slime, 8, 6);
-    st.bombs.push(Bomb { id: 99, owner: BOSS_OWNER, tx: 10, ty: 6, fuse: 1, range: 3, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false });
+    st.bombs.push(Bomb { id: 99, owner: BOSS_OWNER, tx: 10, ty: 6, fuse: 1, range: 3, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false, layer: Layer::Ground });
     hold(&mut st, 0, IDLE, 1);
     assert!(st.flames[idx(8, 6)] > 0 && st.monsters[0].alive(), "the boss's fire spares monsters");
     hold(&mut st, 0, IDLE, FLAME_TICKS as u32);
-    st.bombs.push(Bomb { id: 100, owner: 1, tx: 10, ty: 6, fuse: 1, range: 3, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false });
+    st.bombs.push(Bomb { id: 100, owner: 1, tx: 10, ty: 6, fuse: 1, range: 3, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false, layer: Layer::Ground });
     hold(&mut st, 0, IDLE, 1);
     assert!(!st.monsters[0].alive());
     hold(&mut st, 0, IDLE, monsters::DYING_TICKS as u32);
@@ -703,14 +703,14 @@ fn beating_the_boss_wins_the_round() {
     let hp = st.monsters[0].hp;
     let (bx, by) = st.monsters[0].cells()[0];
     // two bombs going off together take one life point
-    st.bombs.push(Bomb { id: 1, owner: 0, tx: bx as u8, ty: by as u8, fuse: 1, range: 2, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false });
-    st.bombs.push(Bomb { id: 2, owner: 1, tx: bx as u8 + 1, ty: by as u8, fuse: 1, range: 2, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false });
+    st.bombs.push(Bomb { id: 1, owner: 0, tx: bx as u8, ty: by as u8, fuse: 1, range: 2, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false, layer: Layer::Ground });
+    st.bombs.push(Bomb { id: 2, owner: 1, tx: bx as u8 + 1, ty: by as u8, fuse: 1, range: 2, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false, layer: Layer::Ground });
     hold(&mut st, 0, IDLE, 1);
     assert_eq!(st.monsters[0].hp, hp - 1);
     st.monsters[0].hp = 1;
     st.monsters[0].hurt = 0;
     let (bx, by) = st.monsters[0].cells()[0];
-    st.bombs.push(Bomb { id: 3, owner: 0, tx: bx as u8, ty: by as u8, fuse: 1, range: 2, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false });
+    st.bombs.push(Bomb { id: 3, owner: 0, tx: bx as u8, ty: by as u8, fuse: 1, range: 2, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false, layer: Layer::Ground });
     hold(&mut st, 0, IDLE, 1);
     assert!(!st.monsters[0].alive());
     hold(&mut st, 0, IDLE, monsters::BOSS_DYING_TICKS as u32);
@@ -776,7 +776,7 @@ fn bots_can_beat_the_boss() {
 
 
 fn bomb_at_rest(id: u32, owner: u8, tx: u8, ty: u8) -> Bomb {
-    Bomb { id, owner, tx, ty, fuse: FUSE_TICKS, range: 1, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false }
+    Bomb { id, owner, tx, ty, fuse: FUSE_TICKS, range: 1, pass: 0, slide: None, off: 0, fly: 0, from: (0, 0), remote: false, layer: Layer::Ground }
 }
 
 #[test]
@@ -1572,4 +1572,21 @@ fn waves_live_in_boss_rounds_only() {
     assert!(new_game(maps::first(Mode::Battle), 7, &specs).waves().is_none());
     let st = new_game(maps::first(Mode::Boss), 7, &specs);
     assert_eq!(st.waves().map(|w| w.wave), Some(1));
+}
+
+/// Every game has the cells of four layers, the ground's first; an old map
+/// uses only the ground and leaves the rest empty.
+#[test]
+fn a_new_game_has_four_layers_and_uses_only_the_ground() {
+    let specs: Vec<PlayerSpec> = (0..2).map(|i| PlayerSpec { team: i, hero: i, skin: 0 }).collect();
+    let st = new_game(maps::first(Mode::Battle), 7, &specs);
+    assert_eq!(st.tiles.len(), LAYERS * CELLS);
+    assert_eq!((st.items.len(), st.flames.len(), st.flame_shape.len(), st.flame_foe.len()), (LAYERS * CELLS, LAYERS * CELLS, LAYERS * CELLS, LAYERS * CELLS));
+    assert!(st.players.iter().all(|p| p.layer == Layer::Ground));
+    assert_eq!(st.levels, Layer::Ground.bit());
+    assert!(st.tiles[CELLS..].iter().all(|&t| t == Tile::Floor));
+    assert!(st.items[CELLS..].iter().all(Option::is_none) && st.flames[CELLS..].iter().all(|&f| f == 0));
+    assert_eq!(lidx(Layer::Upper, 2, 3), Layer::Upper.slot() * CELLS + idx(2, 3));
+    assert_eq!(Layer::of(lidx(Layer::Under, 2, 3)), Layer::Under);
+    assert_eq!(Layer::Ground.slot(), 0);
 }

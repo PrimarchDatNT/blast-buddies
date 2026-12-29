@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 pub mod ai;
 pub mod airdrop;
 mod heroes;
+mod layers;
 pub mod maps;
 mod modes;
 pub mod monsters;
@@ -17,6 +18,7 @@ pub mod raid;
 
 pub use airdrop::Airdrop;
 pub use heroes::HEROES;
+pub use layers::{LAYERS, Layer, lidx};
 pub use modes::{Rules, Waves};
 pub use monsters::{Act, Boss, Kind, Monster};
 pub use raid::Raid;
@@ -187,6 +189,12 @@ pub enum Tile {
     Floor,
     Wall,
     Crate,
+    /// No floor: the upper floor's gaps. Nothing steps or burns there.
+    Void,
+    /// Walked into, it takes one from the ground to the upper floor or back.
+    Stairs,
+    /// Walked into, it takes one from the ground down to the tunnels or back.
+    Hole,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,6 +240,8 @@ pub struct Bomb {
     pub from: (u8, u8),
     /// Placed with the remote.
     pub remote: bool,
+    /// The layer it lies on, and burns.
+    pub layer: Layer,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -280,6 +290,8 @@ pub struct Player {
     /// Ticks until a player who lost a life comes back.
     pub respawn: u16,
     pub home: (u8, u8),
+    /// The layer the hero is on.
+    pub layer: Layer,
     /// The input applied on the last tick. Prediction repeats it for players
     /// whose newer input is not known yet.
     pub input: Input,
@@ -300,6 +312,10 @@ pub struct State {
     pub map: u8,
     pub mode: Mode,
     pub theme: u8,
+    /// `Layer::bit`s of the layers the map has; the ground always.
+    pub levels: u8,
+    /// The cells of every layer (`lidx`), the ground's first, and likewise
+    /// `items` and the flames.
     pub tiles: Vec<Tile>,
     pub items: Vec<Option<Item>>,
     /// Ticks left of the flame on each cell.
@@ -388,6 +404,12 @@ pub fn rand_next(state: &mut u64) -> u32 {
 }
 
 /// Starts a round on map `map` with one player per spec, in spawn order.
+/// The ground's cells followed by empty floor for the other layers.
+fn layered(mut ground: Vec<Tile>) -> Vec<Tile> {
+    ground.resize(LAYERS * CELLS, Tile::Floor);
+    ground
+}
+
 pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
     let def = maps::get(map);
     let mut rng = splitmix(seed);
@@ -429,6 +451,7 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
                 lives: rules.lives(),
                 respawn: 0,
                 home: (tx as u8, ty as u8),
+                layer: Layer::Ground,
                 input: Input::default(),
                 held: 0,
             }
@@ -440,11 +463,12 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
         map,
         mode: def.mode,
         theme: def.theme,
-        tiles: std::mem::take(&mut built.tiles),
-        items: vec![None; CELLS],
-        flames: vec![0; CELLS],
-        flame_shape: vec![0; CELLS],
-        flame_foe: vec![false; CELLS],
+        levels: Layer::Ground.bit(),
+        tiles: layered(std::mem::take(&mut built.tiles)),
+        items: vec![None; LAYERS * CELLS],
+        flames: vec![0; LAYERS * CELLS],
+        flame_shape: vec![0; LAYERS * CELLS],
+        flame_foe: vec![false; LAYERS * CELLS],
         bombs: Vec::new(),
         next_bomb: 1,
         players,
@@ -472,8 +496,19 @@ impl State {
         if in_bounds(tx, ty) { self.tiles[idx(tx, ty)] } else { Tile::Wall }
     }
 
+    /// The cell (tx, ty) of `layer`; outside the board, a wall.
+    pub fn tile_at(&self, layer: Layer, tx: i32, ty: i32) -> Tile {
+        if in_bounds(tx, ty) { self.tiles[lidx(layer, tx, ty)] } else { Tile::Wall }
+    }
+
+    /// The bomb on the ground at (tx, ty).
     pub fn bomb_at(&self, tx: i32, ty: i32) -> Option<usize> {
-        self.bombs.iter().position(|b| b.tx as i32 == tx && b.ty as i32 == ty)
+        self.bomb_on(Layer::Ground, tx, ty)
+    }
+
+    /// The bomb on `layer` at (tx, ty).
+    pub fn bomb_on(&self, layer: Layer, tx: i32, ty: i32) -> Option<usize> {
+        self.bombs.iter().position(|b| b.layer == layer && b.tx as i32 == tx && b.ty as i32 == ty)
     }
 
     /// Whether player `pid` cannot enter cell (tx, ty).
@@ -632,7 +667,7 @@ pub fn step(st: &mut State, inputs: &[Input]) {
     for (i, p) in st.players.iter_mut().enumerate() {
         p.input = inputs.get(i).copied().unwrap_or_default();
     }
-    for c in 0..CELLS {
+    for c in 0..st.flames.len() {
         if st.flames[c] > 0 {
             st.flames[c] -= 1;
             if st.flames[c] == 0 {
@@ -823,6 +858,7 @@ fn place_bomb(st: &mut State, i: usize) -> bool {
         fly: 0,
         from: (tx as u8, ty as u8),
         remote: p.remote,
+        layer: p.layer,
     };
     st.next_bomb = st.next_bomb.wrapping_add(1);
     st.bombs.push(bomb);
@@ -1091,7 +1127,7 @@ fn explode_bombs(st: &mut State) {
                 }
                 let c = idx(cx, cy);
                 match st.tiles[c] {
-                    Tile::Wall => break,
+                    Tile::Wall | Tile::Void => break,
                     // a crate takes the blast and goes with it: its cell does not
                     // burn on, which hurt whoever stepped in where it had been
                     Tile::Crate => {
@@ -1101,8 +1137,8 @@ fn explode_bombs(st: &mut State) {
                         break;
                     }
                     // one broken this tick still stops the other blasts of the chain
-                    Tile::Floor if revealed[c] => break,
-                    Tile::Floor => {
+                    Tile::Floor | Tile::Stairs | Tile::Hole if revealed[c] => break,
+                    Tile::Floor | Tile::Stairs | Tile::Hole => {
                         if let Some(j) = (0..n).find(|&j| {
                             !done[j] && st.bombs[j].fly == 0 && st.bombs[j].tx as i32 == cx && st.bombs[j].ty as i32 == cy
                         }) {

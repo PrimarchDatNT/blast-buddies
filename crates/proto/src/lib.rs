@@ -6,7 +6,7 @@ use bb_sim::State;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL: u16 = 17;
+pub const PROTOCOL: u16 = 18;
 pub const MAX_NAME: usize = 16;
 pub const MAX_ROOM_NAME: usize = 24;
 
@@ -90,7 +90,9 @@ pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
     postcard::from_bytes(&unpack(bytes)?).ok()
 }
 
-/// Writes each run of zeros as `0, count`. A snapshot is mostly zeros, and
+/// Writes each run of zeros as `0, count`, the count in 7-bit groups, low
+/// first, the high bit set on all but the last (a run of a thousand zeros, an
+/// empty layer of cells, takes three bytes). A snapshot is mostly zeros, and
 /// packed it fits in one datagram: split in two, a loss would count twice.
 fn pack(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(raw.len());
@@ -99,20 +101,35 @@ fn pack(raw: &[u8]) -> Vec<u8> {
         out.push(b);
         rest = tail;
         if b == 0 {
-            let more = rest.iter().take(254).take_while(|&&b| b == 0).count();
-            out.push(1 + more as u8);
+            let more = rest.iter().take_while(|&&b| b == 0).count();
             rest = &rest[more..];
+            let mut n = 1 + more;
+            while n >= 0x80 {
+                out.push(0x80 | (n & 0x7f) as u8);
+                n >>= 7;
+            }
+            out.push(n as u8);
         }
     }
     out
 }
 
-/// None for what `pack` never writes, or too much of it.
+/// The bytes of `pack`, or None if they are not its, or unpack too large.
 fn unpack(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut bytes = bytes.iter();
     while let Some(&b) = bytes.next() {
-        let n = if b == 0 { *bytes.next()? as usize } else { 1 };
+        let mut n = 1;
+        if b == 0 {
+            n = 0;
+            for shift in (0..).step_by(7).take(3) {
+                let g = *bytes.next()?;
+                n |= ((g & 0x7f) as usize) << shift;
+                if g & 0x80 == 0 {
+                    break;
+                }
+            }
+        }
         if n == 0 || out.len() + n > MAX_UNPACKED {
             return None;
         }
@@ -139,7 +156,15 @@ mod tests {
         let st = bb_sim::new_game(bb_sim::maps::first(bb_sim::Mode::Boss), 1, &specs);
         let bytes = postcard::to_allocvec(&st).unwrap();
         let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
-        assert_eq!((PROTOCOL, hash), (17, 0xc730_c3c7_eec0_3f67));
+        assert_eq!((PROTOCOL, hash), (18, 0xeee5_c884_8e3a_22d1));
+    }
+
+    #[test]
+    fn a_long_run_of_zeros_packs_in_three_bytes() {
+        // the empty layers of a game are runs of a thousand zeros and more
+        assert_eq!(pack(&[0; 1035]).len(), 3);
+        assert_eq!(unpack(&pack(&[0; 1035])), Some(vec![0; 1035]));
+        assert_eq!(pack(&[0; 127]).len(), 2);
     }
 
     #[test]
@@ -156,7 +181,7 @@ mod tests {
     fn bad_packing_is_refused() {
         assert_eq!(unpack(&[1, 0]), None, "a run without its length");
         assert_eq!(unpack(&[0, 0]), None, "an empty run");
-        assert_eq!(unpack(&[0, 255].repeat(300)), None, "unpacks past the cap");
+        assert_eq!(unpack(&[0, 0xff, 0x7f].repeat(5)), None, "unpacks past the cap");
         let whole = encode(&C2S::Ping { t: 1.0 });
         for cut in 0..whole.len() {
             assert!(decode::<C2S>(&whole[..cut]).is_none(), "truncated to {cut}");

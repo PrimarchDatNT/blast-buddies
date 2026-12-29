@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use bb_sim::ai::{Brain, think};
-use bb_sim::{Input, Mode, PlayerSpec, State, maps, new_game, step};
+use bb_sim::{Input, Layer, Mode, PlayerSpec, State, maps, new_game, step};
 use serde::Serialize;
 
 const PLAYERS: usize = 4;
@@ -119,6 +119,28 @@ struct MonsterSeen<'a> {
     calls: u8,
 }
 
+/// Whatever is not on the ground: the layers a map has beyond it, heroes and
+/// bombs on other layers, and the cells of other layers that are not empty.
+fn off_the_ground(st: &State) -> Vec<u8> {
+    let mut out = Vec::new();
+    if st.levels != Layer::Ground.bit() {
+        out.extend([b'l', st.levels]);
+    }
+    for (i, p) in st.players.iter().enumerate().filter(|(_, p)| p.layer != Layer::Ground) {
+        out.extend([b'p', i as u8, p.layer.slot() as u8]);
+    }
+    for (i, b) in st.bombs.iter().enumerate().filter(|(_, b)| b.layer != Layer::Ground) {
+        out.extend([b'b', i as u8, b.layer.slot() as u8]);
+    }
+    for c in bb_sim::CELLS..st.tiles.len() {
+        let cell = (c as u16, st.tiles[c], st.items[c], st.flames[c], st.flame_shape[c], st.flame_foe[c]);
+        if cell.1 != bb_sim::Tile::Floor || cell.2.is_some() || cell.3 > 0 || cell.4 > 0 || cell.5 {
+            out.extend(postcard::to_allocvec(&cell).expect("a cell serializes"));
+        }
+    }
+    out
+}
+
 fn fingerprint(st: &State) -> u64 {
     let ground = bb_sim::CELLS;
     let seen = Seen {
@@ -211,7 +233,7 @@ fn fingerprint(st: &State) -> u64 {
         airdrop: &st.airdrop,
         airdrop_in: st.airdrop_in,
         waves: st.waves(),
-        layered: Vec::new(),
+        layered: off_the_ground(st),
     };
     let bytes = postcard::to_allocvec(&seen).expect("a game serializes");
     // FNV-1a, 64 bits: the same on every machine and every Rust release

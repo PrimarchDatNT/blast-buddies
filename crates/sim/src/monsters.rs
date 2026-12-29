@@ -1099,12 +1099,12 @@ pub fn stomp_cells(st: &State, m: &Monster) -> Vec<(usize, u8)> {
             for r in 0..range {
                 let (x, y) = (sx + dx * r, sy + dy * r);
                 match st.tile(x, y) {
-                    Tile::Wall => break,
+                    Tile::Wall | Tile::Void => break,
                     Tile::Crate => {
                         out.push((idx(x, y), shape));
                         break;
                     }
-                    Tile::Floor => out.push((idx(x, y), shape)),
+                    Tile::Floor | Tile::Stairs | Tile::Hole => out.push((idx(x, y), shape)),
                 }
             }
         }
@@ -1163,7 +1163,7 @@ fn rain(st: &mut State, k: usize, targets: &[(i32, i32)]) {
                     pass |= 1 << j;
                 }
             }
-            st.bombs.push(Bomb { id: st.next_bomb, owner: BOSS_OWNER, tx: x as u8, ty: y as u8, fuse: RAIN_FUSE, range: RAIN_RANGE, pass, slide: None, off: 0, fly: 0, from: (x as u8, y as u8), remote: false });
+            st.bombs.push(Bomb { id: st.next_bomb, owner: BOSS_OWNER, tx: x as u8, ty: y as u8, fuse: RAIN_FUSE, range: RAIN_RANGE, pass, slide: None, off: 0, fly: 0, from: (x as u8, y as u8), remote: false, layer: Layer::Ground });
             st.next_bomb = st.next_bomb.wrapping_add(1);
             break;
         }

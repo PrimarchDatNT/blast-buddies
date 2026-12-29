@@ -66,7 +66,7 @@ pub(super) fn draw_block_shadows(ctx: &CanvasRenderingContext2d, kind: usize, ti
             Tile::Wall if base(kind) == LAKE => continue,
             Tile::Wall => (0.02, 0.3),
             Tile::Crate => (0.1, 0.24),
-            Tile::Floor => continue,
+            Tile::Floor | Tile::Void | Tile::Stairs | Tile::Hole => continue,
         };
         add_block_shadow(ctx, tx as f64 + 1.0 - m, ty as f64 + m, ty as f64 + 1.0 - m, reach);
     }
@@ -117,7 +117,7 @@ pub(super) fn draw_row(ctx: &CanvasRenderingContext2d, kind: usize, ty: i32, til
         match tile {
             Tile::Wall => draw_wall(ctx, th, kind, c),
             Tile::Crate => draw_crate(ctx, th, kind, c, 0.0),
-            Tile::Floor => {}
+            Tile::Floor | Tile::Void | Tile::Stairs | Tile::Hole => {}
         }
     }
 }

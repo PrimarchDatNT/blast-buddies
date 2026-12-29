@@ -360,11 +360,13 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     let kind = theme_kind(st.theme);
     let th = theme(kind);
     let teams = is_team_game(st);
-    floor(ctx, layers.as_deref_mut(), kind, &st.tiles, zoom);
+    // the ground's cells: the other layers are drawn on their own
+    let ground = &st.tiles[..CELLS];
+    floor(ctx, layers.as_deref_mut(), kind, ground, zoom);
     begin(ctx, zoom);
     if base(kind) == LAKE {
-        let below_lanterns: Vec<usize> = lanterns(&st.tiles).into_iter().map(|c| c + W as usize).filter(|&c| c < CELLS && st.tiles[c] == Tile::Wall).collect();
-        ambient::water(ctx, &st.tiles, art(kind), &below_lanterns, v.time, |ctx| mirror_players(ctx, v, fx));
+        let below_lanterns: Vec<usize> = lanterns(ground).into_iter().map(|c| c + W as usize).filter(|&c| c < CELLS && st.tiles[c] == Tile::Wall).collect();
+        ambient::water(ctx, ground, art(kind), &below_lanterns, v.time, |ctx| mirror_players(ctx, v, fx));
     }
 
     for b in &st.bombs {
@@ -373,7 +375,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
         let k = 1.0 - z / THROW_Z * 0.4;
         shadow(ctx, x + 2.0, y + BOMB_DROP, 11.0 * k, 5.5 * k);
     }
-    for (c, item) in st.items.iter().enumerate() {
+    for (c, item) in st.items[..CELLS].iter().enumerate() {
         if item.is_some() {
             let (gx, gy) = cell_center(c);
             let (x, y) = pos(gx, gy);
@@ -419,7 +421,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     for ty in 0..H {
         objs.push((ty as f64 + 0.5, 0, Obj::Row(ty)));
     }
-    for (c, item) in st.items.iter().enumerate() {
+    for (c, item) in st.items[..CELLS].iter().enumerate() {
         if item.is_some() {
             objs.push((cell_center(c).1, 1, Obj::Item(c)));
         }
@@ -451,7 +453,7 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     objs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     for &(_, _, obj) in &objs {
         match obj {
-            Obj::Row(ty) => lay_row(ctx, layers.as_deref_mut(), kind, ty, &st.tiles, zoom),
+            Obj::Row(ty) => lay_row(ctx, layers.as_deref_mut(), kind, ty, ground, zoom),
             Obj::Break(c, t) => draw_break(ctx, th, kind, c, ((v.time - t) / BREAK_MS).clamp(0.0, 1.0)),
             Obj::Item(c) => {
                 if let Some(item) = st.items[c] {

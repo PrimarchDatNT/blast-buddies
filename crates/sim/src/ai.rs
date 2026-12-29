@@ -62,12 +62,12 @@ pub fn blast_cells(st: &State, bx: i32, by: i32, range: u8, bomb_cells: &[bool])
             }
             let c = idx(x, y);
             match st.tiles[c] {
-                Tile::Wall => break,
+                Tile::Wall | Tile::Void => break,
                 Tile::Crate => {
                     out.push(c);
                     break;
                 }
-                Tile::Floor => {
+                Tile::Floor | Tile::Stairs | Tile::Hole => {
                     out.push(c);
                     if bomb_cells[c] {
                         break;
