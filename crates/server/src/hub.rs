@@ -7,7 +7,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use bb_proto::{C2S, MAX_NAME, MAX_ROOM_NAME, PROTOCOL, RoomSummary, RoomView, S2C, SlotView, encode};
-use bb_sim::{BOMB_SKINS, HEROES, Input, MAX_PLAYERS, Mode, PlayerSpec, State, TEAMS, TICK_HZ, ai, maps};
+use bb_sim::{BOMB_SKINS, HEROES, Input, MAX_PLAYERS, Mode, PlayerSpec, State, TEAMS, TICK_HZ, Tile, ai, maps};
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 
@@ -93,6 +93,9 @@ struct Room {
     map: u8,
     slots: Vec<Slot>,
     game: Option<State>,
+    /// The cells the game began with: snapshots carry the cells against them
+    /// (`bb_proto::against`).
+    base: Vec<Tile>,
     /// Numbers the current game, so that late packets of another are known.
     round: u32,
 }
@@ -266,7 +269,7 @@ impl Hub {
                 let name = clean(&name, MAX_ROOM_NAME);
                 let name = if name.is_empty() { format!("Phòng của {player}") } else { name };
                 let slots = vec![Slot::new(Some(id), player, 0, 0)];
-                let room = Room { id: rid, name, host: id, map: maps::first(Mode::Battle), slots, game: None, round: 0 };
+                let room = Room { id: rid, name, host: id, map: maps::first(Mode::Battle), slots, game: None, base: Vec::new(), round: 0 };
                 self.rooms.insert(rid, room);
                 self.clients.get_mut(&id).unwrap().room = Some(rid);
                 self.broadcast_room(rid);
@@ -399,6 +402,7 @@ impl Hub {
                         send(&self.clients, c, &S2C::GameStart { you: k as u8, names: names.clone(), state: state.clone(), round: room.round });
                     }
                 }
+                room.base = state.tiles.clone();
                 room.game = Some(state);
                 self.broadcast_rooms();
             }
@@ -460,11 +464,13 @@ impl Hub {
             bb_sim::step(st, &inputs);
             let over = st.is_over();
             if st.tick % SNAPSHOT_EVERY == 0 || over {
+                let mut wire = st.clone();
+                bb_proto::against(&mut wire.tiles, &room.base);
                 for slot in &room.slots {
                     if let Some(c) = slot.client {
                         // nothing follows the last one, so it must arrive
                         let via = if over { Via::Ws } else { clients[&c].input_via };
-                        send_via(clients, rtc, c, via, &S2C::Snapshot { ack: slot.ack, round: room.round, state: st.clone() });
+                        send_via(clients, rtc, c, via, &S2C::Snapshot { ack: slot.ack, round: room.round, state: wire.clone() });
                     }
                 }
             }

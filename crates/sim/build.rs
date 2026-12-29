@@ -45,7 +45,7 @@ fn main() {
         println!("cargo::error=maps/ needs a battle map and a boss map");
     }
     let code = format!(
-        "pub const MAPS: [MapDef; {}] = [\n{defs}];\n/// The names of the themes a map can have.\npub const THEMES: [&str; {}] = {THEMES:?};\n",
+        "pub static MAPS: [MapDef; {}] = [\n{defs}];\n/// The names of the themes a map can have.\npub const THEMES: [&str; {}] = {THEMES:?};\n",
         files.len(),
         THEMES.len()
     );
@@ -55,20 +55,27 @@ fn main() {
 /// One map as a `MapDef` literal, or what is wrong with it.
 fn map_def(slug: &str, text: &str) -> Result<String, String> {
     let (mut name, mut mode, mut theme, mut crates) = (None, None, None, None);
-    let mut rows = Vec::new();
+    // the ground's rows, then those of `[under]` and `[upper]` if the map has them
+    let (mut rows, mut under, mut upper) = (Vec::new(), Vec::new(), Vec::new());
+    let mut section = 0;
+    // Layer::bit of the ground, the tunnels, the upper floor, the sky
+    let mut levels = 1u8;
     for (n, line) in text.lines().enumerate() {
         let at = |what: String| format!("line {}: {what}", n + 1);
         let line = line.trim();
-        if let Some(row) = line.strip_prefix('|') {
+        if line == "[under]" || line == "[upper]" {
+            section = if line == "[under]" { 1 } else { 2 };
+        } else if let Some(row) = line.strip_prefix('|') {
             let row = row.strip_suffix('|').ok_or_else(|| at("a row ends with |".into()))?;
             let w = row.chars().count();
             if w != W {
                 return Err(at(format!("{w} cells, a row has {W}")));
             }
-            if let Some(c) = row.chars().find(|&c| !"#X. 12345678mB".contains(c)) {
+            let cells = ["#X. 12345678mBHO", "#_OX", " =#X.H"][section];
+            if let Some(c) = row.chars().find(|&c| !cells.contains(c)) {
                 return Err(at(format!("unknown cell {c:?}")));
             }
-            rows.push(row);
+            [&mut rows, &mut under, &mut upper][section].push(row);
         } else if let Some((key, value)) = line.split_once(':') {
             let value = value.trim();
             match key {
@@ -77,6 +84,16 @@ fn map_def(slug: &str, text: &str) -> Result<String, String> {
                 "mode" if value == "boss" => mode = Some("Boss"),
                 "theme" if THEMES.contains(&value) => theme = THEMES.iter().position(|&t| t == value),
                 "crates" if value.parse().is_ok_and(|c: u8| c <= 100) => crates = Some(value),
+                "layers" => {
+                    for word in value.split_whitespace() {
+                        levels |= match word {
+                            "under" => 2,
+                            "upper" => 4,
+                            "sky" => 8,
+                            _ => return Err(at(format!("a layer is under, upper or sky, not {word:?}"))),
+                        };
+                    }
+                }
                 "mode" => return Err(at("mode is battle or boss".into())),
                 "theme" => return Err(at(format!("theme is one of {THEMES:?}"))),
                 "crates" => return Err(at("crates is a percentage, 0 to 100".into())),
@@ -91,6 +108,40 @@ fn map_def(slug: &str, text: &str) -> Result<String, String> {
     };
     if rows.len() != H {
         return Err(format!("{} rows, a map has {H}", rows.len()));
+    }
+    for (rows, name, bit) in [(&under, "[under]", 2), (&upper, "[upper]", 4)] {
+        if levels & bit == 0 && !rows.is_empty() {
+            return Err(format!("{name} rows, but `layers` does not name it"));
+        }
+        if levels & bit != 0 && rows.len() != H {
+            return Err(format!("{name} has {} rows, a layer has {H}", rows.len()));
+        }
+    }
+    // stairs lead between the ground and the upper floor, holes between the
+    // ground and the tunnels: at the same cell on both, with a way off each
+    let at_cell = |rows: &[&str], x: usize, y: usize| rows.get(y).and_then(|r| r.chars().nth(x));
+    for (way, other, open) in [('H', &upper, " .12345678mBHO=_"), ('O', &under, " .12345678mBHO=_")] {
+        for y in 0..H {
+            for x in 0..W {
+                let here = at_cell(&rows, x, y) == Some(way);
+                let there = at_cell(other, x, y) == Some(way);
+                if here != there {
+                    return Err(format!("{way} at ({x}, {y}) on one layer only"));
+                }
+                if !here {
+                    continue;
+                }
+                for side in [&rows, other] {
+                    let off = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy): &(i32, i32)| {
+                        let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                        nx >= 0 && ny >= 0 && at_cell(side, nx as usize, ny as usize).is_some_and(|c| open.contains(c))
+                    });
+                    if !off {
+                        return Err(format!("{way} at ({x}, {y}) leads nowhere"));
+                    }
+                }
+            }
+        }
     }
     let count = |cell: char| rows.iter().map(|r| r.matches(cell).count()).sum::<usize>();
     if let Some(d) = ('1'..='8').find(|&d| count(d) != 1) {
@@ -110,5 +161,10 @@ fn map_def(slug: &str, text: &str) -> Result<String, String> {
     {
         return Err("no room for the boss: B needs open cells to its right and below".into());
     }
-    Ok(format!("    MapDef {{ slug: {slug:?}, name: {name:?}, mode: Mode::{mode}, theme: {theme}, crates: {crates}, rows: {rows:?} }},\n"))
+    let layer = |rows: &Vec<&str>| if rows.is_empty() { "None".to_string() } else { format!("Some({rows:?})") };
+    Ok(format!(
+        "    MapDef {{ slug: {slug:?}, name: {name:?}, mode: Mode::{mode}, theme: {theme}, crates: {crates}, rows: {rows:?}, levels: {levels}, under: {}, upper: {} }},\n",
+        layer(&under),
+        layer(&upper)
+    ))
 }

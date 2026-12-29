@@ -102,6 +102,8 @@ struct Online {
     unsent: bool,
     /// The room went back to its lobby; keep showing the last state.
     done: bool,
+    /// The cells the round began with, which snapshots' cells are against.
+    base: Vec<bb_sim::Tile>,
 }
 
 enum Mode {
@@ -434,7 +436,10 @@ impl App {
     pub fn handle_server(&mut self, bytes: &[u8]) -> Option<String> {
         let msg: S2C = bb_proto::decode(bytes)?;
         match msg {
-            S2C::Snapshot { ack, round, state } => {
+            S2C::Snapshot { ack, round, mut state } => {
+                if let Mode::Online(n) = &self.mode {
+                    bb_proto::restore(&mut state.tiles, &n.base);
+                }
                 self.reconcile(ack, round, state);
                 None
             }
@@ -442,6 +447,7 @@ impl App {
                 self.offsets = vec![(0.0, 0.0); state.players.len()];
                 self.ears = sounds::Ears::default();
                 self.mode = Mode::Online(Online {
+                    base: state.tiles.clone(),
                     st: state,
                     me: you as usize,
                     names,

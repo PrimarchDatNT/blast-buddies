@@ -410,9 +410,16 @@ pub fn walkable(t: Tile) -> bool {
     matches!(t, Tile::Floor | Tile::Stairs | Tile::Hole)
 }
 
-/// The ground's cells followed by empty floor for the other layers.
-fn layered(mut ground: Vec<Tile>) -> Vec<Tile> {
+/// The cells of every layer: the ground's, then the tunnels' and the upper
+/// floor's if the map has them; empty floor for the rest, which nobody enters.
+fn layered(mut ground: Vec<Tile>, under: Option<Vec<Tile>>, upper: Option<Vec<Tile>>) -> Vec<Tile> {
     ground.resize(LAYERS * CELLS, Tile::Floor);
+    for (layer, cells) in [(Layer::Under, under), (Layer::Upper, upper)] {
+        if let Some(cells) = cells {
+            let at = layer.slot() * CELLS;
+            ground[at..at + CELLS].copy_from_slice(&cells);
+        }
+    }
     ground
 }
 
@@ -469,8 +476,8 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
         map,
         mode: def.mode,
         theme: def.theme,
-        levels: Layer::Ground.bit(),
-        tiles: layered(std::mem::take(&mut built.tiles)),
+        levels: def.levels,
+        tiles: layered(std::mem::take(&mut built.tiles), built.under.take(), built.upper.take()),
         items: vec![None; LAYERS * CELLS],
         flames: vec![0; LAYERS * CELLS],
         flame_shape: vec![0; LAYERS * CELLS],
@@ -779,6 +786,7 @@ fn update_player(st: &mut State, i: usize) {
     }
 
     let p = &st.players[i];
+    let was = st.player_tile(i);
     let speed = if p.trapped > 0 { TRAPPED_SPEED } else { p.pace() };
     let (mut nx, mut ny) = (p.x, p.y);
     if let Some(d) = dir {
@@ -794,6 +802,24 @@ fn update_player(st: &mut State, i: usize) {
     }
     p.x = nx;
     p.y = ny;
+    climb(st, i, was);
+}
+
+/// A hero that walked onto stairs or into a hole this tick, from cell `was`,
+/// is on the layer they lead to. Standing on them changes nothing.
+fn climb(st: &mut State, i: usize, was: (i32, i32)) {
+    let (tx, ty) = st.player_tile(i);
+    if (tx, ty) == was {
+        return;
+    }
+    let layer = st.players[i].layer;
+    st.players[i].layer = match (st.tile_at(layer, tx, ty), layer) {
+        (Tile::Stairs, Layer::Ground) => Layer::Upper,
+        (Tile::Stairs, Layer::Upper) => Layer::Ground,
+        (Tile::Hole, Layer::Ground) => Layer::Under,
+        (Tile::Hole, Layer::Under) => Layer::Ground,
+        _ => layer,
+    };
 }
 
 /// Moves a dead player's ghost: through walls, crates and bombs, up to the

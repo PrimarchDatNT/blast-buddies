@@ -49,15 +49,28 @@ pub struct MapDef {
     /// Chance in percent that a `.` cell becomes a crate.
     pub crates: u32,
     pub rows: [&'static str; H as usize],
+    /// `Layer::bit`s of the layers the map has: the ground, and maybe the
+    /// tunnels (`under`), the upper floor (`upper`) and the sky.
+    pub levels: u8,
+    pub under: Option<[&'static str; H as usize]>,
+    pub upper: Option<[&'static str; H as usize]>,
 }
 
 /// A map made ready for a round.
 pub struct Built {
     pub tiles: Vec<Tile>,
+    /// The cells of the tunnels and of the upper floor, if the map has them.
+    pub under: Option<Vec<Tile>>,
+    pub upper: Option<Vec<Tile>>,
     /// The eight spawn cells, indexed by spawn digit - 1.
     pub spawns: [(i32, i32); 8],
     pub monsters: Vec<(i32, i32)>,
     pub lair: (i32, i32),
+}
+
+/// The cells of a layer's rows, row by row.
+fn cells(rows: &[&str], mut tile: impl FnMut(char) -> Tile) -> Vec<Tile> {
+    rows.iter().flat_map(|r| r.chars()).map(&mut tile).collect()
 }
 
 // `MAPS`, in file name order, and `THEMES`.
@@ -74,7 +87,7 @@ pub fn first(mode: Mode) -> u8 {
 
 impl MapDef {
     pub fn build(&self, rng: &mut u64) -> Built {
-        let mut b = Built { tiles: vec![Tile::Floor; CELLS], spawns: [(0, 0); 8], monsters: Vec::new(), lair: (0, 0) };
+        let mut b = Built { tiles: vec![Tile::Floor; CELLS], under: None, upper: None, spawns: [(0, 0); 8], monsters: Vec::new(), lair: (0, 0) };
         for (y, row) in self.rows.iter().enumerate() {
             for (x, ch) in row.chars().enumerate() {
                 let (x, y) = (x as i32, y as i32);
@@ -94,11 +107,32 @@ impl MapDef {
                         b.lair = (x, y);
                         Tile::Floor
                     }
+                    'H' => Tile::Stairs,
+                    'O' => Tile::Hole,
                     _ => Tile::Floor,
                 };
                 b.tiles[idx(x, y)] = t;
             }
         }
+        b.under = self.under.map(|rows| {
+            cells(&rows, |ch| match ch {
+                '_' => Tile::Floor,
+                'O' => Tile::Hole,
+                'X' => Tile::Crate,
+                _ => Tile::Wall,
+            })
+        });
+        b.upper = self.upper.map(|rows| {
+            cells(&rows, |ch| match ch {
+                '=' => Tile::Floor,
+                '#' => Tile::Wall,
+                'X' => Tile::Crate,
+                '.' if rand_next(rng) % 100 < self.crates => Tile::Crate,
+                '.' => Tile::Floor,
+                'H' => Tile::Stairs,
+                _ => Tile::Void,
+            })
+        });
         b
     }
 }
@@ -106,13 +140,49 @@ impl MapDef {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::W;
+    use crate::{Layer, W, in_bounds};
 
     /// build.rs checks the rest, against its own copy of the width.
     #[test]
     fn rows_are_as_wide_as_the_board() {
         for m in &MAPS {
             assert!(m.rows.iter().all(|r| r.chars().count() == W as usize), "{}", m.name);
+        }
+    }
+
+    /// The four-layer map has its tunnels, its upper floor and its sky, and
+    /// ways between them.
+    #[test]
+    fn layered_maps_have_their_floors() {
+        let m = MAPS.iter().find(|m| m.slug == "22-thap-bon-tang").expect("the four-layer map");
+        assert_eq!(m.levels, Layer::Ground.bit() | Layer::Under.bit() | Layer::Upper.bit() | Layer::Sky.bit());
+        let b = m.build(&mut 1);
+        let count = |t: Tile| b.tiles.iter().filter(|&&x| x == t).count();
+        assert!(count(Tile::Stairs) >= 2 && count(Tile::Hole) >= 2);
+    }
+
+    /// Every stairs cell and hole is one on both of its layers, with a way off
+    /// it on each.
+    #[test]
+    fn every_stair_and_hole_leads_somewhere() {
+        for m in MAPS.iter().filter(|m| m.levels != Layer::Ground.bit()) {
+            let b = m.build(&mut 1);
+            for c in 0..CELLS {
+                let (x, y) = ((c % W as usize) as i32, (c / W as usize) as i32);
+                for (t, other) in [(Tile::Stairs, &b.upper), (Tile::Hole, &b.under)] {
+                    if b.tiles[c] != t {
+                        continue;
+                    }
+                    let other = other.as_ref().unwrap_or_else(|| panic!("{}: {t:?} with no layer to lead to", m.name));
+                    assert_eq!(other[c], t, "{}: {t:?} at ({x}, {y}) on one layer only", m.name);
+                    for side in [&b.tiles, other] {
+                        let off = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| {
+                            in_bounds(x + dx, y + dy) && side[idx(x + dx, y + dy)] != Tile::Wall && side[idx(x + dx, y + dy)] != Tile::Void
+                        });
+                        assert!(off, "{}: {t:?} at ({x}, {y}) leads nowhere", m.name);
+                    }
+                }
+            }
         }
     }
 

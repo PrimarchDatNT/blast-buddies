@@ -2,7 +2,7 @@
 //! travel as binary frames: postcard with the runs of zeros packed, over
 //! the WebSocket or (inputs, snapshots, pings) a WebRTC data channel.
 
-use bb_sim::State;
+use bb_sim::{State, Tile};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +46,8 @@ pub enum S2C {
     GameStart { you: u8, names: Vec<String>, state: State, round: u32 },
     /// `ack` is the last of this client's input sequence numbers applied
     /// in `state`. `round` tells a late packet of an earlier round apart.
+    /// The cells of `state` are against those of the round's `GameStart`
+    /// (`against`, `restore`).
     Snapshot { ack: u32, round: u32, state: State },
     Pong { t: f64 },
     Answer { sdp: String },
@@ -81,6 +83,38 @@ pub struct SlotView {
 
 /// What a received frame may unpack to; far above any real message.
 const MAX_UNPACKED: usize = 64 * 1024;
+
+/// The tiles in the order of their codes: `code` gives each its place.
+const TILES: [Tile; 6] = [Tile::Floor, Tile::Wall, Tile::Crate, Tile::Void, Tile::Stairs, Tile::Hole];
+
+fn code(t: Tile) -> usize {
+    match t {
+        Tile::Floor => 0,
+        Tile::Wall => 1,
+        Tile::Crate => 2,
+        Tile::Void => 3,
+        Tile::Stairs => 4,
+        Tile::Hole => 5,
+    }
+}
+
+/// Turns a snapshot's cells into cells against those its round began with
+/// (`base`, which both ends keep from `GameStart`): a cell as it was becomes
+/// the first tile, a zero on the wire, so that a snapshot only carries the
+/// cells that changed, the broken crates. Walls, the tunnels' rock and the
+/// upper floor's gaps cost nothing.
+pub fn against(tiles: &mut [Tile], base: &[Tile]) {
+    for (t, &b) in tiles.iter_mut().zip(base) {
+        *t = TILES[(code(*t) + TILES.len() - code(b)) % TILES.len()];
+    }
+}
+
+/// The cells of `against` as they are again.
+pub fn restore(tiles: &mut [Tile], base: &[Tile]) {
+    for (t, &b) in tiles.iter_mut().zip(base) {
+        *t = TILES[(code(*t) + code(b)) % TILES.len()];
+    }
+}
 
 pub fn encode<T: Serialize>(msg: &T) -> Vec<u8> {
     pack(&postcard::to_allocvec(msg).expect("postcard encoding of an in-memory message cannot fail"))
@@ -159,6 +193,24 @@ mod tests {
         assert_eq!((PROTOCOL, hash), (18, 0xeee5_c884_8e3a_22d1));
     }
 
+    /// A snapshot carries cells against those its round began with: an
+    /// unchanged cell is the first tile (a zero), and the cells come back as
+    /// they were.
+    #[test]
+    fn a_snapshot_sends_only_the_cells_that_changed() {
+        let specs: Vec<PlayerSpec> = (0..2).map(|i| PlayerSpec { team: i, hero: i, skin: 0 }).collect();
+        let layered = bb_sim::maps::MAPS.iter().position(|m| m.levels != bb_sim::Layer::Ground.bit()).unwrap() as u8;
+        let mut st = bb_sim::new_game(layered, 1, &specs);
+        let base = st.tiles.clone();
+        let c = st.tiles.iter().position(|&t| t == bb_sim::Tile::Crate).unwrap();
+        st.tiles[c] = bb_sim::Tile::Floor;
+        let mut wire = st.tiles.clone();
+        against(&mut wire, &base);
+        assert_eq!(wire.iter().filter(|&&t| t != bb_sim::Tile::Floor).count(), 1);
+        restore(&mut wire, &base);
+        assert_eq!(wire, st.tiles);
+    }
+
     #[test]
     fn a_long_run_of_zeros_packs_in_three_bytes() {
         // the empty layers of a game are runs of a thousand zeros and more
@@ -196,11 +248,14 @@ mod tests {
             let boss = bb_sim::maps::get(map).mode.rules().co_op();
             let specs: Vec<PlayerSpec> = (0..8).map(|i| PlayerSpec { team: if boss { 0 } else { i }, hero: i, skin: 0 }).collect();
             let mut st = bb_sim::new_game(map, 1, &specs);
+            let base = st.tiles.clone();
             let mut brains: Vec<ai::Brain> = (0..8).map(ai::Brain::new).collect();
             for _ in 0..3600 {
                 let inputs: Vec<Input> = brains.iter_mut().enumerate().map(|(i, b)| ai::think(&st, i, b)).collect();
                 bb_sim::step(&mut st, &inputs);
-                largest = largest.max(encode(&S2C::Snapshot { ack: 100_000, round: 100_000, state: st.clone() }).len());
+                let mut wire = st.clone();
+                against(&mut wire.tiles, &base);
+                largest = largest.max(encode(&S2C::Snapshot { ack: 100_000, round: 100_000, state: wire }).len());
                 if st.is_over() {
                     break;
                 }

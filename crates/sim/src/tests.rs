@@ -1738,3 +1738,53 @@ fn monsters_hunt_only_on_the_ground() {
     assert!(st.players[0].trapped > 0 || !st.players[0].alive, "touched on the ground");
     assert!(st.players[1].alive && st.players[1].trapped == 0, "not upstairs");
 }
+
+/// Walking onto the stairs takes a hero up; walking back onto them, down.
+#[test]
+fn walking_onto_the_stairs_goes_up_and_back_down() {
+    let mut st = layered_board(&[(2, 2, 0, Layer::Ground), (12, 12, 1, Layer::Ground)]);
+    st.tiles[idx(4, 2)] = Tile::Stairs;
+    st.tiles[lidx(Layer::Upper, 4, 2)] = Tile::Stairs;
+    hold(&mut st, 0, go(Dir::Right), 60);
+    assert_eq!(st.players[0].layer, Layer::Upper, "up the stairs");
+    assert!(tile_of(st.players[0].x) > 4, "and on along the upper floor");
+    hold(&mut st, 0, go(Dir::Left), 60);
+    assert_eq!(st.players[0].layer, Layer::Ground, "back down");
+}
+
+/// Walking into a hole takes a hero down to the tunnels.
+#[test]
+fn walking_into_a_hole_goes_under() {
+    let mut st = layered_board(&[(2, 2, 0, Layer::Ground), (12, 12, 1, Layer::Ground)]);
+    st.tiles[idx(4, 2)] = Tile::Hole;
+    st.tiles[lidx(Layer::Under, 4, 2)] = Tile::Hole;
+    hold(&mut st, 0, go(Dir::Right), 60);
+    assert_eq!(st.players[0].layer, Layer::Under);
+}
+
+/// Standing still on the stairs changes nothing: only walking onto them does.
+#[test]
+fn standing_on_the_stairs_keeps_the_layer() {
+    let mut st = layered_board(&[(4, 2, 0, Layer::Ground), (12, 12, 1, Layer::Ground)]);
+    st.tiles[idx(4, 2)] = Tile::Stairs;
+    st.tiles[lidx(Layer::Upper, 4, 2)] = Tile::Stairs;
+    hold(&mut st, 0, IDLE, 120);
+    assert_eq!(st.players[0].layer, Layer::Ground);
+    hold(&mut st, 0, go(Dir::Right), 30);
+    hold(&mut st, 0, go(Dir::Left), 30);
+    let layer = st.players[0].layer;
+    hold(&mut st, 0, IDLE, 120);
+    assert_eq!(st.players[0].layer, layer, "stopped on the stairs, it stays where it got to");
+}
+
+/// Fire burns its own layer up to the stairs, and not the hero upstairs on them.
+#[test]
+fn fire_does_not_climb_the_stairs() {
+    let mut st = layered_board(&[(4, 2, 0, Layer::Upper), (12, 12, 1, Layer::Ground)]);
+    st.tiles[idx(4, 2)] = Tile::Stairs;
+    st.tiles[lidx(Layer::Upper, 4, 2)] = Tile::Stairs;
+    st.bombs.push(Bomb { fuse: 1, range: 2, ..bomb_at_rest(1, 1, 3, 2) });
+    hold(&mut st, 0, IDLE, 2);
+    assert!(st.flames[idx(4, 2)] > 0, "the ground's stairs burn");
+    assert!(st.players[0].alive && st.players[0].trapped == 0, "the hero on the upper stairs does not");
+}
