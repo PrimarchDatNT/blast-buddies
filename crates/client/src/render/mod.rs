@@ -18,7 +18,7 @@ use bb_sim::airdrop::GIFT_WARN;
 use bb_sim::raid::{Path, RAID_FALL, RAID_WARN};
 use bb_sim::{
     Act, BOSS_OWNER, CELLS, COUNTDOWN_TICKS, Dir, FLAME_CENTER, FLAME_H, FLAME_TICKS, FLAME_V, H, Item, Kind, Monster, Phase, Player,
-    Raid, State, THROW_TICKS, TICK_HZ, TILE, TRAP_TICKS, Tile, W, WINGS_TICKS, in_bounds, idx,
+    Raid, State, THROW_TICKS, TICK_HZ, TILE, TRAP_TICKS, Tile, W, MountKind, in_bounds, idx,
 };
 use bb_sim::Layer as Level;
 use wasm_bindgen::JsCast;

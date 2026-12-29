@@ -317,9 +317,9 @@ impl Ears {
             }
             // a hit takes the jetpack at once, a tank runs dry a tick at a time
             let ticks = st.tick.wrapping_sub(old.tick);
-            if (p.wings as u32) + ticks < o.wings as u32 {
+            if (p.fuel() as u32) + ticks < o.fuel() as u32 {
                 self.say(st, Sound::Shield, key, gain, pan);
-            } else if o.wings > 0 && p.wings == 0 && p.invuln == 0 {
+            } else if o.flying() && !p.flying() && p.invuln == 0 {
                 self.say(st, Sound::Land, key, gain, pan);
             }
             if p.blinks < o.blinks {
@@ -421,9 +421,14 @@ fn merge(plays: &[Play]) -> Vec<Play> {
 #[cfg(test)]
 mod tests {
     use bb_sim::ai::{Brain, think};
-    use bb_sim::{Dir, Input, Mode, PlayerSpec, idx, maps, new_game, step, tile_of};
+    use bb_sim::{Dir, Input, Mode, Mount, MountKind, PlayerSpec, idx, maps, new_game, step, tile_of};
 
     use super::*;
+
+    /// A jetpack with `fuel` ticks left.
+    fn jet(fuel: u16) -> Option<Mount> {
+        Some(Mount { kind: MountKind::Jetpack, fuel, hits: 1 })
+    }
 
     fn game(mode: Mode, players: u8, seed: u64) -> State {
         let specs: Vec<PlayerSpec> = (0..players).map(|i| PlayerSpec { team: if mode == Mode::Boss { 0 } else { i }, hero: i, skin: 0 }).collect();
@@ -483,20 +488,20 @@ mod tests {
         let (mut a, mut b) = (st.clone(), st.clone());
         a.items[c] = Some(Item::Jetpack);
         b.tick += 1;
-        b.players[0].wings = bb_sim::WINGS_TICKS;
+        b.players[0].mount = Some(Mount::new(MountKind::Jetpack));
         assert!(heard(&a, &b).contains(&Sound::Power), "picked up");
         let (mut a, mut b) = (st.clone(), st.clone());
-        a.players[0].wings = 300;
+        a.players[0].mount = jet(300);
         b.tick += 1;
-        b.players[0].wings = 1;
+        b.players[0].mount = jet(1);
         b.players[0].invuln = bb_sim::INVULN_TICKS;
         assert_eq!(heard(&a, &b), [Sound::Shield], "taken by a hit");
         let mut c2 = b.clone();
         c2.tick += 1;
-        c2.players[0].wings = 0;
+        c2.players[0].mount = None;
         assert!(!heard(&b, &c2).contains(&Sound::Land), "no second sound as it comes down after the hit");
         let (mut a, mut b) = (st.clone(), st.clone());
-        a.players[0].wings = 1;
+        a.players[0].mount = jet(1);
         b.tick += 1;
         assert_eq!(heard(&a, &b), [Sound::Land], "the tank ran dry");
     }

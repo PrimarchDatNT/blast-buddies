@@ -1950,11 +1950,35 @@ fn a_bot_does_not_climb_out_into_a_blast() {
     }
 }
 
-/// A hero with fuel `wings` at (x, y) on an open board, the other far off.
-fn flier(x: i32, y: i32, wings: u16) -> State {
+/// The jetpack's full tank.
+const JET: u16 = MountKind::Jetpack.spec().fuel;
+
+/// A jetpack with `fuel` ticks left.
+fn jet(fuel: u16) -> Option<Mount> {
+    Some(Mount { kind: MountKind::Jetpack, fuel, hits: 1 })
+}
+
+/// A hero with a jetpack of `fuel` at (x, y) on an open board, the other far off.
+fn flier(x: i32, y: i32, fuel: u16) -> State {
     let mut st = board(&[(x, y, 0), (20, 12, 1)]);
-    st.players[0].wings = wings;
+    st.players[0].mount = jet(fuel);
     st
+}
+
+/// The jetpack is the first kind of mount: picked up, the hero rides one with
+/// the kind's full tank and the one hit it takes.
+#[test]
+fn a_jetpack_is_a_mount() {
+    assert_eq!(*MountKind::Jetpack.spec(), MountSpec { fuel: 600, hits: 1, speed: 0 });
+    assert_eq!(MountKind::Jetpack.item(), Item::Jetpack);
+    assert_eq!(Mount::new(MountKind::Jetpack), Mount { kind: MountKind::Jetpack, fuel: 600, hits: 1 });
+    let mut st = board(&[(2, 2, 0), (20, 12, 1)]);
+    assert_eq!((st.players[0].mount, st.players[0].fuel()), (None, 0));
+    st.items[idx(3, 2)] = Some(Item::Jetpack);
+    hold(&mut st, 0, go(Dir::Right), 20);
+    let m = st.players[0].mount.expect("riding");
+    assert_eq!((m.kind, m.hits), (MountKind::Jetpack, 1));
+    assert!(m.fuel > 580 && m.fuel == st.players[0].fuel(), "a full tank: {}", m.fuel);
 }
 
 /// Picking up a jetpack sets the hero flying with a full tank; another one
@@ -1964,19 +1988,19 @@ fn picking_up_a_jetpack_fills_it() {
     let mut st = board(&[(2, 2, 0), (20, 12, 1)]);
     st.items[idx(3, 2)] = Some(Item::Jetpack);
     hold(&mut st, 0, go(Dir::Right), 20);
-    assert!(st.players[0].flying() && st.players[0].wings > WINGS_TICKS - 20, "flying with a full tank");
-    st.players[0].wings = 100;
+    assert!(st.players[0].flying() && st.players[0].fuel() > JET - 20, "flying with a full tank");
+    st.players[0].mount = jet(100);
     st.items[idx(6, 2)] = Some(Item::Jetpack);
     while tile_of(st.players[0].x) < 6 {
         hold(&mut st, 0, go(Dir::Right), 1);
     }
-    assert!(st.players[0].wings > WINGS_TICKS - 5, "filled up again: {}", st.players[0].wings);
+    assert!(st.players[0].fuel() > JET - 5, "filled up again: {}", st.players[0].fuel());
 }
 
 /// Flying goes through walls, crates and bombs, and not off the board.
 #[test]
 fn a_jetpack_flies_through_walls_crates_and_bombs() {
-    let mut st = flier(2, 2, WINGS_TICKS);
+    let mut st = flier(2, 2, JET);
     st.players[0].kick = true;
     st.tiles[idx(4, 2)] = Tile::Wall;
     st.tiles[idx(6, 2)] = Tile::Crate;
@@ -2039,7 +2063,7 @@ fn no_bomb_from_the_air_over_a_wall() {
 #[test]
 fn flying_over_a_hole_keeps_the_layer() {
     let mut st = layered_board(&[(2, 2, 0, Layer::Ground), (20, 12, 1, Layer::Ground)]);
-    st.players[0].wings = WINGS_TICKS;
+    st.players[0].mount = jet(JET);
     st.tiles[idx(4, 2)] = Tile::Hole;
     st.tiles[lidx(Layer::Under, 4, 2)] = Tile::Hole;
     st.tiles[idx(7, 2)] = Tile::Stairs;
@@ -2053,7 +2077,7 @@ fn flying_over_a_hole_keeps_the_layer() {
 /// foot it would go all the way round.
 #[test]
 fn a_flying_bot_takes_a_short_cut_through_walls() {
-    let mut st = flier(2, 6, WINGS_TICKS);
+    let mut st = flier(2, 6, JET);
     // a wall from top to bottom but for a gap far below
     for y in 0..H - 1 {
         st.tiles[idx(4, y)] = Tile::Wall;
@@ -2076,11 +2100,11 @@ fn a_flying_bot_never_lands_in_a_wall() {
         let mut brains: Vec<ai::Brain> = (0..4).map(|i| ai::Brain::new(seed * 10 + i)).collect();
         for _ in 0..2400 {
             if matches!(st.phase, Phase::Playing) {
-                for p in st.players.iter_mut().filter(|p| p.alive && p.wings == 0 && p.trapped == 0) {
-                    p.wings = WINGS_TICKS / 4;
+                for p in st.players.iter_mut().filter(|p| p.alive && p.fuel() == 0 && p.trapped == 0) {
+                    p.mount = jet(JET / 4);
                 }
             }
-            let landing: Vec<bool> = st.players.iter().map(|p| p.alive && p.wings == 1 && p.invuln == 0).collect();
+            let landing: Vec<bool> = st.players.iter().map(|p| p.alive && p.fuel() == 1 && p.invuln == 0).collect();
             let inputs: Vec<Input> = (0..4).map(|i| ai::think(&st, i, &mut brains[i])).collect();
             for (i, p) in st.players.iter().enumerate() {
                 if landing[i] {
@@ -2113,11 +2137,11 @@ fn a_flying_bot_takes_a_hole_only_on_foot() {
             st.tiles[lidx(Layer::Under, 4, y)] = Tile::Floor;
         }
         st.items[lidx(Layer::Under, 4, 8)] = Some(Item::Kick);
-        st.players[0].wings = fuel;
+        st.players[0].mount = jet(fuel);
         let mut brain = ai::Brain::new(1);
         for _ in 0..300 + 3 * fuel as u32 {
             let p = &st.players[0];
-            if p.wings == 1 {
+            if p.fuel() == 1 {
                 assert!(walkable(st.tile_at(p.layer, tile_of(p.x), tile_of(p.y))), "fuel {fuel}: ran dry over the wall");
             }
             let input = ai::think(&st, 0, &mut brain);
@@ -2159,7 +2183,7 @@ fn a_hero_does_not_come_down_onto_a_monster() {
     for m in &mut st.monsters {
         m.act = Act::Roam;
     }
-    st.players[0].wings = 1;
+    st.players[0].mount = jet(1);
     // nearer the monster's cell than any other
     st.players[0].x = center(6) - 300;
     hold(&mut st, 0, IDLE, 1);

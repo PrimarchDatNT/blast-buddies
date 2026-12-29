@@ -249,7 +249,7 @@ struct Search {
 fn search(st: &State, me: usize, enter: impl Fn(usize, u32) -> bool) -> Search {
     let (sx, sy) = st.player_tile(me);
     let tpt = ticks_per_tile(st, me);
-    let fuel = st.players[me].wings as u32;
+    let fuel = st.players[me].fuel() as u32;
     let mut s = Search { dist: vec![u32::MAX; LAYERS * CELLS], first: vec![None; LAYERS * CELLS], order: Vec::with_capacity(CELLS) };
     let start = lidx(st.players[me].layer, sx, sy);
     s.dist[start] = 0;
@@ -477,7 +477,7 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
             down.order.iter().copied().find(|&c| stands(st, c) && (!safe || danger[c] == SAFE) && (!clear || free(c)))
         };
         if let Some(c) = stand(true, true).or_else(|| stand(true, false)).or_else(|| stand(false, false))
-            && (down.dist[c] + 5) * tpt >= p.wings as u32
+            && (down.dist[c] + 5) * tpt >= p.fuel() as u32
         {
             return press(down.first[c], false);
         }

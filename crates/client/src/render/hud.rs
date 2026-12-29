@@ -74,7 +74,7 @@ pub(super) fn draw_hud(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
             for (k, (item, count)) in has.iter().rev().enumerate() {
                 let hx = x + w - 11.0 - k as f64 * gap;
                 // the jetpack blinks in its last seconds, its tank under it
-                let fuel = (*item == Item::Jetpack).then_some(p.wings);
+                let fuel = (*item == Item::Jetpack).then_some(p.fuel());
                 if fuel.is_some_and(|f| f < 3 * TICK_HZ as u16 && (f / 10) % 2 == 0) {
                     ctx.set_global_alpha(0.35);
                 }
@@ -89,7 +89,7 @@ pub(super) fn draw_hud(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
                     ctx.set_fill_style_str(INK);
                     ctx.fill_rect(hx - full / 2.0 - 1.0, y + 22.0, full + 2.0, 4.0);
                     ctx.set_fill_style_str(if f < 3 * TICK_HZ as u16 { RED_D } else { "#ffb020" });
-                    ctx.fill_rect(hx - full / 2.0, y + 23.0, full * f as f64 / WINGS_TICKS as f64, 2.0);
+                    ctx.fill_rect(hx - full / 2.0, y + 23.0, full * f as f64 / MountKind::Jetpack.spec().fuel as f64, 2.0);
                 }
                 if *count > 1 {
                     ink_text(ctx, &count.to_string(), (hx + 5.0, y + 20.0), 9.0, 800, INK, "center");

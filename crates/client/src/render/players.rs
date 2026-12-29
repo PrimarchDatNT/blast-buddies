@@ -261,11 +261,11 @@ pub(super) fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: 
     }
     // on its back: behind it, but when it shows its back
     if p.flying() && !pose.back {
-        jetpack(ctx, x, y - pose.lift, &pose, p.wings, v.time);
+        jetpack(ctx, x, y - pose.lift, &pose, p.fuel(), v.time);
     }
     heroes::draw_hero(ctx, p.hero as usize, x, y, 1.0, &pose);
     if p.flying() && pose.back {
-        jetpack(ctx, x, y - pose.lift, &pose, p.wings, v.time);
+        jetpack(ctx, x, y - pose.lift, &pose, p.fuel(), v.time);
     }
     ctx.set_global_alpha(1.0);
     if p.frozen > 0 {

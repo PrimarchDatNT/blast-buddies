@@ -13,6 +13,7 @@ mod heroes;
 mod layers;
 pub mod maps;
 mod modes;
+mod mounts;
 pub mod monsters;
 pub mod raid;
 
@@ -20,6 +21,7 @@ pub use airdrop::Airdrop;
 pub use heroes::HEROES;
 pub use layers::{LAYERS, Layer, lidx};
 pub use modes::{Rules, Waves};
+pub use mounts::{Mount, MountKind, MountSpec};
 pub use monsters::{Act, Boss, Kind, Monster};
 pub use raid::Raid;
 
@@ -69,8 +71,6 @@ pub const CURSE_TICKS: u16 = 6 * TICK_HZ as u16;
 const SLOW_SPEED: i32 = 30;
 /// Jumps a player can carry, and the cells one goes at most and at least.
 pub const MAX_BLINKS: u8 = 2;
-/// How long a jetpack's tank lasts.
-pub const WINGS_TICKS: u16 = 10 * TICK_HZ as u16;
 pub const BLINK_CELLS: i32 = 4;
 const BLINK_MIN: i32 = 2;
 /// Power-ups that fall from a player who is out for good, at most, and how
@@ -218,7 +218,7 @@ pub enum Item {
     Blink,
     /// A trap: for a while its taker walks slowly, or the wrong way.
     Skull,
-    /// Flies over walls, crates and bombs for WINGS_TICKS; a hit costs it.
+    /// Brings a jetpack to ride (`MountKind::Jetpack`).
     Jetpack,
 }
 
@@ -283,9 +283,10 @@ pub struct Player {
     pub remote: bool,
     /// Jumps left.
     pub blinks: u8,
-    /// Ticks of flight left on a jetpack: it flies over walls, crates and
-    /// bombs (`State::solid_for`), and comes down when they run out (`land`).
-    pub wings: u16,
+    /// What it rides, if anything: it flies over walls, crates and bombs
+    /// (`State::solid_for`), and comes down when the fuel runs out or the
+    /// mount has taken its hits (`land`).
+    pub mount: Option<Mount>,
     /// Ticks left in which its bombs have the full range (`reach`).
     pub boost: u16,
     /// Ticks left of a skull's curse: walking slowly, or the wrong way.
@@ -465,7 +466,7 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
                 glove: false,
                 remote: false,
                 blinks: 0,
-                wings: 0,
+                mount: None,
                 boost: 0,
                 slow: 0,
                 dizzy: 0,
@@ -600,9 +601,14 @@ impl State {
 }
 
 impl Player {
-    /// Whether it is up on a jetpack.
+    /// Whether it is up on a mount.
     pub fn flying(&self) -> bool {
-        self.wings > 0
+        self.mount.is_some()
+    }
+
+    /// Ticks of flight its mount has left; 0 on foot.
+    pub fn fuel(&self) -> u16 {
+        self.mount.map_or(0, |m| m.fuel)
     }
 
     /// The range of a bomb it places now.
@@ -612,7 +618,8 @@ impl Player {
 
     /// Units it walks per tick when free.
     pub fn pace(&self) -> i32 {
-        if self.slow > 0 { SLOW_SPEED } else { speed_units(self.speed) }
+        let lift = self.mount.map_or(0, |m| m.kind.spec().speed);
+        if self.slow > 0 { SLOW_SPEED } else { speed_units(self.speed + lift) }
     }
 
     /// Where its keys take it. `input` itself stays as pressed: prediction
@@ -661,9 +668,8 @@ impl Player {
                 (self.slow, self.dizzy) = if luck % 2 == 0 { (CURSE_TICKS, 0) } else { (0, CURSE_TICKS) };
                 false
             }
-            // another one fills the tank up again
             Item::Jetpack => {
-                self.wings = WINGS_TICKS;
+                self.ride(MountKind::Jetpack);
                 false
             }
         };
@@ -672,6 +678,12 @@ impl Player {
         } else if spare {
             self.needles = (self.needles + 1).min(MAX_NEEDLES);
         }
+    }
+
+    /// Gets on a fresh mount of `kind`: another of the kind it rides fills
+    /// the tank and its hits up again, one of another kind takes its place.
+    fn ride(&mut self, kind: MountKind) {
+        self.mount = Some(Mount::new(kind));
     }
 
     /// Everything it has picked up and still has.
@@ -690,17 +702,20 @@ impl Player {
         many.into_iter().flat_map(|(item, n)| std::iter::repeat_n(item, n as usize)).collect()
     }
 
-    /// Fire or a monster got the player: it is trapped, unless its jetpack
-    /// or else its shield takes the hit and gives it a moment to get away.
-    /// The jetpack is lost: it comes down on the next tick (`land`).
+    /// Fire or a monster got the player: it is trapped, unless its mount or
+    /// else its shield takes the hit and gives it a moment to get away. A
+    /// mount that has taken all its hits comes down on the next tick (`land`).
     pub(crate) fn hit(&mut self) {
         // the hit breaks the ice
         if self.frozen > 0 {
             self.frozen = 0;
             self.thaw = THAW_TICKS;
         }
-        if self.wings > 0 {
-            self.wings = 1;
+        if let Some(m) = &mut self.mount {
+            m.hits = m.hits.saturating_sub(1);
+            if m.hits == 0 {
+                m.fuel = 1;
+            }
             self.invuln = INVULN_TICKS;
         } else if self.shield > 0 {
             self.shield -= 1;
@@ -710,13 +725,13 @@ impl Player {
         }
     }
 
-    /// An ice spike got the free player: it freezes, unless its shield takes
-    /// the hit.
+    /// An ice spike got the free player: it freezes, unless its mount or its
+    /// shield takes the hit.
     pub(crate) fn chill(&mut self) {
         if self.frozen > 0 || self.thaw > 0 {
             return;
         }
-        if self.shield > 0 || self.wings > 0 {
+        if self.shield > 0 || self.mount.is_some() {
             self.hit();
         } else {
             self.frozen = FROZEN_TICKS;
@@ -796,9 +811,10 @@ fn update_player(st: &mut State, i: usize) {
         haunt(p);
         return;
     }
-    if p.wings > 0 {
-        p.wings -= 1;
-        if p.wings == 0 {
+    if let Some(m) = &mut p.mount {
+        m.fuel = m.fuel.saturating_sub(1);
+        if m.fuel == 0 {
+            p.mount = None;
             land(st, i);
         }
     }
