@@ -271,10 +271,11 @@ fn search(st: &State, me: usize, enter: impl Fn(usize, u32) -> bool) -> Search {
                 // surely up in the air, with the tank to get on: over anything
                 lidx(layer, nx, ny)
             } else if arrive < fuel + tpt {
-                // up or down by then, it cannot tell: only where it can stand
-                // on its own layer either way; off stairs or a hole up in the
-                // air it would go over the next cell, not to the other layer
-                if st.solid_on(layer, nx, ny, me) {
+                // up or down by then, it cannot tell: only onto the floor of
+                // its own layer (off stairs or a hole up in the air it would go
+                // over the next cell, not to the other layer); over a bomb it
+                // flies, and coming down on one it is set beside it (`land`)
+                if !walkable(st.tile_at(layer, nx, ny)) {
                     continue;
                 }
                 lidx(layer, nx, ny)
@@ -470,8 +471,12 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
     if p.flying() && !stands(st, here) {
         let tpt = ticks_per_tile(st, me);
         let down = search(st, me, |n, _| !block[n]);
-        let stand = |safe: bool| down.order.iter().copied().find(|&c| stands(st, c) && (!safe || danger[c] == SAFE));
-        if let Some(c) = stand(true).or_else(|| stand(false))
+        // a cell with no bomb in it first: it cannot come down on one
+        let free = |c: usize| st.bomb_on(Layer::of(c), cell_xy(c).0, cell_xy(c).1).is_none_or(|k| st.bombs[k].pass & (1 << me) != 0);
+        let stand = |safe: bool, clear: bool| {
+            down.order.iter().copied().find(|&c| stands(st, c) && (!safe || danger[c] == SAFE) && (!clear || free(c)))
+        };
+        if let Some(c) = stand(true, true).or_else(|| stand(true, false)).or_else(|| stand(false, false))
             && (down.dist[c] + 5) * tpt >= p.wings as u32
         {
             return press(down.first[c], false);

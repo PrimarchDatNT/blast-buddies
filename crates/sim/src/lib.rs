@@ -894,23 +894,26 @@ pub fn led_to(tile: Tile, layer: Layer) -> Layer {
 }
 
 /// A hero whose flight is over comes down in the middle of a cell of its
-/// layer it can stand in: its own if it can, else the nearest, one that is
-/// not burning if there is one.
+/// layer it can stand in, the one whose middle is nearest to where it is:
+/// one with no monster, no fire and no skull if there is one, else one with
+/// no monster, else any.
 fn land(st: &mut State, i: usize) {
-    let layer = st.players[i].layer;
-    let (tx, ty) = st.player_tile(i);
+    let p = &st.players[i];
+    let (layer, px, py) = (p.layer, p.x as i64, p.y as i64);
     let stand = |x: i32, y: i32| {
-        in_bounds(x, y)
-            && walkable(st.tile_at(layer, x, y))
-            && st.bomb_on(layer, x, y).is_none_or(|k| st.bombs[k].pass & (1 << i) != 0)
+        walkable(st.tile_at(layer, x, y)) && st.bomb_on(layer, x, y).is_none_or(|k| st.bombs[k].pass & (1 << i) != 0)
     };
-    // the cells r steps off, in a fixed order
-    let ring = |r: i32| (-r..=r).flat_map(move |dy| {
-        let dx = r - dy.abs();
-        if dx == 0 { vec![(0, dy)] } else { vec![(-dx, dy), (dx, dy)] }
-    });
-    let near = || (0..W + H).flat_map(ring).map(|(dx, dy)| (tx + dx, ty + dy));
-    let spot = near().find(|&(x, y)| stand(x, y) && st.flames[lidx(layer, x, y)] == 0).or_else(|| near().find(|&(x, y)| stand(x, y)));
+    let monster = |x: i32, y: i32| layer == Layer::Ground && st.monsters.iter().any(|m| m.solid() && m.cells().contains(&(x, y)));
+    let spot = (0..H)
+        .flat_map(|y| (0..W).map(move |x| (x, y)))
+        .filter(|&(x, y)| stand(x, y))
+        .min_by_key(|&(x, y)| {
+            let c = lidx(layer, x, y);
+            let calm = st.flames[c] == 0 && st.items[c] != Some(Item::Skull);
+            let rank = if monster(x, y) { 2 } else if calm { 0 } else { 1 };
+            let (dx, dy) = (center(x) as i64 - px, center(y) as i64 - py);
+            (rank, dx * dx + dy * dy)
+        });
     if let Some((x, y)) = spot {
         let p = &mut st.players[i];
         (p.x, p.y) = (center(x), center(y));

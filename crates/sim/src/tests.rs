@@ -2126,3 +2126,58 @@ fn a_flying_bot_takes_a_hole_only_on_foot() {
         assert!(st.players[0].kick, "fuel {fuel}: it got down to the kick");
     }
 }
+
+/// Running dry almost across a wall, a hero comes down on the far side,
+/// nearest to where it is, not back where it came from.
+#[test]
+fn a_jetpack_running_dry_mid_crossing_lands_ahead() {
+    for d in [Dir::Right, Dir::Down] {
+        let mut st = flier(6, 6, 1);
+        for k in 0..W.max(H) {
+            let (x, y) = if d == Dir::Right { (5, k) } else { (k, 5) };
+            if in_bounds(x, y) {
+                st.tiles[idx(x, y)] = Tile::Wall;
+            }
+        }
+        // over the wall, nearly out of it
+        let (dx, dy) = d.delta();
+        (st.players[0].x, st.players[0].y) = (center(6 - dx) + dx * 420, center(6 - dy) + dy * 420);
+        hold(&mut st, 0, IDLE, 1);
+        assert_eq!(st.player_tile(0), (6, 6), "{d:?}: down ahead of the wall");
+    }
+}
+
+/// A hero coming down does not land in a monster.
+#[test]
+fn a_hero_does_not_come_down_onto_a_monster() {
+    let mut st = arena(&[(6, 5), (12, 12)]);
+    // the monster's cell is the only open one next to it
+    for (x, y) in [(6, 5), (6, 4), (6, 6), (7, 5)] {
+        st.tiles[idx(x, y)] = Tile::Wall;
+    }
+    monsters::spawn(&mut st, Kind::Slime, 5, 5);
+    for m in &mut st.monsters {
+        m.act = Act::Roam;
+    }
+    st.players[0].wings = 1;
+    // nearer the monster's cell than any other
+    st.players[0].x = center(6) - 300;
+    hold(&mut st, 0, IDLE, 1);
+    assert_ne!(st.player_tile(0), (5, 5), "not onto the monster");
+    assert_eq!(st.players[0].trapped, 0);
+}
+
+/// Nor on a skull, when there is a cell without one.
+#[test]
+fn a_hero_does_not_come_down_onto_a_skull() {
+    let mut st = flier(5, 2, 1);
+    // the skull's cell is the only open one next to it
+    for (x, y) in [(5, 2), (5, 1), (5, 3), (4, 2)] {
+        st.tiles[idx(x, y)] = Tile::Wall;
+    }
+    st.items[idx(6, 2)] = Some(Item::Skull);
+    st.players[0].x = center(5) + 300;
+    hold(&mut st, 0, IDLE, 1);
+    assert_ne!(st.player_tile(0), (6, 2), "not onto the skull");
+    assert_eq!((st.players[0].slow, st.players[0].dizzy), (0, 0), "not cursed");
+}
