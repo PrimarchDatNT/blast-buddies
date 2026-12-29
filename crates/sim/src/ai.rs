@@ -384,7 +384,7 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
             }
         } else if clear {
             let youngest = st.bombs.iter().filter(remote).map(|b| REMOTE_FUSE.saturating_sub(b.fuse)).min().unwrap_or(0);
-            let target = if st.mode == Mode::Boss {
+            let target = if st.mode.rules().co_op() {
                 st.monsters.iter().filter(|m| m.solid() && m.hurtable()).flat_map(|m| m.cells()).any(|(x, y)| on(x, y))
             } else {
                 st.players.iter().any(|q| q.alive && q.team != p.team && on(tile_of(q.x), tile_of(q.y)))
@@ -399,7 +399,7 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
     let here = idx(tx, ty);
     let danger = danger_map(st, None);
     let team = p.team;
-    let boss = st.mode == Mode::Boss;
+    let boss = st.mode.rules().co_op();
     let mut bomb_cells = vec![false; CELLS];
     for b in &st.bombs {
         bomb_cells[idx(b.tx as i32, b.ty as i32)] = true;

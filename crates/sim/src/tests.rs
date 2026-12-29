@@ -1525,3 +1525,41 @@ fn brush_maps_play_like_their_themes_maps() {
         assert_eq!(monsters::Boss::of(m.theme), monsters::Boss::of(base), "{}", m.name);
     }
 }
+
+/// Each mode answers for its own rules: who plays with whom, lives, the
+/// length of a round, the odds of an item.
+#[test]
+fn each_mode_has_its_rules() {
+    let battle = Mode::Battle.rules();
+    assert!(!battle.co_op());
+    assert_eq!((battle.lives(), battle.round_ticks()), (1, ROUND_TICKS));
+    assert_eq!(battle.item_odds(), &BATTLE_ODDS[..]);
+    assert!(battle.raids() && battle.airdrops());
+    let boss = Mode::Boss.rules();
+    assert!(boss.co_op());
+    assert_eq!((boss.lives(), boss.round_ticks()), (BOSS_LIVES, BOSS_ROUND_TICKS));
+    assert_eq!(boss.item_odds(), &BOSS_ODDS[..]);
+    assert!(boss.raids() && boss.airdrops());
+}
+
+/// A boss round is lost, with no winner, once nobody is left to play.
+#[test]
+fn boss_round_is_lost_when_nobody_is_left() {
+    let specs: Vec<PlayerSpec> = (0..2).map(|i| PlayerSpec { team: i, hero: i, skin: 0 }).collect();
+    let mut st = new_game(maps::first(Mode::Boss), 7, &specs);
+    st.phase = Phase::Playing;
+    for p in &mut st.players {
+        (p.alive, p.respawn, p.lives) = (false, 0, 0);
+    }
+    step(&mut st, &[IDLE, IDLE]);
+    assert!(matches!(st.phase, Phase::Over { winner: None, .. }), "{:?}", st.phase);
+}
+
+/// In a battle the last team standing wins.
+#[test]
+fn battle_round_goes_to_the_last_team() {
+    let mut st = board(&[(1, 1, 0), (5, 5, 1)]);
+    (st.players[0].alive, st.players[0].lives) = (false, 0);
+    step(&mut st, &[IDLE, IDLE]);
+    assert!(matches!(st.phase, Phase::Over { winner: Some(1), .. }), "{:?}", st.phase);
+}

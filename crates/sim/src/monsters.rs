@@ -390,23 +390,9 @@ fn crush(st: &mut State, cells: &[(i32, i32)]) {
     }
 }
 
-/// Moves the monsters and runs the boss's attacks; also brings the boss in
-/// once the first wave is gone.
+/// Moves the monsters and runs the boss's attacks (the boss mode brings them
+/// in: `modes::boss`).
 pub(crate) fn act(st: &mut State) {
-    if st.mode != Mode::Boss {
-        return;
-    }
-    if st.wave == 1 && st.monsters.is_empty() {
-        st.wave = 2;
-        st.wave_in = WAVE_GAP;
-    }
-    if st.wave_in > 0 {
-        st.wave_in -= 1;
-        if st.wave_in == 0 {
-            let (lx, ly) = (st.lair.0 as i32, st.lair.1 as i32);
-            spawn(st, Kind::Boss, lx, ly);
-        }
-    }
     if st.monsters.is_empty() {
         return;
     }

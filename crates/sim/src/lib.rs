@@ -11,11 +11,13 @@ pub mod ai;
 pub mod airdrop;
 mod heroes;
 pub mod maps;
+mod modes;
 pub mod monsters;
 pub mod raid;
 
 pub use airdrop::Airdrop;
 pub use heroes::HEROES;
+pub use modes::Rules;
 pub use monsters::{Act, Boss, Kind, Monster};
 pub use raid::Raid;
 
@@ -394,9 +396,9 @@ pub fn rand_next(state: &mut u64) -> u32 {
 pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
     let def = maps::get(map);
     let mut rng = splitmix(seed);
-    let built = def.build(&mut rng);
+    let mut built = def.build(&mut rng);
     let spawns = built.spawns;
-    let boss = def.mode == Mode::Boss;
+    let rules = def.mode.rules();
     let players: Vec<Player> = specs
         .iter()
         .take(MAX_PLAYERS)
@@ -404,8 +406,7 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
         .map(|(i, s)| {
             let (tx, ty) = spawns[maps::SPAWN_ORDER[i]];
             Player {
-                // the boss mode is co-operative
-                team: if boss { 0 } else { s.team },
+                team: if rules.co_op() { 0 } else { s.team },
                 hero: s.hero,
                 skin: s.skin,
                 x: center(tx),
@@ -430,7 +431,7 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
                 boost: 0,
                 slow: 0,
                 dizzy: 0,
-                lives: if boss { BOSS_LIVES } else { 1 },
+                lives: rules.lives(),
                 respawn: 0,
                 home: (tx as u8, ty as u8),
                 input: Input::default(),
@@ -444,7 +445,7 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
         map,
         mode: def.mode,
         theme: def.theme,
-        tiles: built.tiles,
+        tiles: std::mem::take(&mut built.tiles),
         items: vec![None; CELLS],
         flames: vec![0; CELLS],
         flame_shape: vec![0; CELLS],
@@ -458,15 +459,13 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
         wave_in: 0,
         lair: (built.lair.0 as u8, built.lair.1 as u8),
         phase: Phase::Countdown(COUNTDOWN_TICKS),
-        time_left: if boss { BOSS_ROUND_TICKS } else { ROUND_TICKS },
+        time_left: rules.round_ticks(),
         raid: None,
         raid_in: raid::RAID_FIRST,
         airdrop: None,
         airdrop_in: airdrop::GIFT_FIRST,
     };
-    if boss {
-        monsters::first_wave(&mut st, &built.monsters);
-    }
+    rules.setup(&mut st, &built);
     st
 }
 
@@ -666,9 +665,15 @@ pub fn step(st: &mut State, inputs: &[Input]) {
     roll_bombs(st);
     fly_bombs(st);
     release_bomb_passes(st);
+    let rules = st.mode.rules();
+    rules.tick(st);
     monsters::act(st);
-    raid::update(st);
-    airdrop::update(st);
+    if rules.raids() {
+        raid::update(st);
+    }
+    if rules.airdrops() {
+        airdrop::update(st);
+    }
     explode_bombs(st);
     monsters::take_hits(st);
     resolve_players(st);
@@ -1048,7 +1053,7 @@ fn roll_item_with(st: &mut State, chance: u32) -> Option<Item> {
     if st.rand() % 100 >= chance {
         return None;
     }
-    let odds = if st.mode == Mode::Boss { &BOSS_ODDS } else { &BATTLE_ODDS };
+    let odds = st.mode.rules().item_odds();
     let mut roll = st.rand() % 100;
     for &(item, share) in odds {
         if roll < share {
@@ -1252,30 +1257,8 @@ fn revive(st: &mut State) {
 }
 
 fn check_round_end(st: &mut State) {
-    if st.mode == Mode::Boss {
-        let outcome = if !st.players.iter().any(|p| p.alive || p.respawn > 0) {
-            Some(None)
-        } else if monsters::boss_beaten(st) {
-            Some(Some(0))
-        } else if st.time_left == 0 {
-            Some(None)
-        } else {
-            None
-        };
-        if let Some(winner) = outcome {
-            st.phase = Phase::Over { winner, left: OVER_TICKS };
-        }
-        return;
-    }
-    let mut teams = 0u32;
-    for p in st.players.iter().filter(|p| p.alive) {
-        teams |= 1 << p.team;
-    }
-    if teams.count_ones() <= 1 {
-        let winner = if teams == 0 { None } else { Some(teams.trailing_zeros() as u8) };
+    if let Some(winner) = st.mode.rules().outcome(st) {
         st.phase = Phase::Over { winner, left: OVER_TICKS };
-    } else if st.time_left == 0 {
-        st.phase = Phase::Over { winner: None, left: OVER_TICKS };
     }
 }
 
