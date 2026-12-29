@@ -189,7 +189,8 @@ impl Ears {
             self.held.retain(|h| !matches!(h.play.sound, Sound::Win | Sound::Lose | Sound::Draw));
             self.hold(sound, me, st.tick + confirm, 1.0, 0.0);
         }
-        if old.wave_in == 0 && st.wave_in > 0 {
+        let coming = |s: &State| s.waves().is_some_and(|w| w.wave_in > 0);
+        if !coming(old) && coming(st) {
             self.say(st, Sound::Alarm, 0, 1.0, 0.0);
         }
         if let Some(r) = st.raid {

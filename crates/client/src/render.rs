@@ -3163,8 +3163,8 @@ fn draw_warnings(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
             _ => {}
         }
     }
-    if st.wave_in > 0 {
-        land_mark(ctx, (st.lair.0 as i32, st.lair.1 as i32), pulse);
+    if let Some(w) = st.waves().filter(|w| w.wave_in > 0) {
+        land_mark(ctx, (w.lair.0 as i32, w.lair.1 as i32), pulse);
     }
 }
 
@@ -3392,9 +3392,9 @@ fn draw_boss_status(ctx: &CanvasRenderingContext2d, v: &View) {
         ctx.set_stroke_style_str(INK);
         ctx.set_line_width(2.0);
         ctx.stroke();
-    } else if st.wave_in > 0 {
+    } else if st.waves().is_some_and(|w| w.wave_in > 0) {
         pill(ctx, cx, cy, "Boss sắp tới!", 12.0, None, RED);
-    } else if st.wave == 1 {
+    } else if st.waves().is_some_and(|w| w.wave == 1) {
         let left = st.monsters.iter().filter(|m| m.alive()).count();
         pill(ctx, cx, cy, &format!("Đợt 1 · còn {left} quái"), 12.0, None, AMBER);
     }
@@ -3877,7 +3877,7 @@ fn draw_overlay(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
             card(ctx, (cx - w / 2.0, cy - h / 2.0, w, h), 16.0, GREEN, 4.0);
             ink_text(ctx, "BẮT ĐẦU!", (cx, cy + 2.0), 38.0, 800, INK, "center");
         }
-        Phase::Playing if st.wave_in > bb_sim::monsters::WAVE_GAP / 3 => {
+        Phase::Playing if st.waves().is_some_and(|w| w.wave_in > bb_sim::monsters::WAVE_GAP / 3) => {
             let (w, h) = (380.0, 86.0);
             let wob = (v.time / 70.0).sin() * 2.0;
             card(ctx, (cx - w / 2.0, cy - h / 2.0 - 60.0 + wob, w, h), 16.0, RED, 4.0);

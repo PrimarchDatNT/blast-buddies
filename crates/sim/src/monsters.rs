@@ -345,7 +345,6 @@ pub(crate) fn spawn(st: &mut State, kind: Kind, tx: i32, ty: i32) {
 
 /// Puts the first monsters on some of the map's start cells.
 pub(crate) fn first_wave(st: &mut State, starts: &[(i32, i32)]) {
-    st.wave = 1;
     let mut cells = starts.to_vec();
     for i in (1..cells.len()).rev() {
         let j = st.rand() as usize % (i + 1);
@@ -358,7 +357,7 @@ pub(crate) fn first_wave(st: &mut State, starts: &[(i32, i32)]) {
 }
 
 pub(crate) fn boss_beaten(st: &State) -> bool {
-    st.wave == 2 && st.wave_in == 0 && !st.monsters.iter().any(|m| m.kind == Kind::Boss)
+    st.waves.is_some_and(|w| w.wave == 2 && w.wave_in == 0) && !st.monsters.iter().any(|m| m.kind == Kind::Boss)
 }
 
 /// Whether the boss fits with its top-left cell at (ax, ay). Crates do

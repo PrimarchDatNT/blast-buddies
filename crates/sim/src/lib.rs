@@ -17,7 +17,7 @@ pub mod raid;
 
 pub use airdrop::Airdrop;
 pub use heroes::HEROES;
-pub use modes::Rules;
+pub use modes::{Rules, Waves};
 pub use monsters::{Act, Boss, Kind, Monster};
 pub use raid::Raid;
 
@@ -313,13 +313,8 @@ pub struct State {
     pub players: Vec<Player>,
     pub monsters: Vec<Monster>,
     pub next_monster: u32,
-    /// Boss mode: 1 while the first monsters are out, 2 once the boss
-    /// is coming or here.
-    pub wave: u8,
-    /// Ticks until the boss lands; 0 when it is not on its way.
-    pub wave_in: u16,
-    /// Top-left cell of the 2×2 spot where the boss lands.
-    pub lair: (u8, u8),
+    /// The boss mode's waves; None in the other modes.
+    pub waves: Option<Waves>,
     pub phase: Phase,
     pub time_left: u32,
     /// The air raid under way, if any.
@@ -455,9 +450,7 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
         players,
         monsters: Vec::new(),
         next_monster: 1,
-        wave: 0,
-        wave_in: 0,
-        lair: (built.lair.0 as u8, built.lair.1 as u8),
+        waves: None,
         phase: Phase::Countdown(COUNTDOWN_TICKS),
         time_left: rules.round_ticks(),
         raid: None,
@@ -470,6 +463,11 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
 }
 
 impl State {
+    /// The boss mode's waves, in a boss round.
+    pub fn waves(&self) -> Option<&Waves> {
+        self.waves.as_ref()
+    }
+
     pub fn tile(&self, tx: i32, ty: i32) -> Tile {
         if in_bounds(tx, ty) { self.tiles[idx(tx, ty)] } else { Tile::Wall }
     }

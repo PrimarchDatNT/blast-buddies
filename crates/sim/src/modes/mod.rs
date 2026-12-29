@@ -6,6 +6,8 @@
 mod battle;
 mod boss;
 
+pub use boss::Waves;
+
 use crate::{Item, Mode, State, maps};
 
 pub trait Rules: Sync {

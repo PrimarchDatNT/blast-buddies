@@ -497,7 +497,7 @@ impl App {
             "flames": st.flames.iter().filter(|&&f| f > 0).count(),
             "crates": st.tiles.iter().filter(|&&t| t == bb_sim::Tile::Crate).count(),
             "boss": st.mode == GameMode::Boss,
-            "wave": st.wave,
+            "wave": st.waves().map_or(0, |w| w.wave),
             "raid": st.raid.map(|r| serde_json::json!({ "t": r.t, "plane": plane_art::PLANES[planes::flying(st)].name })),
             "airdrop": st.airdrop.as_ref().map(|a| serde_json::json!({ "t": a.t, "gifts": a.gifts.len() })),
             "monsters": st.monsters.len(),

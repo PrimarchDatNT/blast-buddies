@@ -638,7 +638,7 @@ fn arena(players: &[(i32, i32)]) -> State {
     assert_eq!(st.mode, Mode::Boss);
     st.tiles.iter_mut().for_each(|t| *t = Tile::Floor);
     st.monsters.clear();
-    st.wave = 0;
+    st.waves.as_mut().unwrap().wave = 0;
     for (p, &(x, y)) in st.players.iter_mut().zip(players) {
         p.x = center(x);
         p.y = center(y);
@@ -659,7 +659,7 @@ fn boss_mode_puts_everyone_on_one_team_against_a_first_wave() {
     let specs: Vec<PlayerSpec> = (0..4).map(|i| PlayerSpec { team: i, hero: i, skin: 0 }).collect();
     let st = new_game(maps::first(Mode::Boss), 3, &specs);
     assert!(st.players.iter().all(|p| p.team == 0 && p.lives == BOSS_LIVES));
-    assert_eq!(st.wave, 1);
+    assert_eq!(st.waves().unwrap().wave, 1);
     assert!(st.monsters.len() >= 6 && st.monsters.iter().all(|m| m.kind != Kind::Boss));
     assert_eq!(st.time_left, BOSS_ROUND_TICKS);
 }
@@ -696,7 +696,7 @@ fn player_fire_kills_monsters_but_boss_fire_does_not() {
 #[test]
 fn beating_the_boss_wins_the_round() {
     let mut st = arena(&[(1, 11), (17, 11)]);
-    st.wave = 2;
+    st.waves.as_mut().unwrap().wave = 2;
     monsters::spawn(&mut st, Kind::Boss, 8, 4);
     hold(&mut st, 0, IDLE, monsters::LAND_TICKS as u32);
     assert!(st.monsters[0].solid());
@@ -724,11 +724,12 @@ fn the_boss_lands_once_the_first_wave_is_gone() {
     st.phase = Phase::Playing;
     st.monsters.clear();
     hold(&mut st, 0, IDLE, 1);
-    assert_eq!(st.wave, 2);
+    assert_eq!(st.waves().unwrap().wave, 2);
     hold(&mut st, 0, IDLE, monsters::WAVE_GAP as u32);
     let boss = st.monsters.iter().find(|m| m.kind == Kind::Boss).expect("the boss is here");
     assert!(matches!(boss.act, Act::Land(_)));
-    assert_eq!(boss.anchor(), (st.lair.0 as i32, st.lair.1 as i32));
+    let lair = st.waves().unwrap().lair;
+    assert_eq!(boss.anchor(), (lair.0 as i32, lair.1 as i32));
 }
 
 #[test]
@@ -992,7 +993,7 @@ fn remote_bombs_go_off_on_the_needle_key() {
 
 /// A boss at rest with its top-left cell at (ax, ay), in no hurry to attack.
 fn boss_at(st: &mut State, ax: i32, ay: i32) {
-    st.wave = 2;
+    st.waves.as_mut().unwrap().wave = 2;
     monsters::spawn(st, Kind::Boss, ax, ay);
     let m = st.monsters.last_mut().unwrap();
     m.act = Act::Roam;
@@ -1562,4 +1563,13 @@ fn battle_round_goes_to_the_last_team() {
     (st.players[0].alive, st.players[0].lives) = (false, 0);
     step(&mut st, &[IDLE, IDLE]);
     assert!(matches!(st.phase, Phase::Over { winner: Some(1), .. }), "{:?}", st.phase);
+}
+
+/// The boss's waves are kept by boss rounds only.
+#[test]
+fn waves_live_in_boss_rounds_only() {
+    let specs: Vec<PlayerSpec> = (0..2).map(|i| PlayerSpec { team: i, hero: i, skin: 0 }).collect();
+    assert!(new_game(maps::first(Mode::Battle), 7, &specs).waves().is_none());
+    let st = new_game(maps::first(Mode::Boss), 7, &specs);
+    assert_eq!(st.waves().map(|w| w.wave), Some(1));
 }
