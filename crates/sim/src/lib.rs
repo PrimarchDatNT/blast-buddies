@@ -1179,9 +1179,9 @@ fn release_bomb_passes(st: &mut State) {
 }
 
 /// What a power-up is, out of 100, in a battle.
-pub const BATTLE_ODDS: [(Item, u32); 11] = [
-    (Item::BombUp, 22),
-    (Item::RangeUp, 20),
+pub const BATTLE_ODDS: [(Item, u32); 12] = [
+    (Item::BombUp, 21),
+    (Item::RangeUp, 18),
     (Item::SpeedUp, 13),
     (Item::Needle, 8),
     (Item::Kick, 8),
@@ -1191,12 +1191,13 @@ pub const BATTLE_ODDS: [(Item, u32); 11] = [
     (Item::Remote, 5),
     (Item::Blink, 3),
     (Item::Skull, 5),
+    (Item::Jetpack, 3),
 ];
 /// Against a boss: firepower and shields, no traps, fewer tricks to play on
 /// one another.
-pub const BOSS_ODDS: [(Item, u32); 11] = [
-    (Item::BombUp, 24),
-    (Item::RangeUp, 20),
+pub const BOSS_ODDS: [(Item, u32); 12] = [
+    (Item::BombUp, 23),
+    (Item::RangeUp, 18),
     (Item::SpeedUp, 14),
     (Item::Needle, 8),
     (Item::Kick, 4),
@@ -1206,6 +1207,7 @@ pub const BOSS_ODDS: [(Item, u32); 11] = [
     (Item::Remote, 4),
     (Item::Blink, 3),
     (Item::Skull, 0),
+    (Item::Jetpack, 3),
 ];
 
 fn roll_item(st: &mut State) -> Option<Item> {

@@ -242,11 +242,14 @@ struct Search {
 
 /// Breadth-first search from the bot's cell over the cells of every layer
 /// (`lidx`): a step goes to the next cell of the same layer, and onto stairs
-/// or into a hole on to the layer they lead to. `enter(cell, arrival_tick)`
-/// decides whether a neighbour may be entered.
+/// or into a hole on to the layer they lead to. Flying, it goes over walls,
+/// crates and bombs and stays on its layer, but only into cells it can stand
+/// in once its tank is nearly dry. `enter(cell, arrival_tick)` decides
+/// whether a neighbour may be entered.
 fn search(st: &State, me: usize, enter: impl Fn(usize, u32) -> bool) -> Search {
     let (sx, sy) = st.player_tile(me);
     let tpt = ticks_per_tile(st, me);
+    let fuel = st.players[me].wings as u32;
     let mut s = Search { dist: vec![u32::MAX; LAYERS * CELLS], first: vec![None; LAYERS * CELLS], order: Vec::with_capacity(CELLS) };
     let start = lidx(st.players[me].layer, sx, sy);
     s.dist[start] = 0;
@@ -263,13 +266,27 @@ fn search(st: &State, me: usize, enter: impl Fn(usize, u32) -> bool) -> Search {
             if !in_bounds(nx, ny) {
                 continue;
             }
-            // off stairs or a hole, a step may go onto either layer they join
-            let here = st.tile_at(layer, x, y);
-            let other = if matches!(here, Tile::Stairs | Tile::Hole) { led_to(here, layer) } else { layer };
-            if st.solid_on(layer, nx, ny, me) && st.solid_on(other, nx, ny, me) {
-                continue;
-            }
-            let n = lidx(st.step_layer(layer, (x, y), (nx, ny)), nx, ny);
+            let arrive = (s.dist[c] + 1) * tpt;
+            let n = if arrive + 4 * tpt < fuel {
+                // surely up in the air, with the tank to get on: over anything
+                lidx(layer, nx, ny)
+            } else if arrive < fuel + tpt {
+                // up or down by then, it cannot tell: only where it can stand
+                // on its own layer either way; off stairs or a hole up in the
+                // air it would go over the next cell, not to the other layer
+                if st.solid_on(layer, nx, ny, me) {
+                    continue;
+                }
+                lidx(layer, nx, ny)
+            } else {
+                // off stairs or a hole, a step may go onto either layer they join
+                let here = st.tile_at(layer, x, y);
+                let other = if matches!(here, Tile::Stairs | Tile::Hole) { led_to(here, layer) } else { layer };
+                if st.solid_on(layer, nx, ny, me) && st.solid_on(other, nx, ny, me) {
+                    continue;
+                }
+                lidx(st.step_layer(layer, (x, y), (nx, ny)), nx, ny)
+            };
             if s.dist[n] != u32::MAX || !enter(n, (s.dist[c] + 1) * tpt) {
                 continue;
             }
@@ -287,8 +304,16 @@ fn search(st: &State, me: usize, enter: impl Fn(usize, u32) -> bool) -> Search {
 fn escape(st: &State, me: usize, danger: &[u16], block: &[bool], threat: &[bool]) -> Option<Dir> {
     let tpt = ticks_per_tile(st, me);
     let s = search(st, me, |n, t| !block[n] && (danger[n] == SAFE || (danger[n] != 0 && t + tpt < danger[n] as u32)));
-    let away = s.order.iter().skip(1).find(|&&c| danger[c] == SAFE && !threat[c]);
-    away.or_else(|| s.order.iter().skip(1).find(|&&c| danger[c] == SAFE)).and_then(|&c| s.first[c])
+    // one it can stand in: flying, it may pass over the rest
+    let safe = |c: usize| danger[c] == SAFE && stands(st, c);
+    let away = s.order.iter().skip(1).find(|&&c| safe(c) && !threat[c]);
+    away.or_else(|| s.order.iter().skip(1).find(|&&c| safe(c))).and_then(|&c| s.first[c])
+}
+
+/// Whether one can stand in cell `c` (`lidx`) on foot: what a flying bot
+/// heads for.
+fn stands(st: &State, c: usize) -> bool {
+    walkable(st.tiles[c])
 }
 
 /// What a bomb at (bx, by) would hit: crates and free enemies. Enemies
@@ -439,6 +464,19 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
             .collect()
     };
 
+    // flying over what it cannot stand in: down into the nearest cell it
+    // can (a safe one if it can), before anything else once the tank holds
+    // little more than the way there
+    if p.flying() && !stands(st, here) {
+        let tpt = ticks_per_tile(st, me);
+        let down = search(st, me, |n, _| !block[n]);
+        let stand = |safe: bool| down.order.iter().copied().find(|&c| stands(st, c) && (!safe || danger[c] == SAFE));
+        if let Some(c) = stand(true).or_else(|| stand(false))
+            && (down.dist[c] + 5) * tpt >= p.wings as u32
+        {
+            return press(down.first[c], false);
+        }
+    }
     if danger[here] != SAFE {
         if let Some(d) = escape(st, me, &danger, &block, &threat) {
             return press(Some(d), false);
@@ -473,7 +511,7 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
     }
     let s = search(st, me, |n, _| danger[n] == SAFE && !threat[n] && st.items[n].or_else(|| gift(n)) != Some(Item::Skull));
     let mut best: Option<(i32, usize)> = None;
-    for &c in s.order.iter().skip(1) {
+    for &c in s.order.iter().skip(1).filter(|&&c| stands(st, c)) {
         let mut v = 0;
         if let Some(item) = st.items[c].or_else(|| gift(c)) {
             v += item_value(p, item);
@@ -557,7 +595,9 @@ fn random_step(st: &State, me: usize, brain: &mut Brain, danger: Option<&[u16]>)
             let (x, y) = (tx + dx, ty + dy);
             // past stairs or a hole is the other layer
             let c = || lidx(st.step_layer(layer, (tx, ty), (x, y)), x, y);
-            !st.solid_for(x, y, me) && danger.is_none_or(|dm| dm[c()] == SAFE && st.items[c()] != Some(Item::Skull))
+            // flying, only where it could come down
+            let under = !st.players[me].flying() || walkable(st.tile_at(layer, x, y));
+            !st.solid_for(x, y, me) && under && danger.is_none_or(|dm| dm[c()] == SAFE && st.items[c()] != Some(Item::Skull))
         })
         .collect();
     if open.is_empty() {

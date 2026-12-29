@@ -356,8 +356,9 @@ fn who_is_out_for_good_drops_some_of_its_power_ups() {
 
 #[test]
 fn each_mode_has_its_own_odds() {
-    for odds in [BATTLE_ODDS, BOSS_ODDS] {
+    for odds in [&BATTLE_ODDS[..], &BOSS_ODDS[..]] {
         assert_eq!(odds.iter().map(|o| o.1).sum::<u32>(), 100);
+        assert!(odds.contains(&(Item::Jetpack, 3)), "jetpacks as rare as jumps");
     }
     let mut st = arena(&[(2, 2)]);
     for _ in 0..4000 {
@@ -2046,4 +2047,82 @@ fn flying_over_a_hole_keeps_the_layer() {
     hold(&mut st, 0, go(Dir::Right), 120);
     assert!(tile_of(st.players[0].x) > 7);
     assert_eq!(st.players[0].layer, Layer::Ground);
+}
+
+/// A flying bot goes straight through a wall to what it wants, where on
+/// foot it would go all the way round.
+#[test]
+fn a_flying_bot_takes_a_short_cut_through_walls() {
+    let mut st = flier(2, 6, WINGS_TICKS);
+    // a wall from top to bottom but for a gap far below
+    for y in 0..H - 1 {
+        st.tiles[idx(4, y)] = Tile::Wall;
+    }
+    st.items[idx(6, 6)] = Some(Item::Kick);
+    let mut brain = ai::Brain::new(3);
+    for _ in 0..120 {
+        let input = ai::think(&st, 0, &mut brain);
+        step(&mut st, &[input, IDLE]);
+    }
+    assert!(st.players[0].kick, "picked up the kick behind the wall, at ({}, {})", tile_of(st.players[0].x), tile_of(st.players[0].y));
+}
+
+/// A flying bot never has its tank run dry over what it cannot stand on.
+#[test]
+fn a_flying_bot_never_lands_in_a_wall() {
+    for (map, seed) in [maps::first(Mode::Battle), four_layers()].into_iter().flat_map(|m| (0..12u64).map(move |s| (m, s))) {
+        let specs: Vec<PlayerSpec> = (0..4).map(|i| PlayerSpec { team: i, hero: i, skin: 0 }).collect();
+        let mut st = new_game(map, seed, &specs);
+        let mut brains: Vec<ai::Brain> = (0..4).map(|i| ai::Brain::new(seed * 10 + i)).collect();
+        for _ in 0..2400 {
+            if matches!(st.phase, Phase::Playing) {
+                for p in st.players.iter_mut().filter(|p| p.alive && p.wings == 0 && p.trapped == 0) {
+                    p.wings = WINGS_TICKS / 4;
+                }
+            }
+            let landing: Vec<bool> = st.players.iter().map(|p| p.alive && p.wings == 1 && p.invuln == 0).collect();
+            let inputs: Vec<Input> = (0..4).map(|i| ai::think(&st, i, &mut brains[i])).collect();
+            for (i, p) in st.players.iter().enumerate() {
+                if landing[i] {
+                    let (x, y) = (tile_of(p.x), tile_of(p.y));
+                    assert!(walkable(st.tile_at(p.layer, x, y)), "map {map} seed {seed}: bot {i} ran dry over {:?} at ({x}, {y})", st.tile_at(p.layer, x, y));
+                }
+            }
+            step(&mut st, &inputs);
+            if st.is_over() {
+                break;
+            }
+        }
+    }
+}
+
+/// A bot flying over a hole, whatever fuel it has left, does not step off
+/// it towards the tunnels while it may still be in the air: up there it
+/// would go over the ground's wall, not down the hole.
+#[test]
+fn a_flying_bot_takes_a_hole_only_on_foot() {
+    for fuel in 1..80u16 {
+        let mut st = layered_board(&[(4, 2, 0, Layer::Ground), (20, 12, 1, Layer::Ground)]);
+        for c in 0..CELLS {
+            st.tiles[Layer::Under.slot() * CELLS + c] = Tile::Wall;
+        }
+        st.tiles[idx(4, 2)] = Tile::Hole;
+        st.tiles[idx(4, 3)] = Tile::Wall;
+        st.tiles[lidx(Layer::Under, 4, 2)] = Tile::Hole;
+        for y in 3..9 {
+            st.tiles[lidx(Layer::Under, 4, y)] = Tile::Floor;
+        }
+        st.items[lidx(Layer::Under, 4, 8)] = Some(Item::Kick);
+        st.players[0].wings = fuel;
+        let mut brain = ai::Brain::new(1);
+        for _ in 0..300 + 3 * fuel as u32 {
+            let p = &st.players[0];
+            if p.wings == 1 {
+                assert!(walkable(st.tile_at(p.layer, tile_of(p.x), tile_of(p.y))), "fuel {fuel}: ran dry over the wall");
+            }
+            let input = ai::think(&st, 0, &mut brain);
+            step(&mut st, &[input, IDLE]);
+        }
+        assert!(st.players[0].kick, "fuel {fuel}: it got down to the kick");
+    }
 }
