@@ -1,0 +1,13 @@
+[Unit]
+Description=Blast Buddies: GitHub Actions runner, shut in by box.sh
+After=network-online.target
+
+[Service]
+ExecStart=%h/blast-buddies/bin/box.sh --rw %h/blast-buddies/runner=/srv/runner --rw %h/blast-buddies/app=/srv/app --reach 18200 -- /srv/runner/run.sh
+Restart=always
+RestartSec=10
+MemoryMax=2G
+CPUWeight=50
+
+[Install]
+WantedBy=default.target

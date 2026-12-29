@@ -1,0 +1,10 @@
+{
+  // deployed by hand, only when this folder changes: npx wrangler@4 deploy
+  "name": "play",
+  "main": "index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // the tunnel "blast-buddies", and through it only 127.0.0.1:18200 on the desktop
+  "vpc_services": [{ "binding": "DESKTOP", "service_id": "01a2c28d-078a-7062-aa95-bfb21124b662" }]
+}

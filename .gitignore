@@ -4,3 +4,4 @@
 /.playwright-mcp
 /art-direction/build
 __pycache__/
+.wrangler

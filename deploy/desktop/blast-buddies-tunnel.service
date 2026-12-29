@@ -1,0 +1,11 @@
+[Unit]
+Description=Blast Buddies: Cloudflare Tunnel to the game server
+After=network-online.target
+
+[Service]
+ExecStart=%h/blast-buddies/bin/cloudflared tunnel --no-autoupdate run --token-file %h/.config/blast-buddies/tunnel-token
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

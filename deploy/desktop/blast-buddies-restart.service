@@ -1,0 +1,8 @@
+[Unit]
+Description=Blast Buddies: start the new release
+
+[Service]
+Type=oneshot
+# a release that kept crashing must not keep the next one from starting
+ExecStart=-systemctl --user reset-failed blast-buddies.service
+ExecStart=systemctl --user restart blast-buddies.service

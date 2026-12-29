@@ -1,0 +1,15 @@
+[Unit]
+Description=Blast Buddies: game server on 127.0.0.1:18200
+ConditionPathExists=%h/blast-buddies/app/current
+
+[Service]
+# BB_PASSWORD
+EnvironmentFile=%h/.config/blast-buddies/server.env
+Environment=BB_ADDR=127.0.0.1:18200
+ExecStart=%h/blast-buddies/bin/box.sh --ro %h/blast-buddies/app=/srv/app --keep BB_ADDR --keep BB_PASSWORD --serve 18200 -- bash -c "cd -P /srv/app/current && exec ./bb-server"
+Restart=always
+RestartSec=2
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target

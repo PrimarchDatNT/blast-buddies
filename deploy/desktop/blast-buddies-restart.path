@@ -1,0 +1,8 @@
+[Unit]
+Description=Blast Buddies: watch for a new release
+
+[Path]
+PathModified=%h/blast-buddies/app/restart
+
+[Install]
+WantedBy=default.target

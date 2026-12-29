@@ -24,6 +24,8 @@ Nếu máy chạy server có tường lửa thì mở cả UDP trên cổng đó
 
 Chỉ build client: `scripts/build-web.sh` (thêm `debug` để build nhanh hơn, file lớn hơn).
 
+Bản online của team tự deploy từ nhánh `datnt_store`: xem `deploy/README.md`.
+
 ## Điều khiển
 
 Di chuyển: mũi tên hoặc WASD. Đặt bom: Space hoặc J (có găng thì bấm lần nữa để ném). Dùng kim thoát bong bóng, hoặc kích nổ bom khi có bom kích nổ: Shift hoặc K. Dịch chuyển: Q hoặc L. Offline: Enter để chơi lại, Esc để về menu. Tắt/bật tiếng: M, hoặc nút loa và thanh âm lượng ở dòng dưới khung game (trình duyệt nhớ lựa chọn).

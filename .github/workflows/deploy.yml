@@ -1,0 +1,95 @@
+# Puts what is pushed to datnt_store on the desktop at home. GitHub's machines
+# test and build; the desktop only unpacks the result (deploy/deploy.sh).
+# How it all hangs together: deploy/README.md
+name: Deploy
+on:
+  push:
+    branches: [datnt_store]
+
+permissions:
+  contents: read
+
+# one at a time, and never cut off half way
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        include:
+          - { name: sim, crates: -p bb-sim }
+          - { name: rest, crates: --workspace --exclude bb-sim }
+    name: test (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update --no-self-update stable && rustup default stable
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: test-${{ matrix.name }}-${{ hashFiles('Cargo.lock') }}
+      - run: cargo test --locked ${{ matrix.crates }}
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # the version of the wasm-bindgen crate in Cargo.lock, checked below
+      WASM_BINDGEN: 0.2.130
+      WASM_BINDGEN_SHA256: 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update --no-self-update stable && rustup default stable && rustup target add wasm32-unknown-unknown
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: build-${{ hashFiles('Cargo.lock') }}
+      - name: Install wasm-bindgen
+        run: |
+          grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | grep -x "version = \"$WASM_BINDGEN\""
+          name=wasm-bindgen-$WASM_BINDGEN-x86_64-unknown-linux-musl
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/wb.tar.gz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$WASM_BINDGEN/$name.tar.gz"
+          echo "$WASM_BINDGEN_SHA256  $RUNNER_TEMP/wb.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/wb.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - run: cargo build --locked --release -p bb-server
+      - run: scripts/build-web.sh
+      - name: Pack
+        run: |
+          mkdir -p out/release
+          cp -R target/release/bb-server web out/release/
+          tar -czf out/release.tar.gz -C out/release .
+          cp deploy/deploy.sh out/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            out/release.tar.gz
+            out/deploy.sh
+          retention-days: 7
+          if-no-files-found: error
+
+  deploy:
+    needs: [test, build]
+    runs-on: blast-buddies
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - run: bash deploy.sh release.tar.gz
