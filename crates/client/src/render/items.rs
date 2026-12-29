@@ -30,6 +30,7 @@ pub(super) fn item_fill(item: Item) -> &'static str {
         Item::Remote => "#55657f",
         Item::Blink => "#ff4fb0",
         Item::Skull => "#6b6478",
+        Item::Jetpack => "#3aa0e8",
     }
 }
 
@@ -121,6 +122,18 @@ pub(super) fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: 
             inked(ctx, "#e8413a", 1.2);
             circle(ctx, x - s * 0.05, y + s * 0.25, s * 0.28);
             inked(ctx, GOLD, 1.0);
+        }
+        Item::Jetpack => {
+            // two tanks on a back, a flame under each
+            for side in [-1.0, 1.0] {
+                let tx = x + side * s * 0.36;
+                poly(ctx, &[(tx - s * 0.16, y + s * 0.45), (tx + s * 0.16, y + s * 0.45), (tx, y + s * 0.95)]);
+                inked(ctx, "#ffb020", 1.0);
+                rrect(ctx, tx - s * 0.3, y - s * 0.75, s * 0.6, s * 1.25, s * 0.28);
+                inked(ctx, "#cfe8ff", 1.2);
+            }
+            rrect(ctx, x - s * 0.2, y - s * 0.45, s * 0.4, s * 0.7, s * 0.1);
+            inked(ctx, "#3a5f8c", 1.1);
         }
         Item::Blink => {
             for k in 0..2 {

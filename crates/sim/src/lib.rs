@@ -69,6 +69,8 @@ pub const CURSE_TICKS: u16 = 6 * TICK_HZ as u16;
 const SLOW_SPEED: i32 = 30;
 /// Jumps a player can carry, and the cells one goes at most and at least.
 pub const MAX_BLINKS: u8 = 2;
+/// How long a jetpack's tank lasts.
+pub const WINGS_TICKS: u16 = 10 * TICK_HZ as u16;
 pub const BLINK_CELLS: i32 = 4;
 const BLINK_MIN: i32 = 2;
 /// Power-ups that fall from a player who is out for good, at most, and how
@@ -216,6 +218,8 @@ pub enum Item {
     Blink,
     /// A trap: for a while its taker walks slowly, or the wrong way.
     Skull,
+    /// Flies over walls, crates and bombs for WINGS_TICKS; a hit costs it.
+    Jetpack,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -279,6 +283,9 @@ pub struct Player {
     pub remote: bool,
     /// Jumps left.
     pub blinks: u8,
+    /// Ticks of flight left on a jetpack: it flies over walls, crates and
+    /// bombs (`State::solid_for`), and comes down when they run out (`land`).
+    pub wings: u16,
     /// Ticks left in which its bombs have the full range (`reach`).
     pub boost: u16,
     /// Ticks left of a skull's curse: walking slowly, or the wrong way.
@@ -458,6 +465,7 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
                 glove: false,
                 remote: false,
                 blinks: 0,
+                wings: 0,
                 boost: 0,
                 slow: 0,
                 dizzy: 0,
@@ -525,8 +533,12 @@ impl State {
     }
 
     /// Whether player `pid` cannot enter cell (tx, ty). Off stairs or a
-    /// hole a step may go onto either layer they join.
+    /// hole a step may go onto either layer they join. Flying, only the edge
+    /// of the board stops it.
     pub fn solid_for(&self, tx: i32, ty: i32, pid: usize) -> bool {
+        if self.players[pid].flying() {
+            return !in_bounds(tx, ty);
+        }
         let layer = self.players[pid].layer;
         let (hx, hy) = self.player_tile(pid);
         let here = self.tile_at(layer, hx, hy);
@@ -588,6 +600,11 @@ impl State {
 }
 
 impl Player {
+    /// Whether it is up on a jetpack.
+    pub fn flying(&self) -> bool {
+        self.wings > 0
+    }
+
     /// The range of a bomb it places now.
     pub fn reach(&self) -> u8 {
         if self.boost > 0 { MAX_RANGE } else { self.range }
@@ -644,6 +661,11 @@ impl Player {
                 (self.slow, self.dizzy) = if luck % 2 == 0 { (CURSE_TICKS, 0) } else { (0, CURSE_TICKS) };
                 false
             }
+            // another one fills the tank up again
+            Item::Jetpack => {
+                self.wings = WINGS_TICKS;
+                false
+            }
         };
         if spare && self.bombs < MAX_BOMBS {
             self.bombs += 1;
@@ -668,15 +690,19 @@ impl Player {
         many.into_iter().flat_map(|(item, n)| std::iter::repeat_n(item, n as usize)).collect()
     }
 
-    /// Fire or a monster got the player: it is trapped, unless its shield
-    /// takes the hit and gives it a moment to get away.
+    /// Fire or a monster got the player: it is trapped, unless its jetpack
+    /// or else its shield takes the hit and gives it a moment to get away.
+    /// The jetpack is lost: it comes down on the next tick (`land`).
     pub(crate) fn hit(&mut self) {
         // the hit breaks the ice
         if self.frozen > 0 {
             self.frozen = 0;
             self.thaw = THAW_TICKS;
         }
-        if self.shield > 0 {
+        if self.wings > 0 {
+            self.wings = 1;
+            self.invuln = INVULN_TICKS;
+        } else if self.shield > 0 {
             self.shield -= 1;
             self.invuln = INVULN_TICKS;
         } else {
@@ -690,7 +716,7 @@ impl Player {
         if self.frozen > 0 || self.thaw > 0 {
             return;
         }
-        if self.shield > 0 {
+        if self.shield > 0 || self.wings > 0 {
             self.hit();
         } else {
             self.frozen = FROZEN_TICKS;
@@ -770,6 +796,13 @@ fn update_player(st: &mut State, i: usize) {
         haunt(p);
         return;
     }
+    if p.wings > 0 {
+        p.wings -= 1;
+        if p.wings == 0 {
+            land(st, i);
+        }
+    }
+    let p = &mut st.players[i];
     if p.frozen > 0 {
         p.moving = false;
         return;
@@ -806,9 +839,11 @@ fn update_player(st: &mut State, i: usize) {
     }
 
     let dir = st.players[i].heading();
+    // flying, it goes over bombs
     if let Some(d) = dir
         && st.players[i].kick
         && st.players[i].trapped == 0
+        && !st.players[i].flying()
     {
         kick(st, i, d);
     }
@@ -838,7 +873,8 @@ fn update_player(st: &mut State, i: usize) {
 /// stepped onto (`State::step_layer`). Standing on them changes nothing.
 fn climb(st: &mut State, i: usize, was: (i32, i32)) {
     let (tx, ty) = st.player_tile(i);
-    if (tx, ty) == was {
+    // flying, it goes over them
+    if (tx, ty) == was || st.players[i].flying() {
         return;
     }
     let layer = st.players[i].layer;
@@ -854,6 +890,30 @@ pub fn led_to(tile: Tile, layer: Layer) -> Layer {
         (Tile::Hole, Layer::Ground) => Layer::Under,
         (Tile::Hole, Layer::Under) => Layer::Ground,
         _ => layer,
+    }
+}
+
+/// A hero whose flight is over comes down in the middle of a cell of its
+/// layer it can stand in: its own if it can, else the nearest, one that is
+/// not burning if there is one.
+fn land(st: &mut State, i: usize) {
+    let layer = st.players[i].layer;
+    let (tx, ty) = st.player_tile(i);
+    let stand = |x: i32, y: i32| {
+        in_bounds(x, y)
+            && walkable(st.tile_at(layer, x, y))
+            && st.bomb_on(layer, x, y).is_none_or(|k| st.bombs[k].pass & (1 << i) != 0)
+    };
+    // the cells r steps off, in a fixed order
+    let ring = |r: i32| (-r..=r).flat_map(move |dy| {
+        let dx = r - dy.abs();
+        if dx == 0 { vec![(0, dy)] } else { vec![(-dx, dy), (dx, dy)] }
+    });
+    let near = || (0..W + H).flat_map(ring).map(|(dx, dy)| (tx + dx, ty + dy));
+    let spot = near().find(|&(x, y)| stand(x, y) && st.flames[lidx(layer, x, y)] == 0).or_else(|| near().find(|&(x, y)| stand(x, y)));
+    if let Some((x, y)) = spot {
+        let p = &mut st.players[i];
+        (p.x, p.y) = (center(x), center(y));
     }
 }
 

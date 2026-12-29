@@ -76,6 +76,10 @@ struct PlayerSeen<'a> {
     glove: bool,
     remote: bool,
     blinks: &'a u8,
+    /// Left out while 0, so that the rounds played before there were
+    /// jetpacks keep their fingerprints.
+    #[serde(skip_serializing_if = "grounded")]
+    wings: &'a u16,
     boost: &'a u16,
     slow: &'a u16,
     dizzy: &'a u16,
@@ -83,6 +87,10 @@ struct PlayerSeen<'a> {
     respawn: &'a u16,
     home: (u8, u8),
     input: &'a Input,
+}
+
+fn grounded(wings: &&u16) -> bool {
+    **wings == 0
 }
 
 #[derive(Serialize)]
@@ -198,6 +206,7 @@ fn fingerprint(st: &State) -> u64 {
                 glove: p.glove,
                 remote: p.remote,
                 blinks: &p.blinks,
+                wings: &p.wings,
                 boost: &p.boost,
                 slow: &p.slow,
                 dizzy: &p.dizzy,

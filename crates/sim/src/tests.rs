@@ -1948,3 +1948,102 @@ fn a_bot_does_not_climb_out_into_a_blast() {
         assert!(p.alive && p.trapped == 0, "seed {seed}: the bot climbed out into the blast ({:?} at {}, {})", p.layer, tile_of(p.x), tile_of(p.y));
     }
 }
+
+/// A hero with fuel `wings` at (x, y) on an open board, the other far off.
+fn flier(x: i32, y: i32, wings: u16) -> State {
+    let mut st = board(&[(x, y, 0), (20, 12, 1)]);
+    st.players[0].wings = wings;
+    st
+}
+
+/// Picking up a jetpack sets the hero flying with a full tank; another one
+/// fills it up again.
+#[test]
+fn picking_up_a_jetpack_fills_it() {
+    let mut st = board(&[(2, 2, 0), (20, 12, 1)]);
+    st.items[idx(3, 2)] = Some(Item::Jetpack);
+    hold(&mut st, 0, go(Dir::Right), 20);
+    assert!(st.players[0].flying() && st.players[0].wings > WINGS_TICKS - 20, "flying with a full tank");
+    st.players[0].wings = 100;
+    st.items[idx(6, 2)] = Some(Item::Jetpack);
+    while tile_of(st.players[0].x) < 6 {
+        hold(&mut st, 0, go(Dir::Right), 1);
+    }
+    assert!(st.players[0].wings > WINGS_TICKS - 5, "filled up again: {}", st.players[0].wings);
+}
+
+/// Flying goes through walls, crates and bombs, and not off the board.
+#[test]
+fn a_jetpack_flies_through_walls_crates_and_bombs() {
+    let mut st = flier(2, 2, WINGS_TICKS);
+    st.players[0].kick = true;
+    st.tiles[idx(4, 2)] = Tile::Wall;
+    st.tiles[idx(6, 2)] = Tile::Crate;
+    st.bombs.push(Bomb { fuse: 5000, ..bomb_at_rest(1, 1, 8, 2) });
+    hold(&mut st, 0, go(Dir::Right), 150);
+    assert!(tile_of(st.players[0].x) > 9, "flew past them, at {}", tile_of(st.players[0].x));
+    assert_eq!(st.bombs[0].slide, None, "and kicked nothing");
+    hold(&mut st, 0, go(Dir::Up), 120);
+    assert_eq!(st.players[0].y, center(0), "but not off the board");
+}
+
+/// The tank running dry over a wall, the hero comes down beside it, in the
+/// middle of a cell it can stand in, on its own layer.
+#[test]
+fn a_jetpack_running_out_over_a_wall_lands_beside_it() {
+    let mut st = flier(4, 4, 2);
+    for (x, y) in [(4, 4), (4, 3), (3, 4)] {
+        st.tiles[idx(x, y)] = Tile::Wall;
+    }
+    st.tiles[idx(5, 4)] = Tile::Crate;
+    hold(&mut st, 0, IDLE, 3);
+    let p = &st.players[0];
+    let (x, y) = (tile_of(p.x), tile_of(p.y));
+    assert!(!p.flying(), "down");
+    assert_eq!(st.tiles[idx(x, y)], Tile::Floor, "on floor, at ({x}, {y})");
+    assert_eq!((p.x, p.y), (center(x), center(y)), "in the middle of its cell");
+    assert_eq!((x - 4).abs() + (y - 4).abs(), 1, "next to where it was");
+}
+
+/// Fire costs a flying hero its jetpack, as a shield: not the bubble, not
+/// the shield, and a moment to get away.
+#[test]
+fn a_hit_costs_the_jetpack_not_the_shield() {
+    let mut st = flier(4, 2, 300);
+    st.players[0].shield = 1;
+    st.flames[idx(4, 2)] = FLAME_TICKS;
+    hold(&mut st, 0, IDLE, 2);
+    let p = &st.players[0];
+    assert!(p.trapped == 0 && p.alive, "not trapped");
+    assert_eq!(p.shield, 1, "the shield is still there");
+    assert!(p.invuln > 0, "a moment to get away");
+    assert!(!p.flying(), "the jetpack is gone");
+    assert_eq!(st.flames[idx(tile_of(p.x), tile_of(p.y))], 0, "it came down out of the fire");
+}
+
+/// Over a wall there is no floor to put a bomb on.
+#[test]
+fn no_bomb_from_the_air_over_a_wall() {
+    let mut st = flier(4, 2, 300);
+    st.tiles[idx(4, 2)] = Tile::Wall;
+    hold(&mut st, 0, Input { bomb: true, ..IDLE }, 1);
+    assert!(st.bombs.is_empty(), "none over the wall");
+    st.tiles[idx(4, 2)] = Tile::Floor;
+    hold(&mut st, 0, IDLE, 1);
+    hold(&mut st, 0, Input { bomb: true, ..IDLE }, 1);
+    assert_eq!(st.bombs.len(), 1, "one over the floor");
+}
+
+/// Flying over a hole or stairs keeps the hero on its layer.
+#[test]
+fn flying_over_a_hole_keeps_the_layer() {
+    let mut st = layered_board(&[(2, 2, 0, Layer::Ground), (20, 12, 1, Layer::Ground)]);
+    st.players[0].wings = WINGS_TICKS;
+    st.tiles[idx(4, 2)] = Tile::Hole;
+    st.tiles[lidx(Layer::Under, 4, 2)] = Tile::Hole;
+    st.tiles[idx(7, 2)] = Tile::Stairs;
+    st.tiles[lidx(Layer::Upper, 7, 2)] = Tile::Stairs;
+    hold(&mut st, 0, go(Dir::Right), 120);
+    assert!(tile_of(st.players[0].x) > 7);
+    assert_eq!(st.players[0].layer, Layer::Ground);
+}
