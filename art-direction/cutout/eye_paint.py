@@ -66,43 +66,8 @@ def most(*masks):
 # ---- the patterns: 1 where it is black. They turn clockwise, so tails hang back ----
 
 
-def commas():
-    out = most(disc(0, 0, 0.17), ring(0.54, 0.016))
-    for k in range(3):
-        for f in np.linspace(0, 1, 60):
-            size = 0.155 * (1 - f) ** 0.8
-            q, far = k * TAU / 3 - 1.25 * f, 0.54 + (0.155 - size) * 1.15
-            out = np.maximum(out, disc(np.cos(q) * far, np.sin(q) * far, size))
-    return out
-
-
 def scythes():
     return most(disc(0, 0, 0.22), blades(3, lambda n: 0.9 * n, lambda n: 0.30 + 1.6 * np.minimum(n, 1) ** 3, 0.80))
-
-
-def petals():
-    crossed = 0
-    for k in range(3):
-        c, s = np.cos(k * TAU / 6), np.sin(k * TAU / 6)
-        crossed = crossed + edge((1 - np.hypot((u * c + v * s) / 0.82, (v * c - u * s) / 0.32)) * 0.32)
-    return most((0.5 - 0.5 * np.cos(np.pi * crossed)) * edge(r - 0.22), disc(0, 0, 0.15))
-
-
-def pinwheel():
-    wings = blades(3, lambda n: 1.5 * n**1.3, lambda n: TAU / 3 * 0.94 * np.clip(1 - n / 0.83, 0, 1) ** 0.75, 0.83)
-    return most(wings, disc(0, 0, 0.27)) * (1 - ring(0.18, 0.025))
-
-
-def shuriken():
-    star = blades(4, lambda n: 0.8 * n, lambda n: TAU / 4 * np.clip(1.12 - n / 0.74, 0, 1) ** 1.1, 0.83)
-    return most(star, disc(0, 0, 0.30)) * (1 - disc(0, 0, 0.21)) + disc(0, 0, 0.12)
-
-
-def wheel():
-    spokes = blades(3, lambda n: 0.9 * n - 0.62, lambda n: 0.075 / np.maximum(n, 0.1), 0.56)
-    beads = most(*(disc(x, y, 0.20) for x, y in around(3, 0.56)))
-    holes = most(*(disc(x, y, 0.095) for x, y in around(3, 0.56)))
-    return most(disc(0, 0, 0.17), ring(0.56, 0.045), spokes, beads) * (1 - holes)
 
 
 def whirl():
@@ -138,7 +103,7 @@ def frame():
     return edge(0.042 - np.abs(corner3(0.85) - 0.042))
 
 
-PATTERNS = [commas, scythes, petals, pinwheel, shuriken, wheel, whirl, triangle, joined, pupil]
+PATTERNS = [scythes, whirl, triangle, joined, pupil]
 
 
 def picture(black, colours):
