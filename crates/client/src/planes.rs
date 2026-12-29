@@ -94,6 +94,18 @@ pub fn draw_shadow(ctx: &CanvasRenderingContext2d, n: usize) {
     ctx.restore();
 }
 
+/// Plane `n` as a hero rides it, or its shadow: `length` px long, centred on
+/// (x, y), its nose toward `angle`.
+pub fn draw_ridden(ctx: &CanvasRenderingContext2d, n: usize, (x, y): (f64, f64), angle: f64, length: f64, shadow: bool, time: f64) {
+    ctx.save();
+    let _ = ctx.translate(x, y);
+    let _ = ctx.rotate(angle);
+    let k = length / SIZE;
+    let _ = ctx.scale(k, k);
+    if shadow { draw_shadow(ctx, n) } else { draw_plane(ctx, n, time) }
+    ctx.restore();
+}
+
 /// Plane `n`, its propellers turning, jets burning and wings beating.
 pub fn draw_plane(ctx: &CanvasRenderingContext2d, n: usize, time: f64) {
     ctx.save();

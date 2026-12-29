@@ -493,7 +493,7 @@ impl App {
         let players: Vec<_> = st
             .players
             .iter()
-            .map(|p| serde_json::json!({ "x": p.x, "y": p.y, "layer": format!("{:?}", p.layer), "alive": p.alive, "trapped": p.trapped, "team": p.team, "skin": p.skin }))
+            .map(|p| serde_json::json!({ "x": p.x, "y": p.y, "layer": format!("{:?}", p.layer), "alive": p.alive, "trapped": p.trapped, "team": p.team, "skin": p.skin, "mount": p.mount.map(|m| format!("{:?} {} {}", m.kind, m.fuel, m.hits)) }))
             .collect();
         serde_json::json!({
             "mode": mode,

@@ -318,8 +318,27 @@ def jetpack():
     return i.done()
 
 
+
+
+def plane():
+    """The plane: seen from above, nose to the upper right, swept teal wings and tail
+    on a cream body, a blue cockpit and a red nose with a propeller."""
+    i, a = Icon(), 32
+    t = lambda pts: turn(pts, a)
+    at = lambda x, y: t([(x, y)])[0]
+    wing = [(290, 236), (74, 330), (46, 380), (80, 414), (320, 392), (560, 414), (594, 380), (566, 330), (350, 236)]
+    tail = [(296, 470), (182, 528), (170, 566), (204, 584), (320, 566), (436, 584), (470, 566), (458, 528), (344, 470)]
+    i.part(t(tail), TEAL, 14, round_=.25)
+    i.part(t(wing), TEAL, 18, round_=.22, glints=[(*at(170, 334), 54, 11, a - 24)])
+    i.part(rope(t([(320, 128), (320, 340), (320, 560)]), 124), CREAM, 0, round_=.22, glints=[(*at(290, 330), 12, 56, a)])
+    i.part(t(ring(320, 232, 38, 58)), BLUE, 0, round_=.3, glints=[(*at(308, 212), 11, 18, a)])
+    i.part(rope(t([(236, 78), (404, 78)]), 28), NAVY, 0, edge=14)
+    i.part(t(ring(320, 104, 38)), RED, 0, edge=14, glints=[(*at(306, 92), 12, 9, 0)])
+    return i.done()
+
+
 # in the order of bb_sim::Item
-ICONS = (bomb, flask, runner, needle, burst, boot, shield, glove, remote, blink, skull, jetpack)
+ICONS = (bomb, flask, runner, needle, burst, boot, shield, glove, remote, blink, skull, jetpack, plane)
 
 
 def main() -> None:

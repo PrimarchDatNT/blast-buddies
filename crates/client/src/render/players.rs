@@ -255,16 +255,25 @@ pub(super) fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: 
     let (gx, gy) = player_grid(v, i);
     let (x, y) = feet(gx, gy);
     let y = y - flight(p);
-    let pose = player_pose(v, fx, i);
+    let mut pose = player_pose(v, fx, i);
     if p.invuln > 0 && (st.tick / 4).is_multiple_of(2) {
         ctx.set_global_alpha(0.45);
     }
+    let ride = p.mount.map(|m| m.kind);
+    if let Some(m) = p.mount.filter(|m| m.kind == MountKind::Plane) {
+        // it stands on the plane, which does the going
+        pose.walk = None;
+        ridden_plane(ctx, p, m, x, y, v.time);
+    }
     // on its back: behind it, but when it shows its back
-    if p.flying() && !pose.back {
+    if ride == Some(MountKind::Jetpack) && !pose.back {
         jetpack(ctx, x, y - pose.lift, &pose, p.fuel(), v.time);
     }
     heroes::draw_hero(ctx, p.hero as usize, x, y, 1.0, &pose);
-    if p.flying() && pose.back {
+    if let Some(m) = p.mount.filter(|m| m.kind == MountKind::Plane && m.hits < m.kind.spec().hits) {
+        smoke(ctx, x, y, heading(p.facing), m, v.time);
+    }
+    if ride == Some(MountKind::Jetpack) && pose.back {
         jetpack(ctx, x, y - pose.lift, &pose, p.fuel(), v.time);
     }
     ctx.set_global_alpha(1.0);
@@ -300,12 +309,65 @@ pub(super) fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: 
     }
 }
 
-/// How high a hero on a jetpack flies, in px: over the walls.
-pub(super) const FLY_Z: f64 = 24.0;
+/// How high a hero on a mount of `kind` is drawn, in px: over the walls.
+pub(super) fn lift(kind: MountKind) -> f64 {
+    match kind {
+        MountKind::Jetpack => 24.0,
+        MountKind::Plane => 30.0,
+    }
+}
 
 /// How high hero `p` is drawn over its feet's cell.
 pub(super) fn flight(p: &Player) -> f64 {
-    if p.flying() { FLY_Z } else { 0.0 }
+    p.mount.map_or(0.0, |m| lift(m.kind))
+}
+
+/// Where a hero facing `d` points, as an angle from +x.
+pub(super) fn heading(d: Dir) -> f64 {
+    match d {
+        Dir::Right => 0.0,
+        Dir::Down => FRAC_PI_2,
+        Dir::Left => PI,
+        Dir::Up => -FRAC_PI_2,
+    }
+}
+
+/// Length of a ridden plane, in px.
+pub(super) const RIDE_PLANE: f64 = 1.4 * T;
+
+/// Which of the raid planes hero `p` rides.
+pub(super) fn plane_of(p: &Player) -> usize {
+    p.hero as usize % PLANES.len()
+}
+
+/// The plane under a hero whose feet are at (x, y), its nose where the hero
+/// faces, sputtering as the tank runs dry.
+fn ridden_plane(ctx: &CanvasRenderingContext2d, p: &Player, m: Mount, x: f64, y: f64, time: f64) {
+    let dry = m.fuel < 3 * TICK_HZ as u16 && (time / 90.0) as i64 % 3 == 0;
+    let alpha = ctx.global_alpha();
+    if dry {
+        ctx.set_global_alpha(alpha * 0.5);
+    }
+    planes::draw_ridden(ctx, plane_of(p), (x, y), heading(p.facing), RIDE_PLANE, false, time);
+    ctx.set_global_alpha(alpha);
+}
+
+/// Smoke from a plane that has been hit, its nose toward `angle`: puffs that
+/// leave its tail and rise, growing and fading, over its rider.
+fn smoke(ctx: &CanvasRenderingContext2d, x: f64, y: f64, angle: f64, m: Mount, time: f64) {
+    let alpha = ctx.global_alpha();
+    let (bx, by) = (-angle.cos(), -angle.sin());
+    // thicker as it is about to go down for good
+    let dark = if m.hits == 0 { "#2e2e33" } else { "#55555c" };
+    ctx.set_fill_style_str(dark);
+    for k in 0..4 {
+        let f = (time / 520.0 + k as f64 / 4.0).fract();
+        let d = RIDE_PLANE * 0.4 + f * 16.0;
+        circle(ctx, x + bx * d, y + by * d - 10.0 - f * 30.0, 4.0 + f * 7.0);
+        ctx.set_global_alpha(alpha * 0.7 * (1.0 - f));
+        ctx.fill();
+    }
+    ctx.set_global_alpha(alpha);
 }
 
 /// A jetpack on the back of a hero whose feet are at (x, y): two tanks that
