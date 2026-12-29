@@ -6,7 +6,7 @@ use bb_sim::{State, Tile};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL: u16 = 19;
+pub const PROTOCOL: u16 = 20;
 pub const MAX_NAME: usize = 16;
 pub const MAX_ROOM_NAME: usize = 24;
 
@@ -190,7 +190,7 @@ mod tests {
         let st = bb_sim::new_game(bb_sim::maps::first(bb_sim::Mode::Boss), 1, &specs);
         let bytes = postcard::to_allocvec(&st).unwrap();
         let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
-        assert_eq!((PROTOCOL, hash), (19, 0x2d79_95b8_2589_7793));
+        assert_eq!((PROTOCOL, hash), (20, 0x2d79_95b8_2589_7793));
     }
 
     /// A snapshot carries cells against those its round began with: an

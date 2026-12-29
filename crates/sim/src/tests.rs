@@ -359,7 +359,10 @@ fn each_mode_has_its_own_odds() {
     for odds in [&BATTLE_ODDS[..], &BOSS_ODDS[..]] {
         assert_eq!(odds.iter().map(|o| o.1).sum::<u32>(), 100);
         assert!(odds.contains(&(Item::Jetpack, 3)), "jetpacks as rare as jumps");
+        assert!(odds.contains(&(Item::Plane, 2)), "planes rarer still");
+        assert!(odds.contains(&(Item::RangeUp, 17)));
     }
+    assert!(BATTLE_ODDS.contains(&(Item::BombUp, 20)) && BOSS_ODDS.contains(&(Item::BombUp, 22)));
     let mut st = arena(&[(2, 2)]);
     for _ in 0..4000 {
         assert_ne!(roll_item_with(&mut st, 100), Some(Item::Skull), "no traps against a boss");
@@ -517,10 +520,12 @@ fn bot_matches_are_deterministic() {
     assert_eq!(postcard::to_allocvec(&a).unwrap(), postcard::to_allocvec(&b).unwrap());
 }
 
+/// About a third of four-bot rounds end with a winner (33/96 with planes,
+/// 36/96 without): 24 rounds keep a change of drop odds from tipping it.
 #[test]
 fn bots_finish_rounds_on_every_map() {
     let mut decided = 0;
-    for seed in 0..12 {
+    for seed in 0..24 {
         let st = bot_match(seed, 4);
         let crates = st.tiles.iter().filter(|&&t| t == Tile::Crate).count();
         if matches!(st.phase, Phase::Over { winner: Some(_), .. }) {
@@ -530,7 +535,7 @@ fn bots_finish_rounds_on_every_map() {
             assert!(crates < 50, "seed {seed}: bots broke only a few crates ({crates} left)");
         }
     }
-    assert!(decided >= 5, "only {decided}/12 bot rounds had a winner");
+    assert!(decided >= 6, "only {decided}/24 bot rounds had a winner");
 }
 
 
@@ -1981,6 +1986,125 @@ fn a_jetpack_is_a_mount() {
     assert!(m.fuel > 580 && m.fuel == st.players[0].fuel(), "a full tank: {}", m.fuel);
 }
 
+/// A plane with `fuel` ticks left and both its hits still to take.
+fn plane(fuel: u16) -> Option<Mount> {
+    Some(Mount { fuel, ..Mount::new(MountKind::Plane) })
+}
+
+/// The plane is the second kind of mount: picked up, the hero rides it with
+/// a full tank and two hits to take.
+#[test]
+fn picking_up_a_plane_mounts_it() {
+    assert_eq!(*MountKind::Plane.spec(), MountSpec { fuel: 900, hits: 2, speed: 3 });
+    assert_eq!(MountKind::Plane.item(), Item::Plane);
+    assert_eq!(Item::Plane.mount(), Some(MountKind::Plane));
+    assert_eq!(Item::Jetpack.mount(), Some(MountKind::Jetpack));
+    assert_eq!(Item::Kick.mount(), None);
+    let mut st = board(&[(2, 2, 0), (20, 12, 1)]);
+    st.items[idx(3, 2)] = Some(Item::Plane);
+    hold(&mut st, 0, go(Dir::Right), 20);
+    let m = st.players[0].mount.expect("riding");
+    assert_eq!((m.kind, m.hits), (MountKind::Plane, 2));
+    assert!(m.fuel > 880, "a full tank: {}", m.fuel);
+}
+
+/// One ride at a time: another of the same kind fills it up, tank and hits;
+/// one of another kind takes its place. The hero stays up all along, even
+/// over a wall.
+#[test]
+fn another_ride_replaces_the_one_ridden() {
+    let mut st = flier(2, 2, 100);
+    st.tiles[idx(3, 2)] = Tile::Wall;
+    st.items[idx(4, 2)] = Some(Item::Plane);
+    let until = |st: &mut State, x: i32| {
+        while tile_of(st.players[0].x) < x {
+            hold(st, 0, go(Dir::Right), 1);
+            assert!(st.players[0].flying(), "still up at {}", tile_of(st.players[0].x));
+        }
+        st.players[0].mount.expect("riding")
+    };
+    let m = until(&mut st, 4);
+    assert!(m.kind == MountKind::Plane && m.fuel > 895 && m.hits == 2, "a fresh plane: {m:?}");
+    st.players[0].mount = Some(Mount { kind: MountKind::Plane, fuel: 100, hits: 1 });
+    st.items[idx(7, 2)] = Some(Item::Plane);
+    let m = until(&mut st, 7);
+    assert!(m.kind == MountKind::Plane && m.fuel > 895 && m.hits == 2, "filled up, tank and hits: {m:?}");
+    st.items[idx(10, 2)] = Some(Item::Jetpack);
+    let m = until(&mut st, 10);
+    assert!(m.kind == MountKind::Jetpack && m.fuel > JET - 5 && m.hits == 1, "a jetpack instead: {m:?}");
+}
+
+/// A plane takes two hits for its rider, before the shield: the first leaves
+/// it flying, the second brings it down.
+#[test]
+fn a_plane_takes_two_hits() {
+    let mut st = board(&[(4, 2, 0), (20, 12, 1)]);
+    st.players[0].mount = plane(600);
+    st.players[0].shield = 1;
+    st.flames[idx(4, 2)] = FLAME_TICKS;
+    hold(&mut st, 0, IDLE, 2);
+    let p = &st.players[0];
+    assert!(p.trapped == 0 && p.invuln > 0, "not trapped, a moment to get away");
+    assert_eq!((p.shield, p.mount.map(|m| m.hits)), (1, Some(1)), "the plane took it, not the shield");
+    assert!(p.flying() && p.fuel() > 500, "still flying");
+    st.players[0].invuln = 0;
+    let c = idx(tile_of(st.players[0].x), tile_of(st.players[0].y));
+    st.flames[c] = FLAME_TICKS;
+    hold(&mut st, 0, IDLE, 2);
+    let p = &st.players[0];
+    assert!(!p.flying() && p.trapped == 0, "down, not trapped");
+    assert_eq!(p.shield, 1, "the shield is still there");
+}
+
+/// An ice spike costs a ride one of its hits instead of freezing the rider.
+#[test]
+fn an_ice_spike_costs_a_ride_a_hit() {
+    for kind in [MountKind::Jetpack, MountKind::Plane] {
+        let mut st = board(&[(4, 2, 0), (20, 12, 1)]);
+        st.players[0].mount = Some(Mount::new(kind));
+        st.players[0].chill();
+        let p = &st.players[0];
+        assert_eq!(p.frozen, 0, "{kind:?}: not frozen");
+        assert_eq!(p.mount.map(|m| m.hits), Some(kind.spec().hits - 1), "{kind:?}: a hit taken");
+    }
+}
+
+/// A plane goes three speed levels faster than its rider walks, past the top
+/// speed on foot too; a skull's slowness still wins.
+#[test]
+fn a_plane_is_faster_than_walking() {
+    let mut st = board(&[(2, 2, 0), (2, 6, 1)]);
+    st.players[0].mount = plane(600);
+    assert_eq!(st.players[0].pace(), speed_units(3));
+    st.players[0].speed = MAX_SPEED;
+    assert_eq!(st.players[0].pace(), speed_units(MAX_SPEED + 3));
+    st.players[0].speed = 0;
+    for _ in 0..60 {
+        step(&mut st, &[go(Dir::Right), go(Dir::Right)]);
+    }
+    assert!(st.players[0].x > st.players[1].x, "ahead of the walker: {} against {}", st.players[0].x, st.players[1].x);
+    st.players[0].slow = 100;
+    assert_eq!(st.players[0].pace(), SLOW_SPEED);
+}
+
+/// The plane's last hit over a wall brings it down beside the wall.
+#[test]
+fn a_planes_last_hit_over_a_wall_lands_beside_it() {
+    let mut st = board(&[(4, 4, 0), (20, 12, 1)]);
+    st.players[0].mount = Some(Mount { kind: MountKind::Plane, fuel: 600, hits: 1 });
+    for (x, y) in [(4, 4), (4, 3), (3, 4)] {
+        st.tiles[idx(x, y)] = Tile::Wall;
+    }
+    st.tiles[idx(5, 4)] = Tile::Crate;
+    st.players[0].hit();
+    hold(&mut st, 0, IDLE, 2);
+    let p = &st.players[0];
+    let (x, y) = (tile_of(p.x), tile_of(p.y));
+    assert!(!p.flying(), "down");
+    assert_eq!(st.tiles[idx(x, y)], Tile::Floor, "on floor, at ({x}, {y})");
+    assert_eq!((x - 4).abs() + (y - 4).abs(), 1, "next to where it was");
+}
+
 /// Picking up a jetpack sets the hero flying with a full tank; another one
 /// fills it up again.
 #[test]
@@ -2077,31 +2201,36 @@ fn flying_over_a_hole_keeps_the_layer() {
 /// foot it would go all the way round.
 #[test]
 fn a_flying_bot_takes_a_short_cut_through_walls() {
-    let mut st = flier(2, 6, JET);
-    // a wall from top to bottom but for a gap far below
-    for y in 0..H - 1 {
-        st.tiles[idx(4, y)] = Tile::Wall;
+    for kind in [MountKind::Jetpack, MountKind::Plane] {
+        let mut st = flier(2, 6, JET);
+        st.players[0].mount = Some(Mount::new(kind));
+        // a wall from top to bottom but for a gap far below
+        for y in 0..H - 1 {
+            st.tiles[idx(4, y)] = Tile::Wall;
+        }
+        st.items[idx(6, 6)] = Some(Item::Kick);
+        let mut brain = ai::Brain::new(3);
+        for _ in 0..120 {
+            let input = ai::think(&st, 0, &mut brain);
+            step(&mut st, &[input, IDLE]);
+        }
+        let (x, y) = (tile_of(st.players[0].x), tile_of(st.players[0].y));
+        assert!(st.players[0].kick, "{kind:?}: picked up the kick behind the wall, at ({x}, {y})");
     }
-    st.items[idx(6, 6)] = Some(Item::Kick);
-    let mut brain = ai::Brain::new(3);
-    for _ in 0..120 {
-        let input = ai::think(&st, 0, &mut brain);
-        step(&mut st, &[input, IDLE]);
-    }
-    assert!(st.players[0].kick, "picked up the kick behind the wall, at ({}, {})", tile_of(st.players[0].x), tile_of(st.players[0].y));
 }
 
 /// A flying bot never has its tank run dry over what it cannot stand on.
 #[test]
 fn a_flying_bot_never_lands_in_a_wall() {
-    for (map, seed) in [maps::first(Mode::Battle), four_layers()].into_iter().flat_map(|m| (0..12u64).map(move |s| (m, s))) {
+    let runs = [MountKind::Jetpack, MountKind::Plane].into_iter().flat_map(|k| [maps::first(Mode::Battle), four_layers()].map(|m| (k, m)));
+    for (kind, map, seed) in runs.flat_map(|(k, m)| (0..12u64).map(move |s| (k, m, s))) {
         let specs: Vec<PlayerSpec> = (0..4).map(|i| PlayerSpec { team: i, hero: i, skin: 0 }).collect();
         let mut st = new_game(map, seed, &specs);
         let mut brains: Vec<ai::Brain> = (0..4).map(|i| ai::Brain::new(seed * 10 + i)).collect();
         for _ in 0..2400 {
             if matches!(st.phase, Phase::Playing) {
                 for p in st.players.iter_mut().filter(|p| p.alive && p.fuel() == 0 && p.trapped == 0) {
-                    p.mount = jet(JET / 4);
+                    p.mount = Some(Mount { fuel: kind.spec().fuel / 4, ..Mount::new(kind) });
                 }
             }
             let landing: Vec<bool> = st.players.iter().map(|p| p.alive && p.fuel() == 1 && p.invuln == 0).collect();
@@ -2109,7 +2238,7 @@ fn a_flying_bot_never_lands_in_a_wall() {
             for (i, p) in st.players.iter().enumerate() {
                 if landing[i] {
                     let (x, y) = (tile_of(p.x), tile_of(p.y));
-                    assert!(walkable(st.tile_at(p.layer, x, y)), "map {map} seed {seed}: bot {i} ran dry over {:?} at ({x}, {y})", st.tile_at(p.layer, x, y));
+                    assert!(walkable(st.tile_at(p.layer, x, y)), "{kind:?} map {map} seed {seed}: bot {i} ran dry over {:?} at ({x}, {y})", st.tile_at(p.layer, x, y));
                 }
             }
             step(&mut st, &inputs);

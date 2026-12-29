@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use bb_sim::ai::{Brain, think};
-use bb_sim::{Input, Layer, Mode, PlayerSpec, State, maps, new_game, step};
+use bb_sim::{Input, Layer, Mode, MountKind, PlayerSpec, State, maps, new_game, step};
 use serde::Serialize;
 
 const PLAYERS: usize = 4;
@@ -80,6 +80,9 @@ struct PlayerSeen<'a> {
     /// there were jetpacks keep their fingerprints.
     #[serde(skip_serializing_if = "grounded")]
     wings: u16,
+    /// What it rides and the hits that has left, left out on foot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ride: Option<(MountKind, u8)>,
     boost: &'a u16,
     slow: &'a u16,
     dizzy: &'a u16,
@@ -207,6 +210,7 @@ fn fingerprint(st: &State) -> u64 {
                 remote: p.remote,
                 blinks: &p.blinks,
                 wings: p.fuel(),
+                ride: p.mount.map(|m| (m.kind, m.hits)),
                 boost: &p.boost,
                 slow: &p.slow,
                 dizzy: &p.dizzy,

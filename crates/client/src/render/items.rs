@@ -31,6 +31,7 @@ pub(super) fn item_fill(item: Item) -> &'static str {
         Item::Blink => "#ff4fb0",
         Item::Skull => "#6b6478",
         Item::Jetpack => "#3aa0e8",
+        Item::Plane => "#39c46e",
     }
 }
 
@@ -134,6 +135,17 @@ pub(super) fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: 
             }
             rrect(ctx, x - s * 0.2, y - s * 0.45, s * 0.4, s * 0.7, s * 0.1);
             inked(ctx, "#3a5f8c", 1.1);
+        }
+        Item::Plane => {
+            // a small plane seen from above, nose up: wings, tail, body, cockpit
+            rrect(ctx, x - s * 0.95, y - s * 0.05, s * 1.9, s * 0.42, s * 0.16);
+            inked(ctx, "#e8413a", 1.1);
+            rrect(ctx, x - s * 0.45, y + s * 0.6, s * 0.9, s * 0.26, s * 0.1);
+            inked(ctx, "#e8413a", 1.0);
+            rrect(ctx, x - s * 0.22, y - s * 0.95, s * 0.44, s * 1.85, s * 0.22);
+            inked(ctx, PAPER, 1.2);
+            circle(ctx, x, y - s * 0.45, s * 0.14);
+            inked(ctx, "#3aa0e8", 0.9);
         }
         Item::Blink => {
             for k in 0..2 {
