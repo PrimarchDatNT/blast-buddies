@@ -254,11 +254,19 @@ pub(super) fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: 
     let p = &st.players[i];
     let (gx, gy) = player_grid(v, i);
     let (x, y) = feet(gx, gy);
+    let y = y - flight(p);
     let pose = player_pose(v, fx, i);
     if p.invuln > 0 && (st.tick / 4).is_multiple_of(2) {
         ctx.set_global_alpha(0.45);
     }
+    // on its back: behind it, but when it shows its back
+    if p.flying() && !pose.back {
+        jetpack(ctx, x, y - pose.lift, &pose, p.wings, v.time);
+    }
     heroes::draw_hero(ctx, p.hero as usize, x, y, 1.0, &pose);
+    if p.flying() && pose.back {
+        jetpack(ctx, x, y - pose.lift, &pose, p.wings, v.time);
+    }
     ctx.set_global_alpha(1.0);
     if p.frozen > 0 {
         // it rattles when about to break
@@ -289,6 +297,39 @@ pub(super) fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: 
         let _ = ctx.arc(bx, by, r + 5.0, start, start + frac * TAU);
         ctx.stroke();
         ctx.set_line_cap("butt");
+    }
+}
+
+/// How high a hero on a jetpack flies, in px: over the walls.
+pub(super) const FLY_Z: f64 = 24.0;
+
+/// How high hero `p` is drawn over its feet's cell.
+pub(super) fn flight(p: &Player) -> f64 {
+    if p.flying() { FLY_Z } else { 0.0 }
+}
+
+/// A jetpack on the back of a hero whose feet are at (x, y): two tanks that
+/// peek out past its shoulders, a flickering flame under each, sputtering as
+/// the tank runs dry (`wings` ticks left).
+fn jetpack(ctx: &CanvasRenderingContext2d, x: f64, y: f64, pose: &Pose, wings: u16, time: f64) {
+    // seen from the side its back is away from where it looks
+    let (back, apart) = if pose.side { (if pose.flip { -10.0 } else { 10.0 }, 4.0) } else { (0.0, 14.0) };
+    let dry = wings < 3 * TICK_HZ as u16 && (time / 90.0) as i64 % 3 == 0;
+    for side in [-1.0, 1.0] {
+        let tx = x + back + side * apart;
+        let top = y - 48.0;
+        if !dry {
+            let f = 8.0 + ((time / 40.0) + side * 1.3).sin().abs() * 6.0;
+            poly(ctx, &[(tx - 4.0, top + 24.0), (tx + 4.0, top + 24.0), (tx, top + 24.0 + f)]);
+            inked(ctx, "#ffb020", 1.2);
+            poly(ctx, &[(tx - 2.0, top + 24.0), (tx + 2.0, top + 24.0), (tx, top + 24.0 + f * 0.55)]);
+            ctx.set_fill_style_str("#fff3a0");
+            ctx.fill();
+        }
+        rrect(ctx, tx - 5.0, top, 10.0, 25.0, 5.0);
+        inked(ctx, "#d8e6f5", 1.6);
+        rrect(ctx, tx - 5.0, top, 10.0, 7.0, 3.5);
+        inked(ctx, "#e8413a", 1.3);
     }
 }
 
@@ -354,7 +395,7 @@ pub(super) fn draw_labels(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, tea
         let p = &st.players[i];
         let (gx, gy) = player_grid(v, i);
         let (cx, fy) = feet(gx, gy);
-        let fy = fy - height(p.layer);
+        let fy = fy - height(p.layer) - flight(p);
         let lift = if !p.alive { -10.0 } else if p.trapped > 0 || cursed(p) { -26.0 } else { 0.0 };
         // under the hero when there is no room above it
         let above = fy - 70.0 + lift;

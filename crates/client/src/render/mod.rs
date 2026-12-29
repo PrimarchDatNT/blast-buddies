@@ -18,7 +18,7 @@ use bb_sim::airdrop::GIFT_WARN;
 use bb_sim::raid::{Path, RAID_FALL, RAID_WARN};
 use bb_sim::{
     Act, BOSS_OWNER, CELLS, COUNTDOWN_TICKS, Dir, FLAME_CENTER, FLAME_H, FLAME_TICKS, FLAME_V, H, Item, Kind, Monster, Phase, Player,
-    Raid, State, THROW_TICKS, TICK_HZ, TILE, TRAP_TICKS, Tile, W, in_bounds, idx,
+    Raid, State, THROW_TICKS, TICK_HZ, TILE, TRAP_TICKS, Tile, W, WINGS_TICKS, in_bounds, idx,
 };
 use bb_sim::Layer as Level;
 use wasm_bindgen::JsCast;
@@ -528,7 +528,9 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
         if on(p) {
             let (gx, gy) = player_grid(v, i);
             let (x, y) = feet(gx, gy);
-            shadow(ctx, x, y, 12.0, 5.5);
+            // smaller under one up in the air
+            let k = if p.flying() { 0.75 } else { 1.0 };
+            shadow(ctx, x, y, 12.0 * k, 5.5 * k);
         }
     }
     for m in &st.monsters {

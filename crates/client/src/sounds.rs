@@ -250,7 +250,7 @@ impl Ears {
                 };
                 let far = |i: &usize| (st.players[*i].x - center(x)).abs() + (st.players[*i].y - center(y)).abs();
                 if let Some(i) = (0..st.players.len()).filter(near).min_by_key(far) {
-                    let rare = matches!(item, Item::RangeMax | Item::Kick | Item::Shield | Item::Glove | Item::Remote | Item::Blink);
+                    let rare = matches!(item, Item::RangeMax | Item::Kick | Item::Shield | Item::Glove | Item::Remote | Item::Blink | Item::Jetpack);
                     let gain = if i == me { 1.0 } else { OTHERS * 0.7 };
                     let sound = if item == Item::Skull { Sound::Curse } else if rare { Sound::Power } else { Sound::Item };
                     self.say(st, sound, c as u32, gain, pan);
@@ -314,6 +314,13 @@ impl Ears {
             }
             if p.shield < o.shield {
                 self.say(st, Sound::Shield, key, gain, pan);
+            }
+            // a hit takes the jetpack at once, a tank runs dry a tick at a time
+            let ticks = st.tick.wrapping_sub(old.tick);
+            if (p.wings as u32) + ticks < o.wings as u32 {
+                self.say(st, Sound::Shield, key, gain, pan);
+            } else if o.wings > 0 && p.wings == 0 && p.invuln == 0 {
+                self.say(st, Sound::Land, key, gain, pan);
             }
             if p.blinks < o.blinks {
                 self.say(st, Sound::Blink, key, gain, pan);
@@ -414,7 +421,7 @@ fn merge(plays: &[Play]) -> Vec<Play> {
 #[cfg(test)]
 mod tests {
     use bb_sim::ai::{Brain, think};
-    use bb_sim::{Dir, Input, Mode, PlayerSpec, maps, new_game, step};
+    use bb_sim::{Dir, Input, Mode, PlayerSpec, idx, maps, new_game, step, tile_of};
 
     use super::*;
 
@@ -459,6 +466,39 @@ mod tests {
         };
         assert_eq!(heard(&st, Layer::Ground), 1, "upstairs only");
         assert_eq!(heard(&st, Layer::Under), 2, "both, from the tunnels");
+    }
+
+    /// A jetpack is heard when picked up (as the rare items), when a hit
+    /// takes it (as a shield), and when its tank runs dry (coming down).
+    #[test]
+    fn a_jetpack_is_heard() {
+        let st = started(Mode::Battle, 2);
+        let heard = |from: &State, to: &State| {
+            let mut ears = Ears::default();
+            ears.listen(from, 0, 0);
+            ears.listen(to, 0, 0);
+            ears.out.iter().map(|p| p.sound).collect::<Vec<_>>()
+        };
+        let c = idx(tile_of(st.players[0].x), tile_of(st.players[0].y));
+        let (mut a, mut b) = (st.clone(), st.clone());
+        a.items[c] = Some(Item::Jetpack);
+        b.tick += 1;
+        b.players[0].wings = bb_sim::WINGS_TICKS;
+        assert!(heard(&a, &b).contains(&Sound::Power), "picked up");
+        let (mut a, mut b) = (st.clone(), st.clone());
+        a.players[0].wings = 300;
+        b.tick += 1;
+        b.players[0].wings = 1;
+        b.players[0].invuln = bb_sim::INVULN_TICKS;
+        assert_eq!(heard(&a, &b), [Sound::Shield], "taken by a hit");
+        let mut c2 = b.clone();
+        c2.tick += 1;
+        c2.players[0].wings = 0;
+        assert!(!heard(&b, &c2).contains(&Sound::Land), "no second sound as it comes down after the hit");
+        let (mut a, mut b) = (st.clone(), st.clone());
+        a.players[0].wings = 1;
+        b.tick += 1;
+        assert_eq!(heard(&a, &b), [Sound::Land], "the tank ran dry");
     }
 
     /// Bots play whole rounds; what is heard is what happened.
