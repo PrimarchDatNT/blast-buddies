@@ -100,8 +100,8 @@ pub fn draw_bomb_portrait(ctx: &CanvasRenderingContext2d, skin: usize, size: f64
     ctx.clear_rect(0.0, 0.0, size, size);
     ctx.set_line_join("round");
     let look = Look::Skin(skin as u8);
-    // the energy orb's light needs room round the ball
-    let (y, r) = if look.is_orb() { (0.86, 0.24) } else { (0.95, 0.3) };
+    // an orb's light needs room round the ball
+    let (y, r) = if look.orb().is_some() { (0.86, 0.24) } else { (0.95, 0.3) };
     draw_bomb(ctx, look, size / 2.0, size * y, size * r, 0.0, false, 0.0);
 }
 

@@ -1,11 +1,10 @@
 //! Bombs in every look: the skins players choose, the boss's lava bomb and the
 //! ones planes drop. Generated art with the sparks, arcs and lights drawn here,
-//! an energy orb that is a loop of frames (art-direction/cutout/orb_paint.py), or
+//! orbs that are loops of frames (art-direction/cutout/orb_paint.py), or
 //! the vector bomb for all of them until the art has loaded.
 
 use std::f64::consts::TAU;
 
-use bb_sim::BOMB_SKINS;
 use web_sys::CanvasRenderingContext2d;
 
 use crate::sprites::{self, Sheet};
@@ -13,7 +12,14 @@ use crate::style::*;
 
 /// Outline width of the vector bomb.
 const LW: f64 = 2.6;
-/// Frames in the energy orb's loop; as many follow in red, for the end of the fuse.
+/// Patterns of the red eye, each a cell of its sheet (art-direction/cutout/eye_paint.py).
+/// The last has only a pupil: the cell after it is the triangle that moves over it.
+const EYES: usize = 10;
+/// How long the eye takes to turn round once.
+const EYE_MS: f64 = 1600.0;
+/// How long the last pattern takes to open and close.
+const EYE_OPENS_MS: f64 = 3000.0;
+/// Frames in an orb's loop; as many follow in red, for the end of the fuse.
 const ORB_FRAMES: usize = 48;
 /// How long the loop takes.
 const ORB_MS: f64 = 2600.0;
@@ -27,18 +33,26 @@ pub enum Look {
 }
 
 impl Look {
-    /// Its cell in the sheet: the skins, then the other two.
+    /// Its cell in the sheet of bombs; an orb that has none there, and has not
+    /// loaded, is the classic one.
     fn cell(self) -> usize {
         match self {
-            Look::Skin(s) => s as usize % BOMB_SKINS.len(),
-            Look::Lava => BOMB_SKINS.len(),
-            Look::Aerial => BOMB_SKINS.len() + 1,
+            Look::Skin(s) if s < 4 => s as usize,
+            Look::Skin(_) => 0,
+            Look::Lava => 4,
+            Look::Aerial => 5,
         }
     }
 
-    /// Whether it is drawn from the energy orb's frames.
-    pub fn is_orb(self) -> bool {
-        self == Look::Skin(1) && sprites::loaded(Sheet::Energy)
+    /// The frames of a look that is an orb, once loaded, and how many bomb radii wide
+    /// a cell is drawn: the ball is the same size in all of them.
+    pub fn orb(self) -> Option<(Sheet, f64)> {
+        let (sheet, wide) = match self {
+            Look::Skin(1) => (Sheet::Energy, 4.6),
+            Look::Skin(4) => (Sheet::Emerald, 5.0),
+            _ => return None,
+        };
+        sprites::loaded(sheet).then_some((sheet, wide))
     }
 }
 
@@ -46,11 +60,14 @@ impl Look {
 #[allow(clippy::too_many_arguments)]
 pub fn draw_bomb(ctx: &CanvasRenderingContext2d, look: Look, x: f64, y: f64, r: f64, time: f64, hurry: bool, seed: f64) {
     let flash = hurry && (time / 90.0) as i64 % 2 == 0;
-    if look.is_orb() {
-        // the light reaches past the ball, which is two thirds of its cell
-        let side = r * 4.6;
+    if let Some((sheet, wide)) = look.orb() {
+        let side = r * wide;
         let n = orb_frame(time, seed) + if flash { ORB_FRAMES } else { 0 };
-        return sprites::draw(ctx, Sheet::Energy, n, false, (x - side / 2.0, y - r * 1.5 - side / 2.0, side, side));
+        return sprites::draw(ctx, sheet, n, false, (x - side / 2.0, y - r * 1.5 - side / 2.0, side, side));
+    }
+    if look == Look::Skin(5) && sprites::loaded(Sheet::Eye) {
+        // as wide as the balls of the orbs
+        return draw_eye(ctx, x, y - r * 1.5, r * 3.1, time, flash, seed);
     }
     if !sprites::loaded(Sheet::Bombs) {
         return draw_vector(ctx, x, y, r, time, flash, seed, look == Look::Lava);
@@ -73,7 +90,29 @@ pub fn draw_bomb(ctx: &CanvasRenderingContext2d, look: Look, x: f64, y: f64, r: 
     ctx.restore();
 }
 
-/// Where in its loop the energy orb of bomb `seed` is: no two bombs in step.
+/// The red eye, turning all the time; each bomb has the next pattern.
+fn draw_eye(ctx: &CanvasRenderingContext2d, x: f64, y: f64, side: f64, time: f64, flash: bool, seed: f64) {
+    let layer = |cell: usize, angle: f64| {
+        ctx.save();
+        let _ = ctx.translate(x, y);
+        let _ = ctx.rotate(angle);
+        sprites::draw(ctx, Sheet::Eye, cell, flash, (-side / 2.0, -side / 2.0, side, side));
+        ctx.restore();
+    };
+    let pattern = seed as usize % EYES;
+    let turns = time / EYE_MS + seed * 0.37;
+    if pattern < EYES - 1 {
+        return layer(pattern, turns % 1.0 * TAU);
+    }
+    // one triangle opens out into a star of three, and closes again
+    let apart = (0.5 - 0.5 * (time / EYE_OPENS_MS * TAU).cos()) * TAU / 9.0;
+    layer(pattern, 0.0);
+    for k in [-1.0, 0.0, 1.0] {
+        layer(EYES, turns * 0.7 % 1.0 * TAU + k * apart);
+    }
+}
+
+/// Where in its loop the orb of bomb `seed` is: no two bombs in step.
 fn orb_frame(time: f64, seed: f64) -> usize {
     ((time / ORB_MS + seed * 0.37).rem_euclid(1.0) * ORB_FRAMES as f64) as usize % ORB_FRAMES
 }
@@ -152,4 +191,17 @@ fn draw_vector(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, time: f64
     rrect(ctx, cap.0 - 3.2, cap.1 - 1.5, 6.4, 4.6, 1.5);
     inked(ctx, "#8a8178", 1.4);
     spark(ctx, end, time, seed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_skin_borrows_the_boss_or_plane_bomb() {
+        for skin in 0..bb_sim::BOMB_SKINS.len() as u8 {
+            let cell = Look::Skin(skin).cell();
+            assert!(cell != Look::Lava.cell() && cell != Look::Aerial.cell(), "skin {skin} uses cell {cell}");
+        }
+    }
 }

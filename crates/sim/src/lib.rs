@@ -81,7 +81,7 @@ const DEATH_REACH: i32 = 3;
 pub const BOSS_OWNER: u8 = u8::MAX;
 
 /// Bomb skins, indexed by `Player::skin`. Only the look differs.
-pub const BOMB_SKINS: [&str; 4] = ["Cổ điển", "Cầu năng lượng", "Cầu sét", "Bom C4"];
+pub const BOMB_SKINS: [&str; 6] = ["Cổ điển", "Cầu năng lượng", "Cầu sét", "Bom C4", "Cầu lục bảo", "Huyết nhãn"];
 pub const TEAMS: u8 = 4;
 
 /// Perpendicular offset from a lane centre beyond which a blocked move
