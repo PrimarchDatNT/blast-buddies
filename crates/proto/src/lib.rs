@@ -6,7 +6,7 @@ use bb_sim::State;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL: u16 = 16;
+pub const PROTOCOL: u16 = 17;
 pub const MAX_NAME: usize = 16;
 pub const MAX_ROOM_NAME: usize = 24;
 
@@ -125,6 +125,22 @@ fn unpack(bytes: &[u8]) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use bb_sim::{Input, PlayerSpec, ai};
+
+    /// What a game's state looks like on the wire, as a hash of one fixed boss
+    /// round: a page and a server only understand each other when it is the
+    /// same, so a change to it needs a new PROTOCOL (old pages then hear
+    /// "tải lại trang" instead of getting stuck in the lobby). When this
+    /// fails: if State or what it holds changed, raise PROTOCOL and put the
+    /// new hash here; if only the boss map's own contents changed, the hash
+    /// alone.
+    #[test]
+    fn the_state_on_the_wire_belongs_to_this_protocol() {
+        let specs: Vec<PlayerSpec> = (0..2).map(|i| PlayerSpec { team: 0, hero: i, skin: 0 }).collect();
+        let st = bb_sim::new_game(bb_sim::maps::first(bb_sim::Mode::Boss), 1, &specs);
+        let bytes = postcard::to_allocvec(&st).unwrap();
+        let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+        assert_eq!((PROTOCOL, hash), (17, 0xc730_c3c7_eec0_3f67));
+    }
 
     #[test]
     fn packing_round_trips() {
