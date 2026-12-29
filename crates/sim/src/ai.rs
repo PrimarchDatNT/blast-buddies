@@ -49,10 +49,10 @@ impl Brain {
     }
 }
 
-/// Cells hit by a bomb at (bx, by): the centre plus rays that stop at walls
-/// (excluded) and at crates or bombs (included).
-pub fn blast_cells(st: &State, bx: i32, by: i32, range: u8, bomb_cells: &[bool]) -> Vec<usize> {
-    let mut out = vec![idx(bx, by)];
+/// Cells (`lidx`) hit by a bomb on `layer` at (bx, by): the centre plus rays
+/// that stop at walls and gaps (excluded) and at crates or bombs (included).
+pub fn blast_cells(st: &State, layer: Layer, bx: i32, by: i32, range: u8, bomb_cells: &[bool]) -> Vec<usize> {
+    let mut out = vec![lidx(layer, bx, by)];
     for d in Dir::ALL {
         let (dx, dy) = d.delta();
         for r in 1..=range as i32 {
@@ -60,7 +60,7 @@ pub fn blast_cells(st: &State, bx: i32, by: i32, range: u8, bomb_cells: &[bool])
             if !in_bounds(x, y) {
                 break;
             }
-            let c = idx(x, y);
+            let c = lidx(layer, x, y);
             match st.tiles[c] {
                 Tile::Wall | Tile::Void => break,
                 Tile::Crate => {
@@ -79,23 +79,23 @@ pub fn blast_cells(st: &State, bx: i32, by: i32, range: u8, bomb_cells: &[bool])
     out
 }
 
-/// Ticks until each cell burns (0 = burning now, SAFE = not in any blast),
-/// following chain reactions. `extra` adds a hypothetical bomb
-/// (tx, ty, range) with a full fuse.
-pub fn danger_map(st: &State, extra: Option<(i32, i32, u8)>) -> Vec<u16> {
-    let mut bombs: Vec<(i32, i32, u8, u16)> =
-        st.bombs.iter().map(|b| (b.tx as i32, b.ty as i32, b.range, b.fuse)).collect();
-    if let Some((x, y, r)) = extra {
-        bombs.push((x, y, r, FUSE_TICKS));
+/// Ticks until each cell of each layer (`lidx`) burns (0 = burning now,
+/// SAFE = not in any blast), following chain reactions. `extra` adds a
+/// hypothetical bomb (layer, tx, ty, range) with a full fuse.
+pub fn danger_map(st: &State, extra: Option<(Layer, i32, i32, u8)>) -> Vec<u16> {
+    let mut bombs: Vec<(Layer, i32, i32, u8, u16)> =
+        st.bombs.iter().map(|b| (b.layer, b.tx as i32, b.ty as i32, b.range, b.fuse)).collect();
+    if let Some((layer, x, y, r)) = extra {
+        bombs.push((layer, x, y, r, FUSE_TICKS));
     }
-    let mut at = vec![usize::MAX; CELLS];
-    let mut bomb_cells = vec![false; CELLS];
+    let mut at = vec![usize::MAX; LAYERS * CELLS];
+    let mut bomb_cells = vec![false; LAYERS * CELLS];
     for (k, b) in bombs.iter().enumerate() {
-        at[idx(b.0, b.1)] = k;
-        bomb_cells[idx(b.0, b.1)] = true;
+        at[lidx(b.0, b.1, b.2)] = k;
+        bomb_cells[lidx(b.0, b.1, b.2)] = true;
     }
-    let blasts: Vec<Vec<usize>> = bombs.iter().map(|b| blast_cells(st, b.0, b.1, b.2, &bomb_cells)).collect();
-    let mut fuse: Vec<u16> = bombs.iter().map(|b| b.3).collect();
+    let blasts: Vec<Vec<usize>> = bombs.iter().map(|b| blast_cells(st, b.0, b.1, b.2, b.3, &bomb_cells)).collect();
+    let mut fuse: Vec<u16> = bombs.iter().map(|b| b.4).collect();
     loop {
         let mut changed = false;
         for k in 0..bombs.len() {
@@ -111,13 +111,13 @@ pub fn danger_map(st: &State, extra: Option<(i32, i32, u8)>) -> Vec<u16> {
             break;
         }
     }
-    let mut d = vec![SAFE; CELLS];
+    let mut d = vec![SAFE; LAYERS * CELLS];
     for k in 0..bombs.len() {
         for &c in &blasts[k] {
             d[c] = d[c].min(fuse[k]);
         }
     }
-    for c in 0..CELLS {
+    for c in 0..st.flames.len() {
         if st.flames[c] > 0 {
             d[c] = 0;
         }
@@ -171,8 +171,8 @@ pub fn danger_map(st: &State, extra: Option<(i32, i32, u8)>) -> Vec<u16> {
 /// Cells monsters stand on (`block`), and those plus the cells around
 /// them and in a sliding boss's way (`threat`).
 fn monster_zones(st: &State) -> (Vec<bool>, Vec<bool>) {
-    let mut block = vec![false; CELLS];
-    let mut threat = vec![false; CELLS];
+    let mut block = vec![false; LAYERS * CELLS];
+    let mut threat = vec![false; LAYERS * CELLS];
     let mark = |x: i32, y: i32, threat: &mut Vec<bool>| {
         if in_bounds(x, y) {
             threat[idx(x, y)] = true;
@@ -218,6 +218,17 @@ fn monster_zones(st: &State) -> (Vec<bool>, Vec<bool>) {
     (block, threat)
 }
 
+/// The column and row of a cell of any layer.
+fn cell_xy(c: usize) -> (i32, i32) {
+    let g = (c % CELLS) as i32;
+    (g % W, g / W)
+}
+
+/// The cell (`lidx`) player `p` stands on.
+fn cell_of(p: &Player) -> usize {
+    lidx(p.layer, tile_of(p.x), tile_of(p.y))
+}
+
 fn ticks_per_tile(st: &State, me: usize) -> u32 {
     let s = st.players[me].pace() as u32;
     TILE as u32 / s + 1
@@ -229,27 +240,30 @@ struct Search {
     order: Vec<usize>,
 }
 
-/// Breadth-first search from the bot's cell. `enter(cell, arrival_tick)`
+/// Breadth-first search from the bot's cell over the cells of every layer
+/// (`lidx`): a step goes to the next cell of the same layer, and onto stairs
+/// or into a hole on to the layer they lead to. `enter(cell, arrival_tick)`
 /// decides whether a neighbour may be entered.
 fn search(st: &State, me: usize, enter: impl Fn(usize, u32) -> bool) -> Search {
     let (sx, sy) = st.player_tile(me);
     let tpt = ticks_per_tile(st, me);
-    let mut s = Search { dist: vec![u32::MAX; CELLS], first: vec![None; CELLS], order: Vec::with_capacity(CELLS) };
-    let start = idx(sx, sy);
+    let mut s = Search { dist: vec![u32::MAX; LAYERS * CELLS], first: vec![None; LAYERS * CELLS], order: Vec::with_capacity(CELLS) };
+    let start = lidx(st.players[me].layer, sx, sy);
     s.dist[start] = 0;
     s.order.push(start);
     let mut k = 0;
     while k < s.order.len() {
         let c = s.order[k];
         k += 1;
-        let (x, y) = (c as i32 % W, c as i32 / W);
+        let layer = Layer::of(c);
+        let (x, y) = cell_xy(c);
         for d in Dir::ALL {
             let (dx, dy) = d.delta();
             let (nx, ny) = (x + dx, y + dy);
-            if !in_bounds(nx, ny) || st.solid_for(nx, ny, me) {
+            if !in_bounds(nx, ny) || st.solid_on(layer, nx, ny, me) {
                 continue;
             }
-            let n = idx(nx, ny);
+            let n = lidx(led_to(st.tile_at(layer, nx, ny), layer), nx, ny);
             if s.dist[n] != u32::MAX || !enter(n, (s.dist[c] + 1) * tpt) {
                 continue;
             }
@@ -275,8 +289,9 @@ fn escape(st: &State, me: usize, danger: &[u16], block: &[bool], threat: &[bool]
 /// further than two cells away have time to step aside, so they count only
 /// as long as the bot cannot get closer. Nothing at all if a teammate stands
 /// in its blast: a bot does not bomb its own side.
-fn bomb_value(st: &State, me: usize, bx: i32, by: i32, bomb_cells: &[bool], enemies: &[usize]) -> i32 {
-    let cells = blast_cells(st, bx, by, st.players[me].reach(), bomb_cells);
+fn bomb_value(st: &State, me: usize, at: usize, bomb_cells: &[bool], enemies: &[usize]) -> i32 {
+    let (bx, by) = cell_xy(at);
+    let cells = blast_cells(st, Layer::of(at), bx, by, st.players[me].reach(), bomb_cells);
     if teammate_in(st, me, &cells) {
         return 0;
     }
@@ -286,7 +301,8 @@ fn bomb_value(st: &State, me: usize, bx: i32, by: i32, bomb_cells: &[bool], enem
             v += 10;
         }
         if enemies.contains(&c) {
-            let d = (c as i32 % W - bx).abs() + (c as i32 / W - by).abs();
+            let (x, y) = cell_xy(c);
+            let d = (x - bx).abs() + (y - by).abs();
             v += if d <= 2 { 25 } else { 6 };
         }
     }
@@ -296,7 +312,7 @@ fn bomb_value(st: &State, me: usize, bx: i32, by: i32, bomb_cells: &[bool], enem
 /// Whether a living teammate of `me` (not `me`) stands on one of `cells`.
 fn teammate_in(st: &State, me: usize, cells: &[usize]) -> bool {
     let team = st.players[me].team;
-    st.players.iter().enumerate().any(|(j, q)| j != me && q.alive && q.team == team && cells.contains(&idx(tile_of(q.x), tile_of(q.y))))
+    st.players.iter().enumerate().any(|(j, q)| j != me && q.alive && q.team == team && cells.contains(&cell_of(q)))
 }
 
 fn press(dir: Option<Dir>, bomb: bool) -> Input {
@@ -332,7 +348,8 @@ fn jump_out(st: &State, me: usize, danger: &[u16], block: &[bool]) -> Option<Inp
     if p.blinks == 0 || p.trapped > 0 {
         return None;
     }
-    let safe = |d: &Dir| blink_cell(st, me, *d).is_some_and(|(x, y)| danger[idx(x, y)] == SAFE && !block[idx(x, y)]);
+    let layer = p.layer;
+    let safe = |d: &Dir| blink_cell(st, me, *d).is_some_and(|(x, y)| danger[lidx(layer, x, y)] == SAFE && !block[lidx(layer, x, y)]);
     if safe(&p.facing) {
         return Some(Input { blink: !p.input.blink, ..Input::default() });
     }
@@ -370,13 +387,14 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
     if !p.remote || !st.bombs.iter().any(|b| remote(&b)) {
         brain.trigger = 0;
     } else if !p.input.needle {
-        let mut cells = vec![false; CELLS];
+        let mut cells = vec![false; LAYERS * CELLS];
         for b in &st.bombs {
-            cells[idx(b.tx as i32, b.ty as i32)] = true;
+            cells[lidx(b.layer, b.tx as i32, b.ty as i32)] = true;
         }
-        let hit: Vec<usize> = st.bombs.iter().filter(remote).flat_map(|b| blast_cells(st, b.tx as i32, b.ty as i32, b.range, &cells)).collect();
-        let on = |x: i32, y: i32| hit.contains(&idx(x, y));
-        let clear = !on(tile_of(p.x), tile_of(p.y)) && !teammate_in(st, me, &hit);
+        let hit: Vec<usize> =
+            st.bombs.iter().filter(remote).flat_map(|b| blast_cells(st, b.layer, b.tx as i32, b.ty as i32, b.range, &cells)).collect();
+        let on = |c: usize| hit.contains(&c);
+        let clear = !on(cell_of(p)) && !teammate_in(st, me, &hit);
         if brain.trigger > 0 {
             brain.trigger -= 1;
             if brain.trigger == 0 && clear {
@@ -385,9 +403,9 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
         } else if clear {
             let youngest = st.bombs.iter().filter(remote).map(|b| REMOTE_FUSE.saturating_sub(b.fuse)).min().unwrap_or(0);
             let target = if st.mode.rules().co_op() {
-                st.monsters.iter().filter(|m| m.solid() && m.hurtable()).flat_map(|m| m.cells()).any(|(x, y)| on(x, y))
+                st.monsters.iter().filter(|m| m.solid() && m.hurtable()).flat_map(|m| m.cells()).any(|(x, y)| on(idx(x, y)))
             } else {
-                st.players.iter().any(|q| q.alive && q.team != p.team && on(tile_of(q.x), tile_of(q.y)))
+                st.players.iter().any(|q| q.alive && q.team != p.team && on(cell_of(q)))
             };
             if (target && youngest >= REMOTE_AIM_AGE) || youngest >= REMOTE_IDLE_AGE {
                 brain.trigger = REACT_MIN + (brain.rand() % REACT_SPREAD as u32) as u16;
@@ -396,13 +414,13 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
     }
 
     let (tx, ty) = st.player_tile(me);
-    let here = idx(tx, ty);
+    let here = cell_of(p);
     let danger = danger_map(st, None);
     let team = p.team;
     let boss = st.mode.rules().co_op();
-    let mut bomb_cells = vec![false; CELLS];
+    let mut bomb_cells = vec![false; LAYERS * CELLS];
     for b in &st.bombs {
-        bomb_cells[idx(b.tx as i32, b.ty as i32)] = true;
+        bomb_cells[lidx(b.layer, b.tx as i32, b.ty as i32)] = true;
     }
     let (block, threat) = monster_zones(st);
     let enemies: Vec<usize> = if boss {
@@ -411,7 +429,7 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
         st.players
             .iter()
             .filter(|q| q.alive && q.trapped == 0 && q.team != team)
-            .map(|q| idx(tile_of(q.x), tile_of(q.y)))
+            .map(cell_of)
             .collect()
     };
 
@@ -424,10 +442,10 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
 
     let can_bomb = brain.bomb_cooldown == 0
         && !p.input.bomb
-        && st.bomb_at(tx, ty).is_none()
+        && st.bomb_on(p.layer, tx, ty).is_none()
         && st.active_bombs(me) < p.bombs as usize;
-    if can_bomb && bomb_value(st, me, tx, ty, &bomb_cells, &enemies) > 0 && brain.rand() % 100 < 85 {
-        let with_bomb = danger_map(st, Some((tx, ty, p.reach())));
+    if can_bomb && bomb_value(st, me, here, &bomb_cells, &enemies) > 0 && brain.rand() % 100 < 85 {
+        let with_bomb = danger_map(st, Some((p.layer, tx, ty, p.reach())));
         if let Some(d) = escape(st, me, &with_bomb, &block, &threat) {
             brain.bomb_cooldown = 20;
             return press(Some(d), true);
@@ -454,7 +472,7 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
             v += item_value(p, item);
         }
         for (j, q) in st.players.iter().enumerate() {
-            if j == me || !q.alive || idx(tile_of(q.x), tile_of(q.y)) != c {
+            if j == me || !q.alive || cell_of(q) != c {
                 continue;
             }
             if q.trapped > 0 {
@@ -464,7 +482,7 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
             }
         }
         if can_bomb {
-            v += bomb_value(st, me, c as i32 % W, c as i32 / W, &bomb_cells, &enemies);
+            v += bomb_value(st, me, c, &bomb_cells, &enemies);
         }
         if v == 0 {
             continue;
@@ -480,8 +498,8 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
     // Boss mode: close in on the monsters, two cells off.
     if boss && !enemies.is_empty() {
         let gap = |c: usize| {
-            let (x, y) = (c as i32 % W, c as i32 / W);
-            let d = enemies.iter().map(|&e| (e as i32 % W - x).abs() + (e as i32 / W - y).abs()).min().unwrap_or(0);
+            let (x, y) = cell_xy(c);
+            let d = enemies.iter().map(|&e| cell_xy(e)).map(|(ex, ey)| (ex - x).abs() + (ey - y).abs()).min().unwrap_or(0);
             ((d - 2).abs(), s.dist[c])
         };
         if let Some(&c) = s.order.iter().min_by_key(|&&c| gap(c))
@@ -495,7 +513,7 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
         .players
         .iter()
         .filter(|q| q.alive && q.team != team)
-        .map(|q| idx(tile_of(q.x), tile_of(q.y)))
+        .map(cell_of)
         .find(|&c| s.dist[c] != u32::MAX);
     if let Some(c) = enemy.filter(|&c| c != here) {
         return press(s.first[c], false);
@@ -523,12 +541,13 @@ fn drift(p: &Player, brain: &mut Brain) -> Option<Dir> {
 /// A wandering step; with `danger`, only into cells outside every blast.
 fn random_step(st: &State, me: usize, brain: &mut Brain, danger: Option<&[u16]>) -> Option<Dir> {
     let (tx, ty) = st.player_tile(me);
+    let layer = st.players[me].layer;
     let open: Vec<Dir> = Dir::ALL
         .into_iter()
         .filter(|d| {
             let (dx, dy) = d.delta();
             let (x, y) = (tx + dx, ty + dy);
-            !st.solid_for(x, y, me) && danger.is_none_or(|dm| dm[idx(x, y)] == SAFE && st.items[idx(x, y)] != Some(Item::Skull))
+            !st.solid_for(x, y, me) && danger.is_none_or(|dm| dm[lidx(layer, x, y)] == SAFE && st.items[lidx(layer, x, y)] != Some(Item::Skull))
         })
         .collect();
     if open.is_empty() {

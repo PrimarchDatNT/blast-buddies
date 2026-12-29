@@ -526,7 +526,11 @@ impl State {
 
     /// Whether player `pid` cannot enter cell (tx, ty).
     pub fn solid_for(&self, tx: i32, ty: i32, pid: usize) -> bool {
-        let layer = self.players[pid].layer;
+        self.solid_on(self.players[pid].layer, tx, ty, pid)
+    }
+
+    /// Whether player `pid`, were it on `layer`, could not enter cell (tx, ty).
+    pub fn solid_on(&self, layer: Layer, tx: i32, ty: i32, pid: usize) -> bool {
         if !walkable(self.tile_at(layer, tx, ty)) {
             return true;
         }
@@ -813,13 +817,19 @@ fn climb(st: &mut State, i: usize, was: (i32, i32)) {
         return;
     }
     let layer = st.players[i].layer;
-    st.players[i].layer = match (st.tile_at(layer, tx, ty), layer) {
+    st.players[i].layer = led_to(st.tile_at(layer, tx, ty), layer);
+}
+
+/// The layer one is on after walking onto a cell of `tile` from `layer`:
+/// stairs and holes lead to the layer at their other end.
+pub fn led_to(tile: Tile, layer: Layer) -> Layer {
+    match (tile, layer) {
         (Tile::Stairs, Layer::Ground) => Layer::Upper,
         (Tile::Stairs, Layer::Upper) => Layer::Ground,
         (Tile::Hole, Layer::Ground) => Layer::Under,
         (Tile::Hole, Layer::Under) => Layer::Ground,
         _ => layer,
-    };
+    }
 }
 
 /// Moves a dead player's ghost: through walls, crates and bombs, up to the

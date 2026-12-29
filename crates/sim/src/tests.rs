@@ -584,13 +584,13 @@ fn bots_fighting_a_boss_leave_the_player_out_of_their_blasts() {
             }
             step(&mut st, &inputs);
             let me = &st.players[0];
-            let here = idx(tile_of(me.x), tile_of(me.y));
-            let mut cells = vec![false; CELLS];
+            let here = lidx(me.layer, tile_of(me.x), tile_of(me.y));
+            let mut cells = vec![false; LAYERS * CELLS];
             for b in &st.bombs {
-                cells[idx(b.tx as i32, b.ty as i32)] = true;
+                cells[lidx(b.layer, b.tx as i32, b.ty as i32)] = true;
             }
             for b in st.bombs.iter().filter(|b| b.id >= seen && b.owner != 0 && b.owner != BOSS_OWNER) {
-                let hit = ai::blast_cells(&st, b.tx as i32, b.ty as i32, b.range, &cells);
+                let hit = ai::blast_cells(&st, b.layer, b.tx as i32, b.ty as i32, b.range, &cells);
                 assert!(!me.alive || !hit.contains(&here), "map {map}: bot {} bombed the player", b.owner);
             }
             seen = st.next_bomb;
@@ -1787,4 +1787,73 @@ fn fire_does_not_climb_the_stairs() {
     hold(&mut st, 0, IDLE, 2);
     assert!(st.flames[idx(4, 2)] > 0, "the ground's stairs burn");
     assert!(st.players[0].alive && st.players[0].trapped == 0, "the hero on the upper stairs does not");
+}
+
+/// The four-layer map.
+fn four_layers() -> u8 {
+    maps::MAPS.iter().position(|m| m.slug == "22-thap-bon-tang").expect("the four-layer map") as u8
+}
+
+/// A bot goes up the stairs to an enemy standing on the upper floor.
+#[test]
+fn a_bot_climbs_to_its_enemy_upstairs() {
+    let specs: Vec<PlayerSpec> = (0..2).map(|i| PlayerSpec { team: i, hero: i, skin: 0 }).collect();
+    let mut st = new_game(four_layers(), 3, &specs);
+    // no crates to break on the way: what is measured is finding the stairs
+    st.tiles.iter_mut().filter(|t| **t == Tile::Crate).for_each(|t| *t = Tile::Floor);
+    st.phase = Phase::Playing;
+    (st.players[1].x, st.players[1].y, st.players[1].layer) = (center(11), center(6), Layer::Upper);
+    let mut brain = ai::Brain::new(5);
+    let mut met = false;
+    for _ in 0..1800 {
+        let input = ai::think(&st, 0, &mut brain);
+        step(&mut st, &[input, IDLE]);
+        let (a, b) = (&st.players[0], &st.players[1]);
+        if a.layer == Layer::Upper && (tile_of(a.x) - tile_of(b.x)).abs() + (tile_of(a.y) - tile_of(b.y)).abs() <= 1 {
+            met = true;
+            break;
+        }
+    }
+    assert!(met, "the bot never came up to its enemy");
+}
+
+/// A bot weighs blasts on its own layer: one upstairs beside it makes it run,
+/// one on the ground below it does not threaten it.
+#[test]
+fn a_bot_runs_from_a_blast_on_its_layer() {
+    let mut st = layered_board(&[(5, 5, 0, Layer::Upper), (12, 12, 1, Layer::Ground)]);
+    st.bombs.push(Bomb { fuse: 40, range: 2, ..bomb_at_rest(1, 1, 6, 5) });
+    assert_eq!(ai::danger_map(&st, None)[lidx(Layer::Upper, 5, 5)], ai::SAFE, "a bomb on the ground is no danger upstairs");
+    st.bombs[0].layer = Layer::Upper;
+    assert!(ai::danger_map(&st, None)[lidx(Layer::Upper, 5, 5)] < ai::SAFE);
+    let mut brain = ai::Brain::new(1);
+    for _ in 0..60 {
+        let input = ai::think(&st, 0, &mut brain);
+        step(&mut st, &[input, IDLE]);
+    }
+    assert!(st.players[0].alive && st.players[0].trapped == 0, "the bot ran from the blast upstairs");
+}
+
+/// Four bots play the four-layer map to its end, none standing about.
+#[test]
+fn bots_fight_on_the_four_layer_map() {
+    let specs: Vec<PlayerSpec> = (0..4).map(|i| PlayerSpec { team: i, hero: i, skin: 0 }).collect();
+    let mut st = new_game(four_layers(), 9, &specs);
+    let mut brains: Vec<ai::Brain> = (0..4).map(|i| ai::Brain::new(9 ^ ((i as u64) << 20))).collect();
+    let mut still = [0u32; 4];
+    let mut last = [(0, 0, Layer::Ground); 4];
+    for _ in 0..15_000 {
+        let inputs: Vec<Input> = brains.iter_mut().enumerate().map(|(i, b)| ai::think(&st, i, b)).collect();
+        step(&mut st, &inputs);
+        if matches!(st.phase, Phase::Over { .. }) {
+            break;
+        }
+        for (i, p) in st.players.iter().enumerate() {
+            let now = (p.x, p.y, p.layer);
+            still[i] = if p.alive && p.trapped == 0 && matches!(st.phase, Phase::Playing) && now == last[i] { still[i] + 1 } else { 0 };
+            last[i] = now;
+            assert!(still[i] < 600, "bot {i} stood about at {now:?}");
+        }
+    }
+    assert!(matches!(st.phase, Phase::Over { .. }), "the round did not end");
 }
