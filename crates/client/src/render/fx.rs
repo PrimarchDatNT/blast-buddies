@@ -4,6 +4,10 @@ use super::*;
 
 // ---------------------------------------------------------------- effects
 
+/// A state at most this many ticks older than the last one drawn belongs to
+/// the same round; further back is a new one.
+const BEHIND: u32 = 12;
+
 pub(super) struct Death {
     pub(super) player: usize,
     pub(super) hero: usize,
@@ -46,7 +50,14 @@ pub struct Fx {
 
 impl Fx {
     pub fn update(&mut self, st: &State, now: f64) {
-        let fresh = self.tiles.len() != st.tiles.len() || st.tick < self.tick || self.alive.len() != st.players.len();
+        self.expire(now);
+        let other = self.tiles.len() != st.tiles.len() || self.alive.len() != st.players.len();
+        // A snapshot can put the page a few ticks back. That is still the same
+        // round: what it brings is picked up once the ticks have caught up.
+        if !other && (1..=BEHIND).contains(&self.tick.saturating_sub(st.tick)) {
+            return;
+        }
+        let fresh = other || st.tick < self.tick;
         if fresh {
             self.breaks.clear();
             self.deaths.clear();
@@ -113,11 +124,16 @@ impl Fx {
         self.items.clone_from(&st.items);
         self.alive = st.players.iter().map(|p| p.alive).collect();
         self.stood = st.players.iter().map(|p| (units_to_tiles(p.x), units_to_tiles(p.y), p.blinks)).collect();
-        self.blinks.retain(|b| now - b.2 < BLINK_MS);
         self.bombs = st.bombs.iter().map(|b| b.id).collect();
         self.moves = st.bombs.iter().map(|b| (b.id, b.slide.is_some(), b.fly > 0)).collect();
+        self.deaths.retain(|d| !st.players.get(d.player).is_some_and(|p| p.alive));
+    }
+
+    /// Drops the effects that have run their time.
+    fn expire(&mut self, now: f64) {
+        self.blinks.retain(|b| now - b.2 < BLINK_MS);
         self.breaks.retain(|b| now - b.1 < BREAK_MS);
-        self.deaths.retain(|d| now - d.start < DEATH_MS && !st.players.get(d.player).is_some_and(|p| p.alive));
+        self.deaths.retain(|d| now - d.start < DEATH_MS);
         self.sparkles.retain(|s| now - s.2 < SPARKLE_MS);
         self.drops.retain(|d| now - d.1 < DROP_MS);
     }
@@ -128,3 +144,63 @@ impl Fx {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bb_sim::{Mode, PlayerSpec, maps, new_game, step};
+
+    const PLAYERS: [PlayerSpec; 2] = [PlayerSpec { team: 0, hero: 0, skin: 0 }, PlayerSpec { team: 1, hero: 1, skin: 0 }];
+
+    /// Two states of one round, the second a tick further, as the page last
+    /// drew it and as it would have been a tick before.
+    fn round() -> (State, State) {
+        let mut st = new_game(maps::first(Mode::Battle), 3, &PLAYERS);
+        for _ in 0..300 {
+            step(&mut st, &[]);
+        }
+        let mut ahead = st.clone();
+        step(&mut ahead, &[]);
+        (st, ahead)
+    }
+
+    #[test]
+    fn a_snapshot_a_tick_behind_keeps_the_effects() {
+        let (mut st, ahead) = round();
+        let mut fx = Fx::default();
+        fx.update(&ahead, 0.0);
+        // the server's word on the tick before: a player is out, a crate broken
+        st.players[1].alive = false;
+        let c = st.tiles.iter().position(|t| *t == Tile::Crate).unwrap();
+        st.tiles[c] = Tile::Floor;
+        fx.update(&st, 16.0);
+        st.tick = ahead.tick;
+        fx.update(&st, 32.0);
+        assert_eq!((fx.deaths.len(), fx.breaks.len()), (1, 1));
+    }
+
+    #[test]
+    fn effects_run_out_while_the_page_is_behind() {
+        let (st, mut ahead) = round();
+        let mut fx = Fx::default();
+        fx.update(&ahead, 0.0);
+        ahead.tick += 1;
+        ahead.players[1].alive = false;
+        fx.update(&ahead, 16.0);
+        fx.update(&st, 32.0);
+        assert_eq!(fx.deaths.len(), 1);
+        fx.update(&st, 16.0 + DEATH_MS);
+        assert!(fx.deaths.is_empty());
+    }
+
+    #[test]
+    fn a_new_round_starts_without_the_last_ones_effects() {
+        let (_, mut st) = round();
+        let mut fx = Fx::default();
+        fx.update(&st, 0.0);
+        st.players[1].alive = false;
+        fx.update(&st, 16.0);
+        assert_eq!(fx.deaths.len(), 1);
+        fx.update(&new_game(maps::first(Mode::Battle), 4, &PLAYERS), 32.0);
+        assert!(fx.deaths.is_empty());
+    }
+}
