@@ -1,6 +1,7 @@
 //! Bombs in every look: the skins players choose, the boss's lava bomb and the
 //! ones planes drop. Generated art with the sparks, arcs and lights drawn here,
-//! or the vector bomb for all of them until the art has loaded.
+//! an energy orb that is a loop of frames (art-direction/cutout/orb_paint.py), or
+//! the vector bomb for all of them until the art has loaded.
 
 use std::f64::consts::TAU;
 
@@ -12,6 +13,10 @@ use crate::style::*;
 
 /// Outline width of the vector bomb.
 const LW: f64 = 2.6;
+/// Frames in the energy orb's loop; as many follow in red, for the end of the fuse.
+const ORB_FRAMES: usize = 48;
+/// How long the loop takes.
+const ORB_MS: f64 = 2600.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Look {
@@ -30,27 +35,35 @@ impl Look {
             Look::Aerial => BOMB_SKINS.len() + 1,
         }
     }
+
+    /// Whether it is drawn from the energy orb's frames.
+    pub fn is_orb(self) -> bool {
+        self == Look::Skin(1) && sprites::loaded(Sheet::Energy)
+    }
 }
 
 /// A bomb of radius `r` resting on (x, y).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_bomb(ctx: &CanvasRenderingContext2d, look: Look, x: f64, y: f64, r: f64, time: f64, hurry: bool, seed: f64) {
     let flash = hurry && (time / 90.0) as i64 % 2 == 0;
+    if look.is_orb() {
+        // the light reaches past the ball, which is two thirds of its cell
+        let side = r * 4.6;
+        let n = orb_frame(time, seed) + if flash { ORB_FRAMES } else { 0 };
+        return sprites::draw(ctx, Sheet::Energy, n, false, (x - side / 2.0, y - r * 1.5 - side / 2.0, side, side));
+    }
     if !sprites::loaded(Sheet::Bombs) {
         return draw_vector(ctx, x, y, r, time, flash, seed, look == Look::Lava);
     }
     let side = r * 3.0;
     let cy = y - side / 2.0;
     ctx.save();
-    match look {
-        Look::Skin(1) => glow(ctx, x, cy, side * 0.62, "120,240,255", 0.75 + 0.25 * (time / 160.0 + seed).sin()),
-        Look::Skin(2) => glow(ctx, x, cy, side * 0.6, "255,226,90", if (time / 70.0 + seed).sin() > 0.3 { 0.9 } else { 0.5 }),
-        _ => {}
+    if look == Look::Skin(2) {
+        glow(ctx, x, cy, side * 0.6, "255,226,90", if (time / 70.0 + seed).sin() > 0.3 { 0.9 } else { 0.5 });
     }
     sprites::draw(ctx, Sheet::Bombs, look.cell(), flash, (x - side / 2.0, y - side, side, side));
     match look {
         Look::Skin(0) => spark(ctx, (x + side * 0.185, y - side * 0.945), time, seed),
-        Look::Skin(1) => motes(ctx, x, cy, side * 0.5, time, seed),
         Look::Skin(2) => arcs(ctx, x, cy, side * 0.38, side * 0.62, time, seed),
         Look::Skin(3) if (time / if hurry { 90.0 } else { 260.0 } + seed) as i64 % 2 == 0 => {
             glow(ctx, x + side * 0.072, y - side * 0.33, side * 0.24, "255,60,40", 1.0);
@@ -58,6 +71,11 @@ pub fn draw_bomb(ctx: &CanvasRenderingContext2d, look: Look, x: f64, y: f64, r: 
         _ => {}
     }
     ctx.restore();
+}
+
+/// Where in its loop the energy orb of bomb `seed` is: no two bombs in step.
+fn orb_frame(time: f64, seed: f64) -> usize {
+    ((time / ORB_MS + seed * 0.37).rem_euclid(1.0) * ORB_FRAMES as f64) as usize % ORB_FRAMES
 }
 
 /// The burning end of a fuse.
@@ -75,14 +93,6 @@ fn glow(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, rgb: &str, alpha
     circle(ctx, x, y, r);
     ctx.set_fill_style_canvas_gradient(&g);
     ctx.fill();
-}
-
-/// Specks of light orbiting the energy orb.
-fn motes(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, time: f64, seed: f64) {
-    for k in 0..3 {
-        let a = time / 330.0 + seed + k as f64 / 3.0 * TAU;
-        star(ctx, x + a.cos() * r, y + a.sin() * r * 0.45, 3.0 + a.sin(), 4, "#e8ffff", 0.0);
-    }
 }
 
 /// Sparks jumping off the lightning orb, from radius `r0` to `r1`; a new set
