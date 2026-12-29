@@ -144,8 +144,9 @@ def tint(img: Image.Image, colour: tuple[int, int, int], amount: float) -> Image
     return Image.merge("RGBA", [*Image.blend(img.convert("RGB"), flat, amount).split(), img.getchannel("A")])
 
 
-def pack(name: str, cells: list[Image.Image], tinted: tuple[tuple[int, int, int], float] | None, across: int = 0) -> None:
-    """All cells in one row, or `across` in each of several rows, none tinted."""
+def pack(name: str, cells: list[Image.Image], tinted: tuple[tuple[int, int, int], float] | None, across: int = 0, under: dict[int, Image.Image] | None = None) -> None:
+    """All cells in one row, or `across` in each of several rows, none tinted. The
+    tinted cells in `under` are made from the pictures there."""
     side = cells[0].width
     across = across or len(cells)
     rows = 2 if tinted else -(-len(cells) // across)
@@ -154,7 +155,7 @@ def pack(name: str, cells: list[Image.Image], tinted: tuple[tuple[int, int, int]
         x = GAP + i % across * (side + GAP)
         atlas.paste(c, (x, GAP + i // across * (side + GAP)))
         if tinted:
-            atlas.paste(tint(c, *tinted), (x, 2 * GAP + side))
+            atlas.paste(tint((under or {}).get(i, c), *tinted), (x, 2 * GAP + side))
     out = ROOT / "web" / "assets" / f"{name}.webp"
     atlas.save(out, quality=90, method=6)
     print(f"{out.relative_to(ROOT)}: {atlas.width}x{atlas.height}, {out.stat().st_size // 1024} KB")
@@ -204,9 +205,36 @@ def boss() -> None:
         pack(name, [place(p, 320, k, True) for p in poses], ((255, 255, 255), 0.75))
 
 
+# the C4's red wire, up to its black outline, and the hole in its loop, in pixels of the cut-out
+WIRE = [(327, 147), (329, 133), (336, 117), (348, 103), (362, 93), (378, 89), (395, 90), (412, 95), (426, 105), (436, 118), (442, 133), (445, 150), (444, 167), (439, 184), (432, 198), (421, 207), (415, 205), (414, 170), (375, 130), (356, 148)]
+LOOP = [(368, 121), (373, 115), (385, 111), (398, 111), (410, 117), (418, 129), (421, 144), (421, 167), (416, 170), (392, 142)]
+
+
+def greened(img: Image.Image) -> Image.Image:
+    """The C4's orange sticks in green; its red wire and button keep their colour."""
+    h, s, v = (np.asarray(c).astype(float) for c in img.convert("RGB").convert("HSV").split())
+    deg = h * 360 / 255
+    # the sticks run from 8 degrees in the shade to 55 in the light, the wire up to 23
+    # where it shines: wire and button are told apart by where they are. Inside the
+    # wire's loop, where the sticks show again, its edge is a dark red.
+    where = Image.new("L", img.size, 2)
+    pen = ImageDraw.Draw(where)
+    pen.polygon(WIRE, fill=70)
+    pen.polygon(LOOP, fill=10)
+    pen.ellipse((240, 288, 312, 360), fill=70)
+    orange = np.clip((deg - np.asarray(where)) / 5, 0, 1) * np.clip((62 - deg) / 6, 0, 1) * np.clip((s - 40) / 50, 0, 1)
+    green = Image.merge("HSV", [Image.fromarray(np.clip(c, 0, 255).astype(np.uint8)) for c in ((150 - deg * 0.85) * 255 / 360, s * 0.95, v * (0.55 + 0.27 * np.clip(deg / 45, 0, 1)))])
+    out = np.asarray(img.convert("RGB")) * (1 - orange[..., None]) + np.asarray(green.convert("RGB")) * orange[..., None]
+    return Image.merge("RGBA", [*Image.fromarray(out.round().astype(np.uint8)).split(), img.getchannel("A")])
+
+
 def bombs() -> None:
-    """The four skins, the boss's lava bomb and the one planes drop."""
-    pack("bombs", [fit(cut(ART / "bombs" / "gemini-bombs.webp", n, 3, 2), 128, True) for n in range(6)], ((255, 40, 30), 0.6))
+    """Four of the skins (orb_paint.py paints the orbs), the boss's lava bomb and the one planes drop."""
+    cells = [cut(ART / "bombs" / "gemini-bombs.webp", n, 3, 2) for n in range(6)]
+    c4 = fit(cells[3], 128, True)
+    cells[3] = greened(cells[3])
+    # red over green is brown: the C4 flashes as it did in orange
+    pack("bombs", [fit(c, 128, True) for c in cells], ((255, 40, 30), 0.6), under={3: c4})
 
 
 def toy(theme: str, name: str) -> None:
