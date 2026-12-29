@@ -404,6 +404,12 @@ pub fn rand_next(state: &mut u64) -> u32 {
 }
 
 /// Starts a round on map `map` with one player per spec, in spawn order.
+/// Whether feet and rolling bombs go onto a cell: floor, or a way to
+/// another layer.
+pub fn walkable(t: Tile) -> bool {
+    matches!(t, Tile::Floor | Tile::Stairs | Tile::Hole)
+}
+
 /// The ground's cells followed by empty floor for the other layers.
 fn layered(mut ground: Vec<Tile>) -> Vec<Tile> {
     ground.resize(LAYERS * CELLS, Tile::Floor);
@@ -513,10 +519,11 @@ impl State {
 
     /// Whether player `pid` cannot enter cell (tx, ty).
     pub fn solid_for(&self, tx: i32, ty: i32, pid: usize) -> bool {
-        if self.tile(tx, ty) != Tile::Floor {
+        let layer = self.players[pid].layer;
+        if !walkable(self.tile_at(layer, tx, ty)) {
             return true;
         }
-        match self.bomb_at(tx, ty) {
+        match self.bomb_on(layer, tx, ty) {
             Some(b) => self.bombs[b].fly == 0 && self.bombs[b].pass & (1 << pid) == 0,
             None => false,
         }
@@ -820,12 +827,13 @@ fn blink(st: &mut State, i: usize) -> bool {
 pub(crate) fn blink_cell(st: &State, i: usize, d: Dir) -> Option<(i32, i32)> {
     let (tx, ty) = st.player_tile(i);
     let (dx, dy) = d.delta();
+    let layer = st.players[i].layer;
     (BLINK_MIN..=BLINK_CELLS).rev().map(|n| (tx + dx * n, ty + dy * n)).find(|&(x, y)| {
         in_bounds(x, y)
-            && st.tile(x, y) == Tile::Floor
-            && st.bomb_at(x, y).is_none()
-            && st.flames[idx(x, y)] == 0
-            && !st.monsters.iter().any(|m| m.solid() && m.cells().contains(&(x, y)))
+            && st.tile_at(layer, x, y) == Tile::Floor
+            && st.bomb_on(layer, x, y).is_none()
+            && st.flames[lidx(layer, x, y)] == 0
+            && (layer != Layer::Ground || !st.monsters.iter().any(|m| m.solid() && m.cells().contains(&(x, y))))
     })
 }
 
@@ -833,15 +841,13 @@ pub(crate) fn blink_cell(st: &State, i: usize, d: Dir) -> Option<(i32, i32)> {
 fn place_bomb(st: &mut State, i: usize) -> bool {
     let (tx, ty) = st.player_tile(i);
     let p = &st.players[i];
-    if st.tile(tx, ty) != Tile::Floor
-        || st.bomb_at(tx, ty).is_some()
-        || st.active_bombs(i) >= p.bombs as usize
-    {
+    let layer = p.layer;
+    if !walkable(st.tile_at(layer, tx, ty)) || st.bomb_on(layer, tx, ty).is_some() || st.active_bombs(i) >= p.bombs as usize {
         return false;
     }
     let mut pass = 0u8;
     for (j, q) in st.players.iter().enumerate() {
-        if q.alive && overlaps(q, tx, ty) {
+        if q.alive && q.layer == layer && overlaps(q, tx, ty) {
             pass |= 1 << j;
         }
     }
@@ -868,7 +874,7 @@ fn place_bomb(st: &mut State, i: usize) -> bool {
 /// Player `i` throws the bomb on cell (tx, ty) the way it faces: over
 /// anything, to the first free cell THROW_CELLS or more away.
 fn throw_bomb(st: &mut State, i: usize, tx: i32, ty: i32) -> bool {
-    let Some(k) = st.bomb_at(tx, ty) else { return false };
+    let Some(k) = st.bomb_on(st.players[i].layer, tx, ty) else { return false };
     let b = &st.bombs[k];
     if b.fly > 0 || b.slide.is_some() {
         return false;
@@ -901,14 +907,14 @@ fn fly_bombs(st: &mut State) {
         if st.bombs[k].fly > 0 {
             continue;
         }
-        let (tx, ty) = (st.bombs[k].tx as i32, st.bombs[k].ty as i32);
+        let (tx, ty, layer) = (st.bombs[k].tx as i32, st.bombs[k].ty as i32, st.bombs[k].layer);
         let mut pass = 0u8;
         for (j, q) in st.players.iter().enumerate() {
-            if q.alive && overlaps(q, tx, ty) {
+            if q.alive && q.layer == layer && overlaps(q, tx, ty) {
                 pass |= 1 << j;
             }
         }
-        let burning = st.flames[idx(tx, ty)] > 0;
+        let burning = st.flames[lidx(layer, tx, ty)] > 0;
         let b = &mut st.bombs[k];
         b.pass = pass;
         if burning {
@@ -928,7 +934,7 @@ fn kick(st: &mut State, i: usize, d: Dir) {
         return;
     }
     let (bx, by) = (tx + dx, ty + dy);
-    let Some(k) = st.bomb_at(bx, by) else { return };
+    let Some(k) = st.bomb_on(st.players[i].layer, bx, by) else { return };
     let b = &st.bombs[k];
     if b.slide.is_some() || b.fly > 0 || b.pass & (1 << i) != 0 || roll_blocked(st, k, bx + dx, by + dy) {
         return;
@@ -938,10 +944,11 @@ fn kick(st: &mut State, i: usize, d: Dir) {
 
 /// Whether bomb `k` cannot roll into cell (tx, ty).
 fn roll_blocked(st: &State, k: usize, tx: i32, ty: i32) -> bool {
-    st.tile(tx, ty) != Tile::Floor
-        || st.bombs.iter().enumerate().any(|(j, b)| j != k && (b.tx as i32, b.ty as i32) == (tx, ty))
-        || st.players.iter().any(|q| q.alive && overlaps(q, tx, ty))
-        || st.monsters.iter().any(|m| m.solid() && m.cells().contains(&(tx, ty)))
+    let layer = st.bombs[k].layer;
+    !walkable(st.tile_at(layer, tx, ty))
+        || st.bombs.iter().enumerate().any(|(j, b)| j != k && b.layer == layer && (b.tx as i32, b.ty as i32) == (tx, ty))
+        || st.players.iter().any(|q| q.alive && q.layer == layer && overlaps(q, tx, ty))
+        || (layer == Layer::Ground && st.monsters.iter().any(|m| m.solid() && m.cells().contains(&(tx, ty))))
 }
 
 /// Kicked bombs roll on, cell by cell, until something is in the way. One
@@ -964,7 +971,7 @@ fn roll_bombs(st: &mut State) {
             b.tx = (tx + dx) as u8;
             b.ty = (ty + dy) as u8;
             b.off = off - TILE;
-            if st.flames[idx(tx + dx, ty + dy)] > 0 {
+            if st.flames[lidx(b.layer, tx + dx, ty + dy)] > 0 {
                 b.fuse = b.fuse.min(1);
             }
         } else {
@@ -1108,7 +1115,7 @@ fn explode_bombs(st: &mut State) {
     let n = st.bombs.len();
     let mut done = vec![false; n];
     let mut queue: std::collections::VecDeque<usize> = (0..n).filter(|&k| st.bombs[k].fuse == 0).collect();
-    let mut revealed = vec![false; CELLS];
+    let mut revealed = vec![false; LAYERS * CELLS];
     while let Some(k) = queue.pop_front() {
         if done[k] {
             continue;
@@ -1116,7 +1123,8 @@ fn explode_bombs(st: &mut State) {
         done[k] = true;
         let (bx, by, range) = (st.bombs[k].tx as i32, st.bombs[k].ty as i32, st.bombs[k].range as i32);
         let foe = st.bombs[k].owner == BOSS_OWNER;
-        ignite(st, idx(bx, by), FLAME_CENTER, foe, &revealed);
+        let layer = st.bombs[k].layer;
+        ignite(st, lidx(layer, bx, by), FLAME_CENTER, foe, &revealed);
         for d in Dir::ALL {
             let (dx, dy) = d.delta();
             let shape = if dx != 0 { FLAME_H } else { FLAME_V };
@@ -1125,7 +1133,7 @@ fn explode_bombs(st: &mut State) {
                 if !in_bounds(cx, cy) {
                     break;
                 }
-                let c = idx(cx, cy);
+                let c = lidx(layer, cx, cy);
                 match st.tiles[c] {
                     Tile::Wall | Tile::Void => break,
                     // a crate takes the blast and goes with it: its cell does not
@@ -1140,7 +1148,7 @@ fn explode_bombs(st: &mut State) {
                     Tile::Floor | Tile::Stairs | Tile::Hole if revealed[c] => break,
                     Tile::Floor | Tile::Stairs | Tile::Hole => {
                         if let Some(j) = (0..n).find(|&j| {
-                            !done[j] && st.bombs[j].fly == 0 && st.bombs[j].tx as i32 == cx && st.bombs[j].ty as i32 == cy
+                            !done[j] && st.bombs[j].fly == 0 && st.bombs[j].layer == layer && st.bombs[j].tx as i32 == cx && st.bombs[j].ty as i32 == cy
                         }) {
                             st.bombs[j].fuse = 0;
                             queue.push_back(j);
@@ -1186,7 +1194,7 @@ fn resolve_players(st: &mut State) {
         } else {
             p.thaw = p.thaw.saturating_sub(1);
         }
-        let c = idx(tile_of(p.x), tile_of(p.y));
+        let c = lidx(p.layer, tile_of(p.x), tile_of(p.y));
         if p.trapped > 0 {
             p.trapped -= 1;
             if p.trapped == 0 {
@@ -1201,7 +1209,7 @@ fn resolve_players(st: &mut State) {
         if !p.alive || p.trapped > 0 {
             continue;
         }
-        let c = idx(tile_of(p.x), tile_of(p.y));
+        let c = lidx(p.layer, tile_of(p.x), tile_of(p.y));
         if let Some(item) = st.items[c].take() {
             let luck = if item == Item::Skull { st.rand() } else { 0 };
             st.players[i].gain(item, luck);
@@ -1216,7 +1224,7 @@ fn resolve_players(st: &mut State) {
         let mut popped = false;
         let mut rescued = false;
         for (j, q) in st.players.iter().enumerate() {
-            if j == i || !q.alive || q.trapped > 0 {
+            if j == i || !q.alive || q.trapped > 0 || q.layer != t.layer {
                 continue;
             }
             if (q.x - t.x).abs() < TOUCH && (q.y - t.y).abs() < TOUCH {
@@ -1255,11 +1263,12 @@ fn count_lives(st: &mut State) {
 fn scatter(st: &mut State, i: usize) {
     let mut bag = st.players[i].belongings();
     let (tx, ty) = st.player_tile(i);
+    let layer = st.players[i].layer;
     let mut cells: Vec<(i32, u32, usize)> = Vec::new();
     for (dy, dx) in (-DEATH_REACH..=DEATH_REACH).flat_map(|dy| (-DEATH_REACH..=DEATH_REACH).map(move |dx| (dy, dx))) {
         let (x, y) = (tx + dx, ty + dy);
-        if in_bounds(x, y) && st.tile(x, y) == Tile::Floor && st.bomb_at(x, y).is_none() {
-            let c = idx(x, y);
+        if in_bounds(x, y) && st.tile_at(layer, x, y) == Tile::Floor && st.bomb_on(layer, x, y).is_none() {
+            let c = lidx(layer, x, y);
             if st.items[c].is_none() && st.flames[c] == 0 {
                 cells.push((dx * dx + dy * dy, st.rand(), c));
             }
@@ -1285,6 +1294,7 @@ fn revive(st: &mut State) {
             p.invuln = RESPAWN_INVULN;
             p.x = center(p.home.0 as i32);
             p.y = center(p.home.1 as i32);
+            p.layer = Layer::Ground;
             p.facing = Dir::Down;
         }
     }

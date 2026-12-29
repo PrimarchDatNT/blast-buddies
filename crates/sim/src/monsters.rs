@@ -252,6 +252,9 @@ impl Monster {
     }
 
     fn touches(&self, p: &Player) -> bool {
+        if p.layer != Layer::Ground {
+            return false;
+        }
         let reach = if self.big() { TOUCH_BOSS } else { TOUCH_SMALL };
         (p.x - self.x).abs() < reach && (p.y - self.y).abs() < reach
     }
@@ -397,7 +400,7 @@ pub(crate) fn act(st: &mut State) {
     }
     let danger = danger_map(st, None);
     let targets: Vec<(i32, i32)> =
-        st.players.iter().filter(|p| p.alive && p.trapped == 0).map(|p| (tile_of(p.x), tile_of(p.y))).collect();
+        st.players.iter().filter(|p| p.alive && p.trapped == 0 && p.layer == Layer::Ground).map(|p| (tile_of(p.x), tile_of(p.y))).collect();
     for k in 0..st.monsters.len() {
         update(st, k, &danger, &targets);
     }

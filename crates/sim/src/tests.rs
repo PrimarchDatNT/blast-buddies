@@ -1590,3 +1590,151 @@ fn a_new_game_has_four_layers_and_uses_only_the_ground() {
     assert_eq!(Layer::of(lidx(Layer::Under, 2, 3)), Layer::Under);
     assert_eq!(Layer::Ground.slot(), 0);
 }
+
+// ---------------------------------------------------------------- layers
+
+/// An open board on every layer, with heroes (x, y, team, layer), playing.
+fn layered_board(players: &[(i32, i32, u8, Layer)]) -> State {
+    let mut st = board(&players.iter().map(|&(x, y, team, _)| (x, y, team)).collect::<Vec<_>>());
+    st.levels = Layer::ALL.iter().fold(0, |b, l| b | l.bit());
+    for (p, &(_, _, _, layer)) in st.players.iter_mut().zip(players) {
+        p.layer = layer;
+    }
+    st
+}
+
+/// A hero walks on its own layer: a wall on another layer is no wall to it.
+#[test]
+fn a_hero_walks_on_its_own_layer() {
+    let mut st = layered_board(&[(2, 2, 0, Layer::Upper), (2, 6, 1, Layer::Ground)]);
+    st.tiles[idx(4, 2)] = Tile::Wall;
+    st.tiles[lidx(Layer::Upper, 4, 6)] = Tile::Wall;
+    let both = Input { dir: Some(Dir::Right), ..Input::default() };
+    for _ in 0..90 {
+        step(&mut st, &[both, both]);
+    }
+    assert!(tile_of(st.players[0].x) > 4, "the ground's wall stopped the hero upstairs");
+    assert!(tile_of(st.players[1].x) > 4, "the upper floor's wall stopped the hero on the ground");
+    st.tiles[lidx(Layer::Upper, 10, 2)] = Tile::Wall;
+    for _ in 0..120 {
+        step(&mut st, &[both, IDLE]);
+    }
+    assert!(tile_of(st.players[0].x) < 10, "its own layer's wall stops it");
+}
+
+/// A blast burns its own layer only.
+#[test]
+fn a_blast_hurts_only_its_own_layer() {
+    let mut st = layered_board(&[(5, 5, 0, Layer::Ground), (5, 5, 1, Layer::Upper)]);
+    st.bombs.push(Bomb { fuse: 1, range: 2, ..bomb_at_rest(1, 0, 5, 5) });
+    hold(&mut st, 0, IDLE, 2);
+    assert!(st.players[0].trapped > 0 || !st.players[0].alive, "the ground burns");
+    assert!(st.players[1].alive && st.players[1].trapped == 0, "upstairs does not");
+    assert!(st.flames[lidx(Layer::Upper, 5, 5)] == 0 && st.flames[idx(6, 5)] > 0);
+}
+
+/// A bomb stands in the way on its own layer only.
+#[test]
+fn a_bomb_blocks_only_its_own_layer() {
+    let mut st = layered_board(&[(2, 2, 0, Layer::Upper), (2, 6, 1, Layer::Ground)]);
+    st.bombs.push(bomb_at_rest(1, 1, 4, 2));
+    st.bombs.push(bomb_at_rest(2, 1, 4, 6));
+    let both = Input { dir: Some(Dir::Right), ..Input::default() };
+    for _ in 0..90 {
+        step(&mut st, &[both, both]);
+    }
+    assert!(tile_of(st.players[0].x) > 4, "a bomb on the ground does not block upstairs");
+    assert!(tile_of(st.players[1].x) < 4, "a bomb on the ground blocks the ground");
+}
+
+/// An item lies on its layer, and only a hero on that layer picks it up.
+#[test]
+fn items_lie_on_their_layer() {
+    let mut st = layered_board(&[(2, 2, 0, Layer::Ground), (2, 6, 1, Layer::Upper)]);
+    st.items[lidx(Layer::Upper, 3, 2)] = Some(Item::BombUp);
+    st.items[lidx(Layer::Upper, 3, 6)] = Some(Item::BombUp);
+    let both = Input { dir: Some(Dir::Right), ..Input::default() };
+    for _ in 0..40 {
+        step(&mut st, &[both, both]);
+    }
+    assert_eq!(st.players[0].bombs, 1, "the hero on the ground walked under it");
+    assert_eq!(st.players[1].bombs, 2, "the hero upstairs picked it up");
+    assert!(st.items[lidx(Layer::Upper, 3, 2)].is_some());
+}
+
+/// The upper floor's gaps are no floor: feet and fire stop there.
+#[test]
+fn void_stops_feet_and_fire() {
+    let mut st = layered_board(&[(2, 2, 0, Layer::Upper), (9, 9, 1, Layer::Ground)]);
+    st.tiles[lidx(Layer::Upper, 5, 2)] = Tile::Void;
+    hold(&mut st, 0, go(Dir::Right), 90);
+    assert!(tile_of(st.players[0].x) < 5, "it walked into the gap");
+    st.bombs.push(Bomb { fuse: 1, range: 4, layer: Layer::Upper, ..bomb_at_rest(1, 1, 3, 4) });
+    st.tiles[lidx(Layer::Upper, 5, 4)] = Tile::Void;
+    hold(&mut st, 0, IDLE, 2);
+    assert!(st.flames[lidx(Layer::Upper, 4, 4)] > 0, "the upper floor burns");
+    assert_eq!((st.flames[lidx(Layer::Upper, 5, 4)], st.flames[lidx(Layer::Upper, 6, 4)]), (0, 0), "the gap stops the fire");
+    assert_eq!(st.flames[idx(4, 4)], 0, "the ground below does not burn");
+}
+
+/// A bomb kicked along the upper floor stops at its edge.
+#[test]
+fn a_kicked_bomb_stops_at_the_edge_of_the_upper_floor() {
+    let mut st = layered_board(&[(2, 2, 0, Layer::Upper), (9, 9, 1, Layer::Ground)]);
+    st.players[0].kick = true;
+    st.bombs.push(Bomb { layer: Layer::Upper, ..bomb_at_rest(1, 1, 3, 2) });
+    st.tiles[lidx(Layer::Upper, 7, 2)] = Tile::Void;
+    hold(&mut st, 0, go(Dir::Right), 20);
+    hold(&mut st, 0, IDLE, 120);
+    let b = &st.bombs[0];
+    assert_eq!((b.tx, b.ty, b.layer), (6, 2, Layer::Upper));
+}
+
+/// A hero out of lives upstairs leaves its things upstairs.
+#[test]
+fn a_hero_upstairs_drops_items_upstairs() {
+    let mut st = layered_board(&[(4, 4, 0, Layer::Upper), (12, 12, 1, Layer::Ground)]);
+    st.players[0].bombs = 4;
+    (st.players[0].alive, st.players[0].lives) = (false, 1);
+    hold(&mut st, 1, IDLE, 1);
+    assert!(st.items[CELLS..].iter().any(Option::is_some), "dropped upstairs");
+    assert!(st.items[..CELLS].iter().all(Option::is_none), "nothing on the ground");
+}
+
+/// A hero that loses a life upstairs comes back on the ground, at home.
+#[test]
+fn a_hero_losing_a_life_upstairs_comes_back_on_the_ground() {
+    let mut st = arena(&[(1, 11), (17, 11)]);
+    st.levels |= Layer::Upper.bit();
+    st.players[0].layer = Layer::Upper;
+    (st.players[0].alive, st.players[0].respawn) = (false, 0);
+    hold(&mut st, 1, IDLE, RESPAWN_TICKS as u32 + 2);
+    assert!(st.players[0].alive);
+    assert_eq!(st.players[0].layer, Layer::Ground);
+}
+
+/// An air raid burns the ground: heroes upstairs are safe from it.
+#[test]
+fn raid_fire_spares_heroes_upstairs() {
+    let mut st = layered_board(&[(5, 6, 0, Layer::Ground), (9, 6, 1, Layer::Upper)]);
+    st.raid = Some(Raid { vertical: false, line: 6, back: false, t: 0 });
+    hold(&mut st, 0, IDLE, Raid::lands(W - 1) as u32 + 2);
+    assert!(st.players[0].trapped > 0 || !st.players[0].alive, "the raid burns the ground");
+    assert!(st.players[1].alive && st.players[1].trapped == 0, "and not upstairs");
+}
+
+/// Monsters walk the ground and only touch heroes there.
+#[test]
+fn monsters_hunt_only_on_the_ground() {
+    let mut st = arena(&[(6, 6), (8, 6)]);
+    st.levels |= Layer::Upper.bit();
+    st.players[1].layer = Layer::Upper;
+    monsters::spawn(&mut st, Kind::Slime, 6, 6);
+    monsters::spawn(&mut st, Kind::Slime, 8, 6);
+    for m in &mut st.monsters {
+        m.act = Act::Roam;
+    }
+    hold(&mut st, 0, IDLE, 2);
+    assert!(st.players[0].trapped > 0 || !st.players[0].alive, "touched on the ground");
+    assert!(st.players[1].alive && st.players[1].trapped == 0, "not upstairs");
+}
