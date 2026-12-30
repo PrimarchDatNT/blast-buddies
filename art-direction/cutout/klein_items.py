@@ -1,10 +1,8 @@
 """The power-ups' icons, the shark's fin over a digging hero and the jetpack on the back
-of a flying one, drawn from words by
-FLUX.2 klein 4B on this Mac through mflux: glossy 3D toys, each in the colour its power
-always had, so that players still know it. The fin is drawn from its side and from its
-front; the game draws the earth round it itself, in each map's colours. The jetpack on a
-back is the icon's own, cut off above its flames, and one seen from its side; the game
-draws the flames.
+of a flying one, drawn from words by FLUX.2 klein 4B on this Mac through mflux: glossy 3D
+toys, each in the colour its power always had, so that players still know it. The fin is
+drawn from its side and from its front. The jetpack on a back is the icon's own, cut off
+above its flames, and one seen from its side; the game draws the flames.
 
     ~/.local/share/uv/tools/mflux/bin/python art-direction/cutout/klein_items.py gen [--only bomb,flask] [--seeds 1,2]
     cvpy art-direction/cutout/klein_items.py cut     # the takes in PICKS -> art-direction/items/klein/

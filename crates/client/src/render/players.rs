@@ -527,7 +527,7 @@ pub(super) fn draw_labels(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, tea
         let fy = fy - height(p.layer) - flight(p);
         let lift = if !p.alive { -10.0 } else if p.trapped > 0 || cursed(p) { -26.0 } else { 0.0 };
         // under the hero when there is no room above it
-        let above = fy - if buried(p) { EARTH_ROOM } else { head_room(p) } + lift;
+        let above = fy - if buried(p) { FIN_ROOM } else { head_room(p) } + lift;
         let base = if above >= HUD + 14.0 { above } else { fy + if buried(p) { 30.0 } else { 16.0 } };
         let name = v.names.get(i).map(String::as_str).unwrap_or("?");
         let half = pill_width(ctx, name, LABEL_SIZE, true) / 2.0;
