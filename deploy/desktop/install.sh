@@ -31,6 +31,7 @@ for f in server.env tunnel-token; do
 done
 
 install -m 755 box.sh "$root/bin/box.sh"
+install -D -m 644 box-etc/resolv.conf "$root/bin/box-etc/resolv.conf"
 if [ "$("$root/bin/cloudflared" --version 2>/dev/null | awk '{print $3}')" != "$cloudflared" ]; then
   download "https://github.com/cloudflare/cloudflared/releases/download/$cloudflared/cloudflared-linux-amd64" "$cloudflared_sha" "$root/bin/cloudflared.new"
   chmod 755 "$root/bin/cloudflared.new"

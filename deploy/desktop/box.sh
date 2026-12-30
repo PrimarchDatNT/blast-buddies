@@ -28,6 +28,12 @@ for v in $(compgen -e); do
 done
 export PATH=/usr/bin HOME=/tmp/home
 
+# Its name servers are a layer over /etc, not a mount on /etc/resolv.conf: Linux
+# takes such a mount away as soon as the file under it is replaced, which Tailscale
+# does seconds after the machine is up. The box was then left with the tailnet's
+# name server, which it cannot reach.
+etc=$(dirname "$(readlink -f "$0")")/box-etc
+
 # Its own addresses, so that the LAN is not next door; then no way to any
 # private range. The command has no rights over these routes.
 # shellcheck disable=SC2016
@@ -38,10 +44,10 @@ exec pasta --quiet --ipv4-only --config-net --no-map-gw --host-lo-to-ns-lo \
     for net in 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16; do
       ip route add unreachable "$net"
     done
-    exec bwrap "$@" 3< <(echo "nameserver 1.1.1.1"; echo "nameserver 8.8.8.8")
+    exec bwrap "$@"
   ' box \
   --unshare-user --uid 1000 --gid 1000 --unshare-pid --unshare-ipc --unshare-uts --die-with-parent --new-session \
   --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/bin /sbin --symlink usr/lib /lib --symlink usr/lib /lib64 \
-  --ro-bind /etc /etc --ro-bind-data 3 /etc/resolv.conf \
+  --overlay-src /etc --overlay-src "$etc" --ro-overlay /etc \
   --proc /proc --dev /dev --tmpfs /tmp --dir /tmp/home --tmpfs /run \
   "${mounts[@]}" -- "$@"

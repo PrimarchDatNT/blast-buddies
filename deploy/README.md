@@ -31,6 +31,7 @@ journalctl --user -u blast-buddies -f
 
 - Mật khẩu vào chơi: `BB_PASSWORD=` trong `~/.config/blast-buddies/server.env`, sửa xong `systemctl --user restart blast-buddies`.
 - Quay về một bản cũ: `cd ~/blast-buddies/app && ln -sfn releases/TÊN next && mv -T next current && touch restart`.
+- Push rồi mà bản mới không lên, job `deploy` cứ `queued`: runner đang offline. Xem `gh api repos/PrimarchDatNT/blast-buddies/actions/runners`, rồi trên desktop `journalctl --user -u blast-buddies-runner -n 30`. Runner lên lại là tự cài bản đang chờ (GitHub giữ 24 giờ).
 - Sửa gì trong `desktop/` thì chép thư mục đó sang desktop rồi chạy lại `install.sh`. CI cố ý không làm việc này.
 - Sửa `worker/` thì chạy `npx wrangler@4 deploy` trong thư mục đó.
 
