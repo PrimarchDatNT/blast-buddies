@@ -148,10 +148,12 @@ pub(super) fn draw_hud(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
     let (kx, ky, kh) = (gw - clock_w - 10.0, 9.0, HUD - 22.0);
     let secs = st.time_left.div_ceil(TICK_HZ);
     let hurry = secs <= 30;
+    // no clock runs for one practising alone
+    let endless = st.mode.rules().solo();
     card(ctx, (kx, ky, clock_w, kh), 10.0, if hurry { RED } else { PAPER }, 3.0);
-    let clock = format!("{}:{:02}", secs / 60, secs % 60);
+    let clock = if endless { "∞".to_string() } else { format!("{}:{:02}", secs / 60, secs % 60) };
     let clock_y = if v.ping.is_some() { ky + 18.0 } else { ky + kh / 2.0 + 1.0 };
-    ink_text(ctx, &clock, (kx + clock_w / 2.0, clock_y), 21.0, 800, if hurry { RED_D } else { INK }, "center");
+    ink_text(ctx, &clock, (kx + clock_w / 2.0, clock_y), if endless { 30.0 } else { 21.0 }, 800, if hurry { RED_D } else { INK }, "center");
     if let Some(ms) = v.ping {
         ink_text(ctx, &format!("{ms:.0} ms"), (kx + clock_w / 2.0, ky + 37.0), 10.0, 600, MUTED, "center");
     }

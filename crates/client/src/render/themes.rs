@@ -190,6 +190,18 @@ pub(super) const TOY_THEMES: [Theme; 7] = [
         decor: "#d9a45c",
     },
 ];
+/// The practice ground: a flat checkerboard, plain walls and plain crates, all
+/// drawn as vectors.
+const PLAIN_THEME: Theme = Theme {
+    floor: ["#eef1f6", "#dce2ec"],
+    strokes: ["#eef1f6", "#dce2ec"],
+    seam: "#c8d0dd",
+    side: "#8f9bb0",
+    wall: ["#8492ab", "#5f6d88", "#4a566e"],
+    crate_: ["#f2bd6b", "#d9973f", "#b5762a"],
+    trim: "#a96d25",
+    decor: "#c8d0dd",
+};
 pub(super) const MEADOW: usize = bb_sim::maps::MEADOW as usize;
 pub(super) const FROST: usize = bb_sim::maps::FROST as usize;
 pub(super) const WORKSHOP: usize = bb_sim::maps::WORKSHOP as usize;
@@ -201,29 +213,35 @@ pub(super) const CHRISTMAS: usize = bb_sim::maps::CHRISTMAS as usize;
 /// A theme's toy set is the theme plus BRUSH (they were painted with a brush once,
 /// and the maps' files still name them `<theme>-brush`).
 pub(super) const BRUSH: usize = bb_sim::maps::BRUSH as usize;
+pub(super) const PLAIN: usize = bb_sim::maps::PLAIN as usize;
 
 /// The theme whose rules and layout `kind` has: itself, or for a toy set the
 /// theme it is of.
 pub(super) fn base(kind: usize) -> usize {
-    if kind >= BRUSH { kind - BRUSH } else { kind }
+    bb_sim::maps::base(kind as u8) as usize
 }
 
 /// Whether `kind` is a toy set: one of the seven, or Christmas Eve.
 pub(super) fn toy(kind: usize) -> bool {
-    kind >= BRUSH || kind == CHRISTMAS
+    (BRUSH..PLAIN).contains(&kind) || kind == CHRISTMAS
 }
 
 pub(super) fn theme(kind: usize) -> &'static Theme {
-    if kind >= BRUSH { &TOY_THEMES[kind - BRUSH] } else { &THEMES[kind] }
+    match kind {
+        PLAIN => &PLAIN_THEME,
+        BRUSH.. => &TOY_THEMES[kind - BRUSH],
+        _ => &THEMES[kind],
+    }
 }
 
 /// The kind of a game's `theme`, the meadow for one this client does not know.
 pub(super) fn theme_kind(theme: u8) -> usize {
     let kind = theme as usize;
-    if kind < BRUSH + TOY_THEMES.len() { kind } else { MEADOW }
+    if kind <= PLAIN { kind } else { MEADOW }
 }
 
-/// The generated blocks and floor things of a theme: every theme has them now.
+/// The generated blocks and floor things of a theme: every theme but the plain
+/// one has them now.
 /// All such sheets are alike: three walls, two crates, then four things on the
 /// floor.
 pub(super) fn tile_sheet(kind: usize) -> Option<Sheet> {

@@ -13,7 +13,7 @@ use std::mem::discriminant;
 use bb_sim::monsters::{Act, FROST_CHARGE, Kind, LEAP_TICKS, Monster, SPRAY_CHARGE, ZAP_CHARGE};
 use bb_sim::airdrop::GIFT_WARN;
 use bb_sim::raid::RAID_WARN;
-use bb_sim::{BOSS_OWNER, Bomb, CELLS, FLAME_CENTER, Item, Layer, Phase, State, TICK_HZ, TILE, Tile, W, center, lidx};
+use bb_sim::{BOSS_OWNER, Bomb, CELLS, FLAME_CENTER, Item, Layer, Phase, State, TICK_HZ, TILE, Tile, W, center, lidx, maps};
 
 macro_rules! sounds {
     ($($id:ident $name:literal),* $(,)?) => {
@@ -37,6 +37,15 @@ sounds! {
 impl Sound {
     pub fn name(self) -> &'static str {
         NAMES[self as usize]
+    }
+}
+
+/// The theme whose tune is played under `theme`: a toy set shares its theme's,
+/// and the practice ground has the workshop's.
+pub fn tune(theme: u8) -> u8 {
+    match maps::base(theme) {
+        maps::PLAIN => maps::WORKSHOP,
+        own => own,
     }
 }
 
@@ -764,7 +773,7 @@ mod tests {
     fn every_theme_has_a_tune() {
         let js = include_str!("../../../web/music.js");
         for theme in 0..bb_sim::maps::THEMES.len() as u8 {
-            let name = bb_sim::maps::THEMES[bb_sim::maps::base(theme) as usize];
+            let name = bb_sim::maps::THEMES[tune(theme) as usize];
             assert!(js.contains(&format!("\n  {name}: {{\n    title:")), "web/music.js has no {name}");
         }
     }

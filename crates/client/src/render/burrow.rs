@@ -35,7 +35,7 @@ const HOLE_BACK: &str = "#4c3626";
 fn soil(kind: usize) -> Soil {
     match base(kind) {
         FROST | CHRISTMAS => Soil { heap: ["#eef6ff", "#a9c4e4"], clod: "#ffffff", grass: false },
-        WORKSHOP => Soil { heap: ["#a7abb0", "#6f747b"], clod: "#c3c7cb", grass: false },
+        WORKSHOP | PLAIN => Soil { heap: ["#a7abb0", "#6f747b"], clod: "#c3c7cb", grass: false },
         LAVA => Soil { heap: ["#6d5450", "#40302f"], clod: "#8a6a60", grass: false },
         LAKE => Soil { heap: ["#b98a55", "#7d5a34"], clod: "#d8ac74", grass: false },
         DESERT => Soil { heap: ["#eac078", "#b98544"], clod: "#f6d998", grass: false },

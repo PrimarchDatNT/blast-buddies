@@ -61,6 +61,9 @@ pub(super) fn lanterns(tiles: &[Tile]) -> Vec<usize> {
 }
 
 pub(super) fn draw_block_shadows(ctx: &CanvasRenderingContext2d, kind: usize, tiles: &[Tile]) {
+    if kind == PLAIN {
+        return; // all flat there
+    }
     if toy(kind) {
         return draw_toy_shadows(ctx, kind, tiles);
     }
@@ -221,7 +224,9 @@ pub(super) fn draw_board(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize
         MEADOW | JUNGLE if toy(kind) => {}
         _ => draw_seams(ctx, th),
     }
-    draw_decor(ctx, th, kind);
+    if kind != PLAIN {
+        draw_decor(ctx, th, kind);
+    }
 
     ctx.begin_path();
     ctx.rect(OX, OY, w, h);
@@ -646,6 +651,7 @@ pub(super) fn draw_wall(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize,
     block(ctx, (x0, y0, x1, y1), 0.0, WALL_H, [th.wall[0], th.wall[1]]);
     let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
     match vector_kind(kind) {
+        PLAIN => {}
         0 => {
             // leaves on the hedge
             let o = (r % 3) as f64 * 0.06;
@@ -759,6 +765,13 @@ pub(super) fn draw_crate(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize
     block(ctx, (x0, y0, x1, y1), 0.0, h, [th.crate_[0], th.crate_[1]]);
     let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
     match vector_kind(kind) {
+        PLAIN => {
+            // a frame round the lid
+            let (l, t) = pos3(x0 + 0.13, y0 + 0.13, h);
+            ctx.set_stroke_style_str(th.trim);
+            ctx.set_line_width(1.5);
+            ctx.stroke_rect(l, t, (x1 - x0 - 0.26) * T, (y1 - y0 - 0.26) * T);
+        }
         0 => {
             // planks: a seam across the front, two across the lid, a brace
             ctx.begin_path();
