@@ -55,10 +55,13 @@ pub enum Sheet {
     Storm,
     /// The red eye, a cell for each pattern and one for a moving part; the tinted row is gold.
     Eye,
+    /// The shark's fin over a digging hero, going right and seen edge on (klein_items.py).
+    /// Has no tinted row.
+    Fin,
 }
 
 /// File name and cell side in pixels, in the order of `Sheet`.
-const SHEETS: [(&str, f64); 29] = [
+const SHEETS: [(&str, f64); 30] = [
     ("planes", 256.0),
     ("boss", 320.0),
     ("crab", 320.0),
@@ -88,6 +91,7 @@ const SHEETS: [(&str, f64); 29] = [
     ("emerald", 128.0),
     ("storm", 192.0),
     ("eye", 192.0),
+    ("fin", 160.0),
 ];
 /// Pixels between cells and around the sheet.
 const GAP: f64 = 4.0;
@@ -156,7 +160,7 @@ mod tests {
         use Sheet::*;
         let all = [
             Planes, Boss, Crab, Leopard, Bombs, Jungle, Lake, Desert, Meadow, Mole, Beetle, Hippo, Scorpion, Frost, Workshop, Lava, Christmas, MeadowBrush,
-            FrostBrush, WorkshopBrush, LavaBrush, JungleBrush, LakeBrush, DesertBrush, Airdrop, Energy, Emerald, Storm, Eye,
+            FrostBrush, WorkshopBrush, LavaBrush, JungleBrush, LakeBrush, DesertBrush, Airdrop, Energy, Emerald, Storm, Eye, Fin,
         ];
         assert_eq!(all.len(), SHEETS.len());
         for (k, sheet) in all.into_iter().enumerate() {

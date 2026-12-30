@@ -1,8 +1,9 @@
 //! Heroes digging under the ground (`bb_sim`'s `burrow`). They are gone from the
 //! map: all there is to see of one, for itself as for everybody, is a cell of
-//! loose earth over the spot it is under.
+//! loose earth over the spot it is under, and a shark's fin that cuts through it.
 
 use super::*;
+use bb_sim::BURROW_TICKS;
 
 /// How long a hero takes to sink into the ground or to come out of it.
 pub(super) const DIVE_MS: f64 = 240.0;
@@ -10,8 +11,12 @@ pub(super) const DIVE_MS: f64 = 240.0;
 const DEEP: f64 = 66.0;
 /// Half the side of the earth over a hero, in px: a cell, less its rim.
 const HALF: f64 = T / 2.0 - 2.0;
+/// The side of the fin's cell as it is drawn, and how far under the middle of
+/// the earth the fin stands, in px.
+const FIN_CELL: f64 = 58.0;
+const FIN_FOOT: f64 = 9.0;
 /// How far over the feet of a hero under its earth its name goes.
-pub(super) const EARTH_ROOM: f64 = 42.0;
+pub(super) const EARTH_ROOM: f64 = 50.0;
 
 /// The edge of that earth, as shares of HALF: nearly a square.
 const RIM: [(f64, f64); 16] = [
@@ -65,31 +70,85 @@ pub(super) fn earth_order((gx, gy): (f64, f64), tiles: &[Tile], open: Option<&[b
     block.max(board)
 }
 
-/// The earth over hero `i`, and the hero while it still sinks in.
-pub(super) fn draw_buried(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: usize) {
-    match fx.dive(i, true, v.time) {
-        Some(k) => draw_through(ctx, v, fx, i, 1.0 - k),
-        None => draw_earth(ctx, v, i, 1.0),
-    }
+/// How much of its earth (0..1) lies there when a hero is `k` (0..1) of the way in.
+pub(super) fn grown(k: f64) -> f64 {
+    (k * 2.5).min(1.0)
 }
 
-/// Hero `i` part way through the ground, `out` (0..1) of it above.
-pub(super) fn draw_through(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: usize, out: f64) {
-    draw_earth(ctx, v, i, ((1.0 - out) * 2.5).min(1.0));
+/// Hero `i`, `k` (0..1) of the way into the ground.
+pub(super) fn draw_sinking(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: usize, k: f64) {
     let (gx, gy) = player_grid(v, i);
     let (x, y) = feet(gx, gy);
     ctx.save();
     ctx.begin_path();
     ctx.rect(x - T, y - 2.5 * T, 2.0 * T, 2.5 * T + 2.0);
     ctx.clip();
-    let _ = ctx.translate(0.0, (1.0 - out) * DEEP);
+    let _ = ctx.translate(0.0, k * DEEP);
     draw_player(ctx, v, fx, i);
     ctx.restore();
 }
 
+/// How far (0..1) the fin of a hero with `dug` ticks left stands out of the
+/// ground: up once the hero is in, down again as its time runs out.
+fn fin_out(dug: u16) -> f64 {
+    let since = BURROW_TICKS.saturating_sub(dug) as f64 - DIVE_MS / 1000.0 * TICK_HZ as f64;
+    (since / 10.0).min(dug as f64 / 24.0).clamp(0.0, 1.0)
+}
+
+/// The shark's fin over hero `i`, cutting through its earth the way it goes.
+pub(super) fn draw_fin(ctx: &CanvasRenderingContext2d, v: &View, i: usize) {
+    let p = &v.st.players[i];
+    let (gx, gy) = player_grid(v, i);
+    let (x, y) = pos(gx, gy);
+    let y = y + FIN_FOOT;
+    let earth = soil(theme_kind(v.st.theme));
+    let (dx, dy) = p.facing.delta();
+    let out = fin_out(p.dug);
+    let sway = if p.moving { (v.time / 85.0).sin() * 0.1 } else { (v.time / 420.0).sin() * 0.05 };
+    ctx.save();
+    ctx.begin_path();
+    ctx.rect(x - T, y - 2.0 * T, 2.0 * T, 2.0 * T);
+    ctx.clip();
+    let _ = ctx.translate(x, y + (1.0 - out) * FIN_CELL);
+    let _ = ctx.rotate(sway);
+    if dx < 0 {
+        let _ = ctx.scale(-1.0, 1.0);
+    }
+    if sprites::loaded(Sheet::Fin) {
+        // a little deeper than its flat foot, which would show as it sways
+        sprites::draw(ctx, Sheet::Fin, (dx == 0) as usize, false, (-FIN_CELL / 2.0, 4.0 - FIN_CELL, FIN_CELL, FIN_CELL));
+    } else {
+        let w = if dx == 0 { 6.0 } else { 17.0 };
+        ctx.begin_path();
+        ctx.move_to(-w, 6.0);
+        ctx.quadratic_curve_to(-w * 0.4, -18.0, if dx == 0 { 0.0 } else { -14.0 }, -40.0);
+        ctx.quadratic_curve_to(w * 0.7, -26.0, w, 6.0);
+        inked(ctx, "#5b84b4", 2.4);
+    }
+    ctx.restore();
+    // the earth closes round its foot, and flies off behind it as it goes
+    let wide = if dx == 0 { 0.55 } else { 1.0 };
+    for (n, (cx, cy, size)) in [(-17.0, 0.0, 4.2), (-8.5, 2.2, 5.0), (1.0, 2.8, 4.4), (9.5, 2.0, 5.2), (17.5, -0.2, 3.8)].into_iter().enumerate() {
+        let hop = if p.moving { (v.time / 60.0 + n as f64 * 1.9).sin().max(0.0) * 3.0 } else { 0.0 };
+        clod(ctx, &earth, x + cx * wide, y + cy - hop, size * out);
+    }
+    if p.moving && out >= 1.0 {
+        for n in 0..5 {
+            let k = (v.time / 420.0 + n as f64 / 5.0).fract();
+            let side = if n % 2 == 0 { -1.0 } else { 1.0 };
+            let (bx, by) = (-dx as f64 * (10.0 + k * 20.0) + dy as f64 * side * (6.0 + k * 13.0), -dy as f64 * k * 12.0 + dx as f64 * side * k * 5.0);
+            clod(ctx, &earth, x + bx, y + by - k * (1.0 - k) * 46.0, 3.8 - k * 2.0);
+        }
+    }
+}
+
+fn clod(ctx: &CanvasRenderingContext2d, earth: &Soil, x: f64, y: f64, r: f64) {
+    blob(ctx, earth.shade, x, y + 1.6, r, r * 0.8);
+    blob(ctx, earth.clod, x, y, r, r * 0.85);
+}
+
 /// The cell of loose earth over hero `i`, grown to `k` (0..1) of its size.
-/// Its clods stir while the hero moves.
-fn draw_earth(ctx: &CanvasRenderingContext2d, v: &View, i: usize, k: f64) {
+pub(super) fn draw_earth(ctx: &CanvasRenderingContext2d, v: &View, i: usize, k: f64) {
     if k <= 0.0 {
         return;
     }
@@ -107,7 +166,7 @@ fn draw_earth(ctx: &CanvasRenderingContext2d, v: &View, i: usize, k: f64) {
     rim(3.0, 2.5);
     ctx.set_fill_style_str(earth.light);
     ctx.fill();
-    // turned over: short furrows and loose clods, which stir while it moves
+    // turned over: short furrows and loose clods
     ctx.begin_path();
     for (dx, dy, len) in [(-0.62, -0.5, 0.5), (0.18, -0.62, 0.42), (-0.2, -0.12, 0.62), (-0.68, 0.24, 0.36), (0.1, 0.36, 0.52)] {
         ctx.move_to(x + dx * r, y + dy * r);
@@ -118,11 +177,8 @@ fn draw_earth(ctx: &CanvasRenderingContext2d, v: &View, i: usize, k: f64) {
     ctx.set_line_cap("round");
     ctx.stroke();
     ctx.set_line_cap("butt");
-    let stir = if v.st.players[i].moving { 5.0 } else { 0.0 };
-    for (n, (dx, dy, size)) in [(-0.42, -0.24, 3.6), (0.5, -0.28, 4.2), (0.62, 0.3, 3.0), (-0.24, 0.52, 4.0), (0.02, -0.4, 2.6)].into_iter().enumerate() {
-        let hop = (v.time / 60.0 + n as f64 * 1.9).sin().max(0.0) * stir;
-        blob(ctx, earth.shade, x + dx * r, y + dy * r + 1.6, size * k, size * k * 0.8);
-        blob(ctx, earth.clod, x + dx * r, y + dy * r - hop, size * k, size * k * 0.85);
+    for (dx, dy, size) in [(-0.42, -0.24, 3.6), (0.5, -0.28, 4.2), (0.62, 0.3, 3.0), (-0.24, 0.62, 4.0), (0.02, -0.4, 2.6)] {
+        clod(ctx, &earth, x + dx * r, y + dy * r, size * k);
     }
 }
 
@@ -130,6 +186,15 @@ fn draw_earth(ctx: &CanvasRenderingContext2d, v: &View, i: usize, k: f64) {
 mod tests {
     use super::*;
     use bb_sim::{Mode, PlayerSpec, maps, new_game};
+
+    /// The fin comes up after the hero has gone in, and is down when its time is up.
+    #[test]
+    fn the_fin_comes_up_and_goes_down_in_time() {
+        assert_eq!(fin_out(BURROW_TICKS), 0.0, "the hero is still seen going in");
+        assert_eq!(fin_out(BURROW_TICKS / 2), 1.0);
+        assert!(fin_out(12) < 1.0 && fin_out(12) > fin_out(6), "it warns that the time runs out");
+        assert_eq!(fin_out(0), 0.0);
+    }
 
     /// The earth lies over the blocks that would hide it, and under a hero who
     /// stands in front of them.
