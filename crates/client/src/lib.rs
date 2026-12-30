@@ -189,6 +189,7 @@ impl App {
             "blasts": render::BLAST_STYLES.iter().map(|b| b.name).collect::<Vec<_>>(),
             "sheets": sprites::names(),
             "heroColors": heroes::HERO_COLORS,
+            "heroLines": heroes::HERO_LINES,
             "size": [render::GAME_W, render::GAME_H],
             "sounds": sounds::NAMES,
             "themes": maps::THEMES[..maps::BRUSH as usize],
@@ -620,6 +621,27 @@ pub fn blast_preview(canvas: &HtmlCanvasElement, map: u8, style: usize, scale: f
     let view = render::View { st: &st, me: Some(0), names: &names, offsets: &[], time, ping: None, hint: None };
     render::draw(&ctx, render::Layers::new(&doc).as_mut(), &view, &render::Fx::default(), scale);
     Ok(())
+}
+
+/// Draws map `map` as a round on it starts, with nobody there but its boss, for
+/// the menu's map cards. Returns the board's place in the picture (x, y, width,
+/// height) and the point to look at: the boss, or the middle of the board.
+#[wasm_bindgen]
+pub fn map_picture(canvas: &HtmlCanvasElement, map: u8, scale: f64) -> Result<Vec<f64>, JsValue> {
+    canvas.set_width((render::GAME_W as f64 * scale) as u32);
+    canvas.set_height((render::GAME_H as f64 * scale) as u32);
+    let ctx: CanvasRenderingContext2d = canvas.get_context("2d")?.ok_or("no 2d context")?.dyn_into()?;
+    let st = bb_sim::scene(map, 7);
+    let time = 1000.0;
+    let view = render::View { st: &st, me: None, names: &[], offsets: &[], time, ping: None, hint: None };
+    render::draw_scene(&ctx, &view, scale);
+    let (x, y) = render::pos(0.0, 0.0);
+    let (r, b) = render::pos(bb_sim::W as f64, bb_sim::H as f64);
+    let (fx, fy) = match st.monsters.first() {
+        Some(m) => render::pos(render::units_to_tiles(m.x), render::units_to_tiles(m.y)),
+        None => ((x + r) / 2.0, (y + b) / 2.0),
+    };
+    Ok([x, y, r - x, b - y, fx, fy].map(|v| v * scale).to_vec())
 }
 
 /// Hands over the power-up icon sheet (web/assets/items.webp) once the page

@@ -124,6 +124,12 @@ pub const HERO_COLORS: [&str; HEROES.len()] = [
     "#f6c433", "#ec7726", "#3a4670", "#5f8fd6", "#b89cf0", "#6c9fe8", "#7fd0aa", "#bf8a4c", "#ff9d2e", "#e6b32e", "#e0473a", "#3f7fc9", "#4b8a5a", "#e84a26", "#7d8ea3", "#0b9e6a", "#8f5630",
 ];
 
+/// Who each hero is, under its name on its card.
+pub const HERO_LINES: [&str; HEROES.len()] = [
+    "Ếch áo mưa", "Cáo khăn len", "Cánh cụt mê nhạc", "Robot ăng-ten", "Mèo ngôi sao", "Chuột chũi thợ mỏ", "Thỏ áo nỉ", "Capybara đội cam",
+    "Hổ áo gi-lê", "Báo băng đô", "Bò đeo chuông", "Gấu mũ len", "Chuột thợ máy", "Rồng sừng vàng", "Hải mã thuyền trưởng", "Vịt đeo giỏ", "Chồn cao bồi",
+];
+
 /// A teardrop: a circle drawn out to a point (flames, sweat).
 pub fn teardrop(ctx: &CanvasRenderingContext2d, (cx, cy): (f64, f64), r: f64, (ax, ay): (f64, f64)) {
     let (dx, dy) = (ax - cx, ay - cy);

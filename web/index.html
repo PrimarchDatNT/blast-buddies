@@ -12,28 +12,36 @@
   <canvas id="game" width="1164" height="852"></canvas>
 
   <section id="menu" class="screen">
-    <h1>BLAST <span>BUDDIES</span></h1>
-    <label class="row">Tên <input id="name" maxlength="16" placeholder="Tên của bạn"></label>
-    <div class="label">Nhân vật</div>
-    <div id="heroes" class="heroes"></div>
-    <div class="label">Bom</div>
-    <div id="skins" class="heroes skins"></div>
-    <label class="row">Tia nổ <select id="blast"></select></label>
-    <div class="cards">
-      <div class="card">
-        <h2>Chơi với bot</h2>
-        <label class="row">Kiểu <select id="off-mode"><option value="ffa">Mỗi người một phe</option><option value="teams">2 đội</option><option value="boss">Đánh boss (cùng phe)</option></select></label>
-        <label class="row">Bản đồ <select id="off-map"></select></label>
-        <label class="row"><span id="bots-label">Số bot</span> <select id="bots"></select></label>
+    <header class="m-head">
+      <h1>BLAST <span>BUDDIES</span></h1>
+      <label>Tên <input id="name" maxlength="16" placeholder="Tên của bạn"></label>
+    </header>
+    <div class="m-mine">
+      <div id="my-card" aria-live="polite"></div>
+      <div class="m-panel">
+        <div class="m-line"><span id="bots-label">Số bot</span>
+          <span class="stepper"><button id="bots-less" type="button" aria-label="Bớt bot">−</button><output id="bots"></output><button id="bots-more" type="button" aria-label="Thêm bot">+</button></span></div>
         <label class="row check" id="straight-row" hidden><input type="checkbox" id="straight"> Vào thẳng boss (bỏ đợt quái)</label>
-        <button id="play-offline" class="primary">Chơi</button>
+        <button id="play-offline" class="primary">Chơi với bot</button>
       </div>
-      <div class="card">
-        <h2>Online</h2>
-        <label class="row">Mật khẩu <input id="password" type="password" placeholder="Mật khẩu team"></label>
-        <p class="muted" id="online-note">Chơi với cả team qua server này.</p>
-        <button id="connect" class="primary">Vào sảnh</button>
+      <div class="m-panel m-online">
+        <input id="password" type="password" placeholder="Mật khẩu team" aria-label="Mật khẩu team">
+        <button id="connect">Vào sảnh online</button>
       </div>
+    </div>
+    <div class="m-decks">
+      <h2 class="tag">Nhân vật</h2>
+      <div id="heroes" class="deck"></div>
+      <div class="m-bombs">
+        <h2 class="tag">Bom</h2>
+        <div id="skins"></div>
+        <label class="tag">Tia nổ <select id="blast"></select></label>
+      </div>
+      <div class="m-line">
+        <h2 class="tag">Bản đồ</h2>
+        <div id="off-mode" class="tabs" role="group" aria-label="Kiểu chơi"></div>
+      </div>
+      <div id="maps" class="deck"></div>
     </div>
   </section>
 

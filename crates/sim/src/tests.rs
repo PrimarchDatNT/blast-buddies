@@ -2580,3 +2580,14 @@ fn diggers_always_come_up_somewhere_they_can_stand() {
         assert!(dives > 40, "map {map}: only {dives} dives");
     }
 }
+
+/// The picture of a map: nobody on it, and its boss there if it has one.
+#[test]
+fn a_scene_shows_the_map_and_its_boss() {
+    for (map, def) in maps::MAPS.iter().enumerate() {
+        let st = scene(map as u8, 7);
+        assert!(st.players.is_empty());
+        let boss = def.mode.rules().co_op();
+        assert_eq!(st.monsters.iter().map(|m| (m.kind, m.act)).collect::<Vec<_>>(), if boss { vec![(Kind::Boss, Act::Roam)] } else { vec![] }, "{}", def.name);
+    }
+}

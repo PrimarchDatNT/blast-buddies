@@ -27,10 +27,9 @@ canvas { width: 100%; height: 100%; display: block; }
 
 .screen { position: absolute; inset: 7% 6%; overflow: auto; background: var(--card); border: 2px solid var(--ink); border-radius: 16px;
   padding: 22px 26px; box-shadow: 0 4px 0 var(--ink); }
-h1 { margin: 0 0 16px; text-align: center; font-size: 34px; font-weight: 800; letter-spacing: 1px; }
+h1 { font-weight: 800; letter-spacing: 1px; }
 h1 span { background: var(--green); padding: 0 6px; border-radius: 4px; }
 h2 { margin: 0 0 12px; font-size: 18px; font-weight: 800; }
-.label { color: var(--muted); margin: 12px 0 6px; font-size: 12px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 label { color: var(--muted); display: flex; gap: 8px; align-items: center; }
 input, select { background: var(--paper); color: var(--ink); border: 2px solid var(--ink); border-radius: 10px; padding: 6px 10px; font: inherit; }
@@ -46,27 +45,105 @@ button.primary { background: var(--green); }
 button.primary:hover { background: #cde9b8; }
 button.ghost { background: none; border: none; box-shadow: none; color: var(--muted); padding-left: 0; }
 button.ghost:active { transform: none; }
-.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
-.card { border: 2px solid var(--ink); border-radius: 14px; padding: 14px 16px; background: var(--paper); display: flex; flex-direction: column; box-shadow: var(--lift); }
-.card button { margin-top: auto; }
-.card .row label, .card label.row { justify-content: space-between; width: 100%; }
-.card label.check { justify-content: flex-start; color: var(--ink); }
-.heroes { display: grid; gap: 8px; }
-/* 17 heroes: rows of 9 and 8, and of 6, 6 and 5 where the menu is narrow */
-#heroes { grid-template-columns: repeat(9, minmax(0, 1fr)); }
-#menu { container-type: inline-size; }
-@container (max-width: 479px) { #heroes { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-@container (max-width: 319px) {
-  #heroes { gap: 4px; }
-  #heroes .hero { font-size: 10px; padding: 3px 0; }
-  #heroes .portrait { width: 100% !important; max-width: 38px; height: auto !important; }
+/* ---- the menu: cards on a table, which is the picked map's picture. All of it
+   is measured in --u, a 1440th of the width or an 830th of the height over the
+   help line, so that it always fits the window whole. */
+#menu { --u: min(100vw / 1440, (100vh - 46px) / 830); --small: max(10px, 12 * var(--u)); --gap: calc(8 * var(--u));
+  position: fixed; inset: 0 0 46px; padding: 0; background: none; border: 0; box-shadow: none; border-radius: 0; font-size: max(11px, 14 * var(--u));
+  display: grid; grid-template: auto auto / calc(290 * var(--u)) calc(1056 * var(--u)); gap: calc(16 * var(--u)) calc(30 * var(--u));
+  justify-content: center; align-content: center; }
+#stage:has(> #menu:not([hidden])) > canvas { visibility: hidden; }
+#stage:has(> #menu:not([hidden])) ~ .help { position: fixed; bottom: 0; }
+#menu button { border-radius: calc(12 * var(--u)); }
+#menu input, #menu select { padding: calc(6 * var(--u)) calc(10 * var(--u)); }
+.m-head { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; }
+.m-head h1 { margin: 0; padding: 0 calc(16 * var(--u)); font-size: calc(36 * var(--u)); background: var(--card); border: 2px solid var(--ink); border-radius: calc(14 * var(--u)); box-shadow: var(--lift); }
+.m-head label, .m-panel { background: var(--card); border: 2px solid var(--ink); border-radius: calc(14 * var(--u)); box-shadow: var(--lift); color: var(--ink); font-weight: 700; }
+.m-head label { padding: calc(6 * var(--u)) calc(6 * var(--u)) calc(6 * var(--u)) calc(16 * var(--u)); }
+.m-head input { width: calc(220 * var(--u)); }
+.m-mine { display: flex; flex-direction: column; gap: calc(14 * var(--u)); }
+.m-panel { display: flex; flex-direction: column; gap: calc(10 * var(--u)); padding: calc(12 * var(--u)); }
+.m-panel .row { margin: 0; flex-wrap: nowrap; font-weight: 400; font-size: var(--small); }
+.m-panel input:not([type=checkbox]) { flex: none; width: 100%; }
+.m-panel > button { padding: calc(8 * var(--u)) 0; }
+#play-offline { font-size: calc(20 * var(--u)); font-weight: 800; padding: calc(11 * var(--u)) 0; }
+.m-line { display: flex; align-items: center; gap: calc(12 * var(--u)); }
+.m-panel .m-line { justify-content: space-between; }
+.stepper { display: flex; align-items: center; }
+.stepper button { width: calc(34 * var(--u)); height: calc(34 * var(--u)); padding: 0; font-size: calc(18 * var(--u)); line-height: 1; box-shadow: none; }
+.stepper button:disabled { opacity: .35; cursor: default; }
+.stepper output { min-width: calc(38 * var(--u)); text-align: center; font-size: calc(20 * var(--u)); font-weight: 800; }
+/* as high for the bosses as for the battle maps, so that nothing jumps */
+.m-decks { display: flex; flex-direction: column; justify-content: space-between; gap: var(--gap); min-width: 0; min-height: calc(728 * var(--u)); }
+.tag { margin: 0; align-self: flex-start; flex: none; display: flex; align-items: center; gap: 8px; padding: calc(2 * var(--u)) calc(12 * var(--u)); font-size: max(11px, 14 * var(--u)); font-weight: 800; color: var(--ink);
+  background: var(--card); border: 2px solid var(--ink); border-radius: calc(10 * var(--u)); }
+.tag select { width: calc(116 * var(--u)); min-width: 0; padding: 0 !important; border-width: 0; background: none; font-size: var(--small); font-weight: 400; }
+.tabs { display: flex; gap: calc(6 * var(--u)); }
+.tabs button { padding: calc(3 * var(--u)) calc(14 * var(--u)); font-size: max(11px, 13 * var(--u)); box-shadow: none; background: var(--card); }
+.tabs .on, .tabs .on:hover { background: var(--ink); color: var(--paper); }
+.m-bombs { display: flex; align-items: center; gap: calc(12 * var(--u)); }
+.m-bombs .tag { align-self: center; }
+#skins { display: flex; gap: calc(6 * var(--u)); flex: 1; }
+#skins button { flex: auto; display: flex; align-items: center; justify-content: center; gap: calc(7 * var(--u)); padding: calc(3 * var(--u)) calc(5 * var(--u)); font-size: max(9px, 12 * var(--u)); white-space: nowrap; background: var(--card); }
+#skins .on { background: var(--green); }
+#skins .portrait { border: 0; background: none; width: calc(32 * var(--u)) !important; height: calc(32 * var(--u)) !important; }
+
+/* a card: a frame of its colour (--c), its picture, its name on paper */
+.deck { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: var(--gap); }
+#menu .tcard { position: relative; display: flex; flex-direction: column; gap: calc(4 * var(--u)); padding: calc(4 * var(--u)); font-size: var(--small); line-height: 1.35; text-align: center;
+  background: var(--c); border: 2px solid var(--ink); border-radius: calc(11 * var(--u)); box-shadow: 0 calc(3 * var(--u)) 0 var(--ink); transition: transform .14s ease-out, box-shadow .14s ease-out; }
+.tcard .art { display: block; flex: none; width: 100%; aspect-ratio: var(--art); object-fit: cover; border: 1.5px solid var(--ink); border-radius: calc(7 * var(--u)); background: var(--c); }
+.tcard .name { display: block; flex: none; padding: 0 2px; border: 1.5px solid var(--ink); border-radius: calc(6 * var(--u)); background: var(--paper); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tcard .set { position: absolute; top: calc(9 * var(--u)); right: calc(9 * var(--u)); padding: 0 5px; border: 1.5px solid var(--ink); border-radius: 999px; background: var(--amber); font-size: max(9px, 10 * var(--u)); }
+#menu .deck .tcard:hover { transform: translateY(calc(-5 * var(--u))) rotate(-1.5deg); box-shadow: 0 calc(8 * var(--u)) 0 rgba(42, 37, 33, .45); z-index: 1; }
+#menu .deck .tcard.on { transform: translateY(calc(-5 * var(--u))); box-shadow: 0 0 0 calc(3 * var(--u)) #ffd23f, 0 0 0 calc(3 * var(--u) + 2px) var(--ink), 0 calc(9 * var(--u)) 0 rgba(42, 37, 33, .45); z-index: 2; }
+#menu .deck .tcard:active { transform: translateY(0); }
+.deck .on .name { background: #ffd23f; }
+#heroes { --cols: 9; --art: 4 / 5; }
+#maps .art { position: relative; }
+#maps canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; }
+#maps .name { font-size: max(9px, 11 * var(--u)); letter-spacing: -.03em; }
+/* eight in a row: a long name needs all of its card */
+#maps.bosses .name { font-size: max(8px, 10.5 * var(--u)); letter-spacing: -.05em; padding: 0; }
+/* any hero at all: the back of the cards */
+.tcard .back { display: grid; place-items: center; font-size: calc(54 * var(--u)); font-weight: 800; color: var(--amber); -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill;
+  background: repeating-conic-gradient(from 45deg, #35507e 0 25%, #2b4169 0 50%) 0 0 / calc(20 * var(--u)) calc(20 * var(--u)); }
+
+/* the picked hero, in our hand: it leans to the pointer and catches the light */
+#my-card { perspective: calc(900 * var(--u)); }
+#menu #my-card .tcard { gap: calc(8 * var(--u)); padding: calc(8 * var(--u)); border-width: 2.5px; border-radius: calc(20 * var(--u)); box-shadow: 0 calc(6 * var(--u)) 0 var(--ink), 0 calc(16 * var(--u)) calc(28 * var(--u)) rgba(42, 37, 33, .35);
+  transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); --art: 4 / 5; }
+#my-card .art { border-width: 2px; border-radius: calc(13 * var(--u)); }
+#my-card .name { padding: calc(3 * var(--u)) 0 calc(5 * var(--u)); border-width: 2px; border-radius: calc(12 * var(--u)); font-size: calc(24 * var(--u)); font-weight: 800; line-height: 1.2; }
+#my-card .name small { display: block; font-size: var(--small); font-weight: 400; color: var(--muted); }
+#my-card .tcard::after { content: ""; position: absolute; inset: calc(8 * var(--u)); border-radius: calc(13 * var(--u)); pointer-events: none; opacity: var(--shine, 0); transition: opacity .2s;
+  background: linear-gradient(115deg, transparent calc(var(--mx, 50%) - 28%), rgba(255, 255, 255, .5) var(--mx, 50%), transparent calc(var(--mx, 50%) + 28%)); }
+#my-card .bomb { position: absolute; z-index: 1; right: calc(-14 * var(--u)); bottom: calc(66 * var(--u)); width: calc(76 * var(--u)) !important; height: calc(76 * var(--u)) !important; border: 2.5px solid var(--ink); border-radius: 50%; background: var(--card); box-shadow: 0 calc(3 * var(--u)) 0 var(--ink); }
+
+/* a window too narrow for the table: one column that scrolls */
+@media (max-width: 900px), (max-aspect-ratio: 1 / 1) {
+  #menu { --u: 1px; --gap: 8px; --small: 11px; inset: 0; overflow: auto; padding: 12px 12px 110px; grid-template: none / minmax(0, 1fr); align-content: start; gap: 14px; }
+  .m-head { flex-wrap: wrap; gap: 10px; }
+  .m-head h1 { font-size: 24px; }
+  .m-head label { flex: 1; }
+  .m-head input { width: 100px; min-width: 0; }
+  .m-mine { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 14fr); gap: 12px 22px; }
+  #my-card { grid-row: span 2; }
+  #my-card .name { font-size: 18px; }
+  #my-card .name small { font-size: 10px; letter-spacing: -.04em; }
+  .m-decks { min-height: 0; }
+  #my-card .bomb { width: 56px !important; height: 56px !important; }
+  .m-panel .m-line { flex-wrap: wrap; }
+  #play-offline { font-size: 16px; }
+  .m-bombs, .m-decks > .m-line { flex-wrap: wrap; }
+  #skins { order: 1; flex-basis: 100%; flex-wrap: wrap; }
+  #heroes { --cols: 6; }
+  #maps { --cols: 3 !important; }
+  #maps.bosses { --cols: 4 !important; }
 }
-.skins { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
-.skins .hero { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 5px; }
-.skins .hero .portrait { margin: 0; }
-.hero { padding: 8px 2px 6px; border-radius: 12px; font-size: 12px; text-align: center; }
-.hero .portrait { display: block; margin: 0 auto 4px; }
-.hero.on { background: var(--green); }
+@media (max-width: 480px) { #heroes { --cols: 4; } #maps { --cols: 2 !important; } #maps.bosses { --cols: 3 !important; } }
+@media (prefers-reduced-motion: reduce) { #menu .tcard { transition: none; } }
+
 .list { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 8px; }
 .list li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 2px solid var(--ink); border-radius: 12px; background: var(--paper); }
 .list li.clickable { cursor: pointer; box-shadow: var(--lift); }
@@ -92,4 +169,3 @@ button.ghost:active { transform: none; }
 #toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); background: var(--red); color: var(--red-d); border: 2px solid var(--ink);
   padding: 6px 16px; border-radius: 999px; font-weight: 700; box-shadow: var(--lift); }
 .portrait { border-radius: 10px; background: var(--paper); border: 2px solid var(--ink); vertical-align: middle; }
-@media (max-width: 640px) { .cards { grid-template-columns: 1fr; } }
