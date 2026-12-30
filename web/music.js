@@ -519,10 +519,13 @@ export class Music {
 
   /** The recorded instruments, all in one long sound. It is kept packed: unpacked it takes 20 MB. */
   async band() {
-    this.packed ??= fetch(new URL('./assets/band.mp3', import.meta.url)).then((r) => {
+    const load = async (from) => {
+      const r = await fetch(new URL(`./assets/band.mp3${from}`, import.meta.url));
       if (!r.ok) throw new Error(`assets/band.mp3: ${r.status}`);
       return r.arrayBuffer();
-    });
+    };
+    // ?here: from the page's own address, see HERE in main.js
+    this.packed ??= load('').catch(() => load('?here'));
     try {
       const sound = await new OfflineAudioContext(1, 1, RATE).decodeAudioData((await this.packed).slice(0));
       return sound.getChannelData(0).slice();
