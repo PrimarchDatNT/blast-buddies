@@ -126,16 +126,18 @@ pub(super) fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: 
             inked(ctx, GOLD, 1.0);
         }
         Item::Jetpack => {
-            // two tanks on a back, a flame under each
+            // a square machine with a wing on each side and two flames under it
             for side in [-1.0, 1.0] {
-                let tx = x + side * s * 0.36;
-                poly(ctx, &[(tx - s * 0.16, y + s * 0.45), (tx + s * 0.16, y + s * 0.45), (tx, y + s * 0.95)]);
+                let at = |dx: f64, dy: f64| (x + side * s * dx, y + s * dy);
+                poly(ctx, &[at(0.12, 0.35), at(0.44, 0.35), at(0.28, 0.95)]);
                 inked(ctx, "#ffb020", 1.0);
-                rrect(ctx, tx - s * 0.3, y - s * 0.75, s * 0.6, s * 1.25, s * 0.28);
-                inked(ctx, "#cfe8ff", 1.2);
+                poly(ctx, &[at(0.4, -0.35), at(1.0, -0.75), at(0.92, -0.3), at(0.4, 0.1)]);
+                inked(ctx, "#e8413a", 1.1);
             }
-            rrect(ctx, x - s * 0.2, y - s * 0.45, s * 0.4, s * 0.7, s * 0.1);
-            inked(ctx, "#3a5f8c", 1.1);
+            rrect(ctx, x - s * 0.52, y - s * 0.7, s * 1.04, s * 1.1, s * 0.14);
+            inked(ctx, "#eef3fa", 1.2);
+            rrect(ctx, x - s * 0.2, y - s * 0.35, s * 0.4, s * 0.4, s * 0.06);
+            inked(ctx, "#35d6f2", 1.1);
         }
         Item::Plane => {
             // a small plane seen from above, nose up: wings, tail, body, cockpit

@@ -1,11 +1,14 @@
-"""The power-ups' icons, and the shark's fin over a digging hero, drawn from words by
+"""The power-ups' icons, the shark's fin over a digging hero and the jetpack on the back
+of a flying one, drawn from words by
 FLUX.2 klein 4B on this Mac through mflux: glossy 3D toys, each in the colour its power
 always had, so that players still know it. The fin is drawn from its side and from its
-front; the game draws the earth round it itself, in each map's colours.
+front; the game draws the earth round it itself, in each map's colours. The jetpack on a
+back is the icon's own, cut off above its flames, and one seen from its side; the game
+draws the flames.
 
     ~/.local/share/uv/tools/mflux/bin/python art-direction/cutout/klein_items.py gen [--only bomb,flask] [--seeds 1,2]
     cvpy art-direction/cutout/klein_items.py cut     # the takes in PICKS -> art-direction/items/klein/
-    cvpy art-direction/cutout/klein_items.py pack    # web/assets/items.webp and fin.webp
+    cvpy art-direction/cutout/klein_items.py pack    # web/assets/items.webp, fin.webp and jetpack.webp
 
 Renders go to art-direction/build/klein/items/<name>_s<seed>.png, 20 seconds each; ones
 already there are skipped. The icons get the white line and the cells of item_icons.py,
@@ -22,6 +25,10 @@ SIDE = 512
 # the cells of fin.webp (crates/client/src/sprites.rs), and how tall the fin is in one
 FIN_CELL, FIN_TALL = 160, 124
 INK = (27, 20, 38)
+# what is drawn for the board itself, and is no icon
+VIEWS = ("packside", "side", "front")
+# the jetpack's cells, and where in the height of its icon the flames begin
+PACK_CELL, FLAMES = 160, 0.65
 # the backgrounds, which are keyed out: green for what is pink or purple
 MAGENTA, GREEN = "bright magenta", "bright pure green"
 
@@ -29,7 +36,7 @@ STYLE = ("{what} Premium 3D mobile game power-up icon, a chunky glossy vinyl toy
          "colours, smooth gradients, bright key light from the upper left, one crisp white highlight, a clean thick dark outline all "
          "round it. One single object, centred, filling most of the picture, floating on a plain flat solid {back} background. No shadow "
          "on the background, no white border, no frame, no text, no letters.")
-# in the order of bb_sim::Item, then the fin's two views
+# in the order of bb_sim::Item, then VIEWS
 WHAT = {
     "bomb": (MAGENTA, "A round navy blue cartoon bomb with a short lit fuse ending in a bright golden star-shaped spark, and a big chunky bright green plus sign in front of its lower right."),
     "flask": (MAGENTA, "A round glass potion bottle with a brown cork, full of glowing orange liquid, with one big bright yellow flame burning in the middle of it."),
@@ -42,9 +49,10 @@ WHAT = {
     "remote": (MAGENTA, "A chunky teal remote control box with one huge round red button in a cream ring on its front, and a short silver antenna with a yellow ball on its tip."),
     "blink": (GREEN, "A whirlpool like a fat round lollipop: one thick white band and one thick hot pink band wind side by side in a spiral, three turns from the rim into the middle. A small golden star sits on its upper right edge."),
     "skull": (GREEN, "A cute chubby pale lilac cartoon skull with big dark eye sockets, a small glowing red eye in each, and two crossed bones behind it."),
-    "jetpack": (MAGENTA, "A chubby toy jetpack seen from the front: two fat silver rocket tanks side by side with round red caps and one dark blue band across both, a big orange and yellow flame shooting down out of each."),
+    "jetpack": (MAGENTA, "A futuristic jetpack seen straight from the front, a square boxy machine: one chunky white and dark blue armoured block with sharp bevelled corners, panel lines and a glowing cyan square light in its middle, two short wide angular jet wings with red tips sticking out left and right, and two square metal nozzles below, each blowing a big orange and yellow flame straight down."),
     "plane": (MAGENTA, "A chubby toy propeller plane seen from above, flying to the upper right, with wide teal wings and a teal tail, a cream body, a blue glass cockpit and a round red nose with a propeller."),
     "burrow": (MAGENTA, "A big shark's dorsal fin cutting up out of a round heap of brown earth: a broad steel blue triangle with a curved front edge, its tip swept back to the right, as wide at its foot as it is tall. The brown earth cracks open round its foot and a few round clods of earth fly off to both sides."),
+    "packside": (MAGENTA, "A futuristic jetpack seen exactly from its side, a tall narrow square boxy machine: one chunky white and dark blue armoured block with sharp bevelled corners, panel lines and a glowing cyan light, one short angular jet wing with a red tip sticking out to the right, and one short square dark metal nozzle below. The engine is off: no fire, no flames, no smoke."),
     "side": (MAGENTA, "A shark's dorsal fin alone, seen exactly from its side: a broad steel blue triangle, lighter at the top and darker at the bottom, its front edge on the left a long bulging curve, its tip swept back to the right, its back edge hollow, cut off straight and flat at the bottom. Only the fin, no shark, no body."),
     "front": (MAGENTA, "A shark's dorsal fin alone, seen exactly from the front, edge on: a slim tall steel blue blade, the same on its left and right, lighter at the top and darker at the bottom, a rounded point at the top, getting wider toward the bottom, cut off straight and flat at the bottom. Only the fin, no shark, no body."),
 }
@@ -137,20 +145,26 @@ def pack() -> None:
     from PIL import Image
 
     pictures = {name: Image.open(DEST / f"{name}.webp").convert("RGBA") for name in WHAT}
-    names = list(WHAT)[:-2]
+    names = [name for name in WHAT if name not in VIEWS]
     sheet = Image.new("RGBA", (GAP + len(names) * (CELL + GAP), CELL + 2 * GAP))
     for n, name in enumerate(names):
         sheet.paste(inked(pictures[name], 15).done(), (GAP + n * (CELL + GAP), GAP))
     out = ART.parent / "web" / "assets" / "items.webp"
     sheet.save(out, quality=92, method=6)
     print(f"{out.relative_to(ART.parent)}: {sheet.width}x{sheet.height}, {out.stat().st_size // 1024} KB")
-    fins = []
-    for view in ("side", "front"):
-        it = inked(pictures[view], 17)
-        fin = Image.fromarray(np.dstack([it.im.clip(0, 255).astype(np.uint8), np.asarray(it.mask)]))
-        fin = fin.crop(it.mask.getbbox())
-        fins.append(gemini_atlas.place(fin, FIN_CELL, FIN_TALL / fin.height, True))
-    gemini_atlas.pack("fin", fins, None)
+
+    def outlined(image, width: float):
+        it = inked(image, width)
+        return Image.fromarray(np.dstack([it.im.clip(0, 255).astype(np.uint8), np.asarray(it.mask)])).crop(it.mask.getbbox())
+
+    fins = [outlined(pictures[view], 17) for view in ("side", "front")]
+    gemini_atlas.pack("fin", [gemini_atlas.place(f, FIN_CELL, FIN_TALL / f.height, True) for f in fins], None)
+    # wings from edge to edge of the cell, and the side as tall as that comes out
+    wide = pictures["jetpack"]
+    wide = outlined(wide.crop((0, 0, wide.width, round(wide.height * FLAMES))), 12)
+    side = outlined(pictures["packside"], 17)
+    k = (PACK_CELL - 4) / wide.width
+    gemini_atlas.pack("jetpack", [gemini_atlas.place(wide, PACK_CELL, k, True), gemini_atlas.place(side, PACK_CELL, k * wide.height / side.height, True)], None)
 
 
 def main() -> None:
