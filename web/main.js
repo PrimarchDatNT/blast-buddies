@@ -5,20 +5,69 @@ import { Sfx, SOUNDS } from './sfx.js';
 import { Music, SONGS } from './music.js';
 
 await init();
-// The generated hero art, before any portrait is drawn. Without it the game
-// draws its own vector heroes.
-const heroArt = new Image();
-heroArt.src = 'assets/heroes.webp';
-await heroArt.decode().then(() => setHeroArt(heroArt), () => console.warn('hero art missing: vector heroes'));
-const itemArt = new Image();
-itemArt.src = 'assets/items.webp';
-await itemArt.decode().then(() => setItemArt(itemArt), () => console.warn('item art missing: vector icons'));
 const cat = JSON.parse(App.catalog());
-await Promise.all(cat.sheets.map((name) => {
-  const img = new Image();
-  img.src = `assets/${name}.webp`;
-  return img.decode().then(() => setSheet(name, img), () => console.warn(`${name} art missing: vector shapes`));
-}));
+
+// ---------- pictures ----------
+// Ten megabytes in all, so the menu does not wait for them: they come in the order
+// they are needed, and what hangs on them is drawn as they arrive. Without one the
+// game draws vectors; a round waits for its own (`enter`).
+const BOMB_ART = ['bombs', 'eye', 'storm', 'energy', 'emerald'];
+const PLAY_ART = ['heroes', 'items', 'fin', 'jetpack', 'airdrop', 'planes'];
+const BOSS_ART = ['boss', 'crab', 'leopard', 'mole', 'beetle', 'hippo', 'scorpion'];
+const ART = {
+  bombs: BOMB_ART,
+  maps: cat.sheets.filter((n) => ![...BOMB_ART, ...PLAY_ART, ...BOSS_ART].includes(n)),
+  play: PLAY_ART,
+  boss: BOSS_ART,
+};
+const TAKES = { heroes: setHeroArt, items: setItemArt };
+const settled = new Set(); // pictures that are there, or given up on
+const wantedArt = {};
+let onArt = () => {}; // set by the menu once it stands
+// The public page's files lie at a second address, which its server sends browsers on to;
+// with this they come from the page's own.
+const HERE = '?here';
+async function picture(name) {
+  // a line that drops is no reason to play without a picture
+  for (const [from, pause] of [['', 500], [HERE, 2000], [HERE, null]]) {
+    const img = new Image();
+    img.fetchPriority = 'low'; // after the cards, which are looked at already
+    img.src = `assets/${name}.webp${from}`;
+    if (await img.decode().then(() => true, () => false)) { (TAKES[name] ?? ((art) => setSheet(name, art)))(img); break; }
+    if (pause === null) console.warn(`${name} art missing: vector shapes`);
+    else await new Promise((r) => setTimeout(r, pause));
+  }
+  settled.add(name);
+  onArt();
+}
+/** Fetches a group of ART, once. */
+const wantArt = (group) => (wantedArt[group] ??= Promise.all(ART[group].map(picture)));
+const hasArt = (...groups) => groups.every((g) => ART[g].every((n) => settled.has(n)));
+
+let bombsDrawn = false; // on the menu, as they look in the game
+
+let entering = null; // the button that leads into a game, pressed before its pictures were there
+const roundArt = () => ['maps', 'bombs', 'play', ...(entering?.id === 'play-offline' && vsBoss() ? ['boss'] : [])];
+function loadingText() {
+  const names = roundArt().flatMap((g) => ART[g]);
+  return `Đang tải ảnh ${names.filter((n) => settled.has(n)).length}/${names.length}`;
+}
+/** Goes into a game by `button`, as soon as the pictures it needs are there. */
+async function enter(button, go) {
+  if (entering) return;
+  entering = button;
+  const label = button.textContent;
+  // another kind of game may be picked meanwhile, which needs more of them
+  while (!hasArt(...roundArt())) {
+    button.textContent = loadingText();
+    await Promise.all(roundArt().map(wantArt));
+  }
+  entering = null;
+  button.textContent = label;
+  refreshBots();
+  go();
+}
+
 // Canvas text needs the font loaded before the first frame.
 await document.fonts.load('800 16px "JetBrains Mono"').catch(() => {});
 const app = new App('game');
@@ -111,13 +160,16 @@ function backdrop() {
     layBackdrop('');
     return;
   }
-  const img = new Image();
-  img.src = url;
-  img.decode().then(() => {
+  const load = (src) => {
+    const img = new Image();
+    img.src = src;
+    return img.decode().then(() => src);
+  };
+  load(url).catch(() => load(url + HERE)).then((src) => {
     // another map since, or an earlier load of the same one got here first
     if (wanted !== url || shown === url) return;
     shown = url;
-    layBackdrop(url);
+    layBackdrop(src);
   }, () => {
     if (wanted !== url) return;
     // forgotten, so that the next call tries again
@@ -239,7 +291,7 @@ function refreshBots() {
   $('#bots').textContent = n;
   $('#bots-less').disabled = n === (vsBoss() ? 0 : 1);
   $('#bots-more').disabled = n === 7;
-  $('#play-offline').textContent = solo() ? 'Vào sân tập' : n === 0 ? 'Chơi một mình' : vsBoss() ? 'Đánh boss' : 'Chơi với bot';
+  $('#play-offline').textContent = entering?.id === 'play-offline' ? loadingText() : solo() ? 'Vào sân tập' : n === 0 ? 'Chơi một mình' : vsBoss() ? 'Đánh boss' : 'Chơi với bot';
 }
 const moreBots = (by) => () => { prefs[vsBoss() ? 'bossBots' : 'bots'] = pickedBots() + by; save(); refreshBots(); };
 $('#bots-less').onclick = moreBots(-1);
@@ -255,15 +307,15 @@ function tcard(tag, color, art, ...name) {
 const mark = (box, i) => [...$(box).children].forEach((b, k) => { b.classList.toggle('on', k === i); b.ariaPressed = k === i; });
 
 // ---- maps ----
-// The pictures on the map cards are drawn by the game, one a frame so that the
-// menu stays smooth, and kept: the middle of the board, or the boss in its lair,
+// The pictures on the map cards are drawn by the game once it has the art, one a
+// frame so that the menu stays smooth, and kept: the middle of the board, or the boss in its lair,
 // or all of the board on the one big card of the practice ground.
 const pictures = new Map();
 const scratch = document.createElement('canvas');
 let drawing = 0;
 function drawMaps() {
   cancelAnimationFrame(drawing);
-  const next = [...document.querySelectorAll('#maps canvas:not(.done)')][0];
+  const next = [...document.querySelectorAll('#maps canvas:not(.done)')].find((c) => hasArt('maps', ...(cat.bossMaps[c.dataset.map] ? ['boss'] : [])));
   if (!next) return;
   drawing = requestAnimationFrame(() => {
     const boss = !!cat.bossMaps[next.dataset.map];
@@ -318,6 +370,7 @@ function refreshOffline() {
   refreshBots();
   dealMaps();
   backdrop();
+  if (vsBoss()) wantArt('boss'); // ahead of its turn
 }
 $('#off-mode').replaceChildren(...MODES.map(([mode, textContent]) => el('button', { textContent, onclick: () => { prefs.mode = mode; save(); refreshOffline(); } })));
 if (!MODES.some(([m]) => m === prefs.mode)) prefs.mode = 'ffa';
@@ -338,7 +391,10 @@ $('#blast').onchange = (e) => { prefs.blast = +e.target.value; save(); setBlast(
 options($('#my-team'), cat.teams.map((t) => `Đội ${t}`), 0);
 
 // ---- heroes and bombs ----
-const heroArtOf = (hero) => el('img', { className: 'art', src: `assets/cards/${hero}.webp`, alt: '', draggable: false });
+const heroArtOf = (hero) => {
+  const src = `assets/cards/${hero}.webp`;
+  return el('img', { className: 'art', src, alt: '', draggable: false, onerror: (e) => { e.target.onerror = null; e.target.src = src + HERE; } });
+};
 $('#heroes').replaceChildren(
   ...cat.heroes.map((name, i) => Object.assign(tcard('button', cat.heroColors[i], heroArtOf(i), name), { onclick: () => pickHero(i) })),
   Object.assign(tcard('button', '#35507e', el('span', { className: 'art back', textContent: '?' }), 'Ngẫu nhiên'), {
@@ -347,7 +403,8 @@ $('#heroes').replaceChildren(
     onclick: () => pickHero((prefs.hero + 1 + Math.floor(Math.random() * (cat.heroes.length - 1))) % cat.heroes.length),
   }),
 );
-$('#skins').replaceChildren(...cat.skins.map((name, i) => el('button', { onclick: () => { prefs.skin = i; save(); renderLooks(); } }, portrait(i, 32, drawBomb), name)));
+const dealSkins = () => $('#skins').replaceChildren(...cat.skins.map((name, i) => el('button', { onclick: () => { prefs.skin = i; save(); renderLooks(); } }, portrait(i, 32, drawBomb), name)));
+dealSkins();
 function pickHero(i) {
   prefs.hero = i;
   save();
@@ -378,13 +435,24 @@ $('#menu').addEventListener('pointermove', (e) => {
   card.style.setProperty('--my', `${((e.clientY - r.top) / r.height) * 100}%`);
 });
 
+onArt = () => {
+  if (entering) entering.textContent = loadingText();
+  drawMaps();
+  if (bombsDrawn || !hasArt('bombs')) return;
+  bombsDrawn = true;
+  dealSkins();
+  renderLooks();
+};
+wantArt('maps');
+wantArt('bombs').then(() => wantArt('maps')).then(() => wantArt('play')).then(() => wantArt('boss'));
+
 const readName = () => { prefs.name = $('#name').value.trim(); save(); return prefs.name; };
 
-$('#play-offline').onclick = () => {
+$('#play-offline').onclick = () => enter($('#play-offline'), () => {
   app.start_offline(readName(), prefs.hero, prefs.skin, pickedBots(), pickedMap(), prefs.mode === 'teams', vsBoss() && !!prefs.straight);
   show(null);
   $('#game').focus();
-};
+});
 
 // ---------- online ----------
 let ws = null;
@@ -437,12 +505,12 @@ function send(msg) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(App.encode(JSON.stringify(msg)));
 }
 
-$('#connect').onclick = () => {
+$('#connect').onclick = () => enter($('#connect'), () => {
   prefs.password = $('#password').value;
   readName();
   save();
   connect();
-};
+});
 
 function connect() {
   closeRtc();

@@ -72,6 +72,39 @@ const newPage = async (init = cuttable) => {
   return page;
 };
 
+// ---- a slow line: the menu does not wait for the pictures, a round waits for its own ----
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => errors.push(String(e)));
+  let arrive;
+  const held = new Promise((r) => (arrive = r));
+  const asked = {};
+  await page.route(/\/assets\/[^/]+\.webp(\?here)?$/, async (route) => {
+    const name = route.request().url().split('/').pop();
+    asked[name] = (asked[name] ?? 0) + 1;
+    if (name === 'items.webp' && asked[name] === 1) return route.abort();
+    if (name === 'heroes.webp') await held;
+    await route.continue();
+  });
+  const drawn = () => page.waitForFunction(() => !document.querySelector('#maps canvas:not(.done)'), null, { timeout: 8000 }).then(() => true, () => false);
+  await page.goto(url);
+  await page.waitForFunction(() => window.blastBuddies);
+  check(await drawn(), 'slow line: the menu stands, with its maps, before the heroes have come');
+  check(!asked['crab.webp'], 'slow line: the bosses come last');
+  await page.click('#play-offline');
+  await sleep(300);
+  const label = await page.textContent('#play-offline');
+  check(/^Đang tải ảnh \d+\/\d+$/.test(label) && !(await page.evaluate(() => blastBuddies.app.in_game())), `slow line: a round waits for its pictures and says so (${label})`);
+  await page.click('#off-mode button:nth-child(3)');
+  check(await drawn(), 'slow line: the bosses come at once when their cards are out');
+  await page.click('#off-mode button:nth-child(1)');
+  arrive();
+  check(await page.waitForFunction(() => blastBuddies.app.in_game(), null, { timeout: 8000 }).then(() => true, () => false), 'slow line: it starts by itself once they are there');
+  check(asked['items.webp'] === 1 && asked['items.webp?here'] === 1, `slow line: a picture that failed is asked for again, from the page's own address (${Object.keys(asked).filter((n) => n.startsWith('items'))})`);
+  await ctx.close();
+}
+
 // ---- the picture behind the frame ----
 {
   // stand-ins, so that the checks do not hang on the pictures themselves
