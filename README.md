@@ -26,7 +26,7 @@ Chỉ build client: `scripts/build-web.sh` (thêm `debug` để build nhanh hơn
 
 ## Điều khiển
 
-Di chuyển: mũi tên hoặc WASD. Đặt bom: Space hoặc J (có găng thì bấm lần nữa để ném). Dùng kim thoát bong bóng, hoặc kích nổ bom khi có bom kích nổ: Shift hoặc K. Dịch chuyển: Q hoặc L. Offline: Enter để chơi lại, Esc để về menu. Tắt/bật tiếng: M, hoặc nút loa và thanh âm lượng ở dòng dưới khung game (trình duyệt nhớ lựa chọn).
+Di chuyển: mũi tên hoặc WASD. Đặt bom: Space hoặc J (có găng thì bấm lần nữa để ném). Dùng kim thoát bong bóng, hoặc kích nổ bom khi có bom kích nổ: Shift hoặc K. Dịch chuyển: Q hoặc L. Độn thổ: F hoặc I (bấm lần nữa để trồi lên). Offline: Enter để chơi lại, Esc để về menu. Tắt/bật tiếng: M, hoặc nút loa và thanh âm lượng ở dòng dưới khung game (trình duyệt nhớ lựa chọn).
 
 ## Luật chơi
 
@@ -39,22 +39,24 @@ Di chuyển: mũi tên hoặc WASD. Đặt bom: Space hoặc J (có găng thì b
   |---|---|---|
   | Thêm bom | 20 | 22 |
   | Tăng tầm lửa | 17 | 17 |
-  | Giày tốc độ | 13 | 14 |
-  | Kim | 8 | 8 |
-  | Giày đá bom | 8 | 4 |
-  | Tầm lửa tối đa (15 giây) | 6 | 8 |
-  | Khiên | 5 | 12 |
+  | Giày tốc độ | 12 | 13 |
+  | Kim | 7 | 8 |
+  | Giày đá bom | 7 | 4 |
+  | Tầm lửa tối đa (15 giây) | 6 | 7 |
+  | Khiên | 5 | 11 |
   | Găng ném bom | 5 | 3 |
   | Bom kích nổ | 5 | 4 |
   | Dịch chuyển | 3 | 3 |
   | Đầu lâu | 5 | 0 |
   | Jetpack | 3 | 3 |
   | Máy bay | 2 | 2 |
+  | Độn thổ | 3 | 3 |
 
 - Giày tốc độ (giày chạy đỏ có cánh) và giày đá bom (ủng xanh sút quả bom) là hai món riêng, không món nào cho tác dụng của món kia.
-- Nhặt trùng món chỉ cần một (giày đá bom, găng, bom kích nổ), hoặc khiên và dịch chuyển khi đã đủ 2, thì được thêm 1 bom; đủ 8 bom rồi thì được 1 kim.
+- Nhặt trùng món chỉ cần một (giày đá bom, găng, bom kích nổ), hoặc khiên, dịch chuyển và độn thổ khi đã đủ 2, thì được thêm 1 bom; đủ 8 bom rồi thì được 1 kim.
 - Tầm lửa tối đa chỉ kéo dài 15 giây rồi về tầm cũ; nhặt nữa thì tính lại từ đầu. Trong lúc đó icon tầm lửa trên HUD đổi thành mũi tên tím, 3 giây cuối nhấp nháy.
 - Dịch chuyển: giữ được tối đa 2 lượt, bấm Q/L để nhảy theo hướng đang nhìn, qua tường, thùng, bom, lửa, tới ô trống xa nhất cách 2–4 ô. Không có ô nào đáp được thì không mất lượt; đang bị nhốt hay đóng băng thì không dùng được. Bot dùng nó khi hết đường chạy khỏi vụ nổ.
+- Độn thổ (`burrow.rs` trong `sim`): giữ được tối đa 2 lượt, bấm F/I khi đứng trên mặt đất hoặc trong hầm thì nhân vật chuyển xuống tầng hầm và tự đào đường ở đó tối đa 4 giây, xuyên dưới tường, thùng, bom, chỉ không ra khỏi sân. Vì ở tầng khác nên lửa, bom, quái, boss trên mặt đất không chạm được tới nó; map có hầm thật thì vẫn trúng lửa trong hầm. Dưới đó không đặt, ném, đá bom và không dịch chuyển được (bom kích nổ đã đặt thì vẫn bấm nổ được). Bấm lần nữa hoặc hết giờ thì trồi lên mặt đất ở ô đang đứng, vướng thì ở ô trống gần nhất (cùng luật với hạ cánh); khung xanh trên sàn báo trước ô đó, vòng vàng quanh hố là thời gian còn lại. Người ở trên chỉ thấy một ụ đất chạy qua, chỉ đồng đội thấy tên. Bot dùng nó khi hết đường chạy khỏi vụ nổ, rồi trồi lên ở ô an toàn gần nhất. Thử offline mà không phải chờ rơi: `blastBuddies.app.give(13)` trong console đặt món này dưới chân.
 - Đầu lâu là bẫy, chỉ có ở đối kháng: ai giẫm vào thì 6 giây hoặc đi rất chậm, hoặc bị đảo ngược phím hướng, trên đầu hiện đầu lâu. Bot biết tránh, trừ lúc đang chạy khỏi vụ nổ.
 - Vật cưỡi (jetpack, máy bay): mỗi người cưỡi một thứ một lúc; nhặt thêm cùng loại thì đổ đầy xăng và số đòn chịu được, nhặt loại khác thì đổi sang loại mới ngay trên không. Thông số mỗi loại ở `MountKind::spec` (`sim/src/mounts.rs`); luật bay, trúng đòn, hạ cánh dưới đây dùng chung cho mọi loại.
 - Jetpack: nhặt là bay ngay 10 giây, nhặt thêm thì đổ đầy xăng. Đang bay thì đi xuyên tường, thùng, bom và chỗ trống của tầng 2 (không ra ngoài sân), không đá bom, không đổi tầng qua cầu thang hay hố; vẫn nhặt item, đặt bom được khi ở trên sàn thường. Trúng lửa, chạm quái hay gai băng khi bay thì mất jetpack thay cho bong bóng (khiên còn nguyên) và được 1,5 giây không bị gì. Hết xăng hay mất jetpack thì hạ xuống giữa ô đứng được gần chỗ đang bay nhất, ưu tiên ô không có quái, lửa hay đầu lâu. Trên HUD có icon jetpack và vạch xăng, 3 giây cuối nhấp nháy; nhân vật bay nâng cao hơn tường, bóng ở lại dưới đất. Bot nhặt và bay tắt qua tường, không để hết xăng giữa tường.
@@ -64,7 +66,7 @@ Di chuyển: mũi tên hoặc WASD. Đặt bom: Space hoặc J (có găng thì b
 - Khiên: đỡ một lần trúng lửa hoặc chạm quái thay cho bong bóng, rồi được 1,5 giây không bị gì để chạy ra; mang được 2 khiên, mỗi khiên là một vòng sáng xanh quanh người.
 - Găng: bấm đặt bom lần nữa khi đứng trên quả bom thì ném nó đi theo hướng đang nhìn, bay qua tường, thùng, người, rơi xuống ô trống đầu tiên cách từ 3 ô trở đi; hết bom để đặt thì ném quả ngay trước mặt. Bom trên không không chặn ai và ngòi tạm dừng.
 - Bom kích nổ: bom đặt sau khi nhặt có ăng-ten đèn đỏ, bấm Shift/K (khi không bị nhốt) là nổ hết cùng lúc; không bấm thì tự nổ sau 10 giây. Bot cũng biết kích nổ, nhưng như người: chỉ khi vụ nổ không trúng mình hay đồng đội, bom đã nằm ít nhất 40 tick (0,7 giây) và có kẻ địch trong tầm (không có ai thì đợi 100 tick để phá thùng), rồi còn trễ thêm một khoảng phản xạ ngẫu nhiên 14–37 tick (0,23–0,62 giây) mới bấm, lúc đó kẻ địch đã chạy ra thì vẫn nổ trượt. Trước đây bot bấm ngay khi vừa ra khỏi tầm nổ, nên bom kích nổ của bot nổ gần như tức thì và trúng chuẩn như hack.
-- Trên HUD, các món giày đá bom, khiên, găng, bom kích nổ, dịch chuyển đang có hiện thành icon nhỏ cạnh tên, kèm số khi có 2.
+- Trên HUD, các món giày đá bom, khiên, găng, bom kích nổ, dịch chuyển, độn thổ đang có hiện thành icon nhỏ cạnh tên, kèm số khi có 2.
 - Máy bay dội bom: ván bắt đầu được 40 giây thì có đợt đầu, sau đó cứ 30–45 giây một đợt (cả hai chế độ). Máy bay nhắm vào hàng hoặc cột của một người chơi bất kỳ: trong 2,5 giây các ô sắp trúng bom hiện đỏ, băng chữ đỏ "MÁY BAY DỘI BOM!" có biển cảnh báo nhấp nháy ở trên sân, và ba mũi tên chạy nối nhau trên các ô máy bay sẽ bay vào, chỉ hướng bay; rồi máy bay bay ngang qua (mỗi ô 4 tick), thả bom dọc đường bay. Cả hàng hoặc cột cháy, cứ cách một ô lại cháy thêm hai ô hai bên. Bom của máy bay nổ thành từng vụ nổ nhỏ ở mỗi ô cháy như kiểu tia nổ "Nổ xung kích", dù người chơi chọn kiểu nào (lửa bom của người chơi vẫn theo kiểu đã chọn), và mỗi quả nổ làm màn hình rung một chút, tắt dần trong 14 tick (`raid_shake`: cả canvas dời đi bằng CSS, không phải vẽ lại gì). Lửa này xuyên tường (tường không vỡ), phá thùng và làm nổ bom nằm trên đường; quái cũng bị trúng. Bot biết tránh các ô sắp cháy. Mỗi đợt là một trong 15 máy bay, chọn ngẫu nhiên, ai trong phòng cũng thấy cùng một chiếc; chúng chỉ khác hình.
 - Máy bay thả quà: chuyến đầu ở giây 25, sau đó cứ 45–60 giây một chuyến (cả hai chế độ, `airdrop.rs` trong `sim`). Bay dọc một hàng hoặc cột ngẫu nhiên, không nhắm ai, và không bao giờ bay cùng lúc với máy bay dội bom: chiếc đến giờ sau thì chờ. Trước 2 giây có băng chữ xanh "MÁY BAY THẢ QUÀ!" và mũi tên chỉ hướng bay. Mỗi chuyến thả 3–5 item theo bảng tỉ lệ rơi ở trên (nên đối kháng có khi có đầu lâu), rải đều dọc đường bay, lệch tối đa 2 ô hai bên, luôn vào ô trống. Item treo dù rơi 1,3 giây, nhìn thấy là món gì, vòng sáng trên sàn báo chỗ rơi; rơi trúng lửa hoặc ô đã có item thì mất. Bot thấy món đang rơi thì tới đứng chờ, trừ đầu lâu. Số quà chọn theo đo đạc: 360 ván bốn bot có người thắng 42%, không có máy bay này là 46%; thả 5–7 món thì chỉ còn 33%.
 - Bốn tầng (`layers.rs` trong `sim`): hầm, mặt đất, tầng 2, trời; map thường chỉ có mặt đất. Bước vào ô cầu thang thì lên tầng 2, bước vào ô hố thì xuống hầm; rời ô đó thì sang tầng mà ô mình bước tới đang mở, nên lùi ra là về lại chỗ cũ; đứng yên trên đó không đổi tầng. Mỗi tầng có tường, thùng, bom, lửa và item riêng: bom và lửa chỉ chặn, chỉ trúng người cùng tầng, lửa không leo cầu thang hay xuống hố, bom chỉ nằm trên sàn thường (không đặt, lăn hay ném lên cầu thang, hố, chỗ trống). Đồ rơi ra nằm ở tầng của người bị loại; hồi sinh (đánh boss) thì về mặt đất. Quái, boss, lửa dội bom và quà chỉ ở mặt đất. Bot né lửa theo tầng và tìm đường qua cầu thang, hố tới người hay thùng ở tầng khác. Trời chưa có gì lên được, chỉ có mây.

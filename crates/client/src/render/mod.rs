@@ -49,6 +49,7 @@ mod players;
 mod hud;
 mod sheets;
 mod layers;
+mod burrow;
 
 pub(crate) use fx::*;
 pub(crate) use themes::*;
@@ -61,6 +62,7 @@ use players::*;
 use hud::*;
 pub(crate) use sheets::*;
 use layers::*;
+use burrow::*;
 
 
 /// Size of a floor tile.
@@ -436,6 +438,8 @@ enum Obj {
     Bomb(usize),
     Death(usize),
     Player(usize),
+    /// The heap over a hero digging under the ground.
+    Heap(usize),
     Monster(usize),
 }
 
@@ -600,6 +604,10 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
             let (gx, gy) = player_grid(v, i);
             let open = boards.map(|d| &d.open[..]);
             objs.push((hero_order(gy, p.flying(), (gx as i32, gy as i32), open), 5, Obj::Player(i)));
+        } else if level == Level::Ground && heaped(v, i) {
+            // over the blocks it passes under, as a flier
+            let (gx, gy) = player_grid(v, i);
+            objs.push((hero_order(gy, true, (gx as i32, gy as i32), boards.map(|d| &d.open[..])), 5, Obj::Heap(i)));
         }
     }
     for (k, m) in st.monsters.iter().enumerate() {
@@ -664,7 +672,12 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
                 }
             }
             Obj::Death(k) => draw_death(ctx, &fx.deaths[k], v.time),
-            Obj::Player(i) => draw_player(ctx, v, fx, i),
+            Obj::Player(i) => match (fx.dive(i, false, v.time), fx.dive(i, true, v.time)) {
+                (Some(k), _) if level == Level::Ground => draw_through(ctx, v, fx, i, k),
+                (_, Some(k)) if level == Level::Under => draw_leap(ctx, v, fx, i, k),
+                _ => draw_player(ctx, v, fx, i),
+            },
+            Obj::Heap(i) => draw_heap(ctx, v, fx, i),
             Obj::Monster(k) => {
                 let m = &st.monsters[k];
                 let (x, y) = monster_feet(m);

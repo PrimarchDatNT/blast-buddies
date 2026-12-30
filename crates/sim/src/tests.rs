@@ -25,12 +25,12 @@ fn go(d: Dir) -> Input {
     Input { dir: Some(d), ..Input::default() }
 }
 
-const BOMB: Input = Input { dir: None, bomb: true, needle: false, blink: false };
-const IDLE: Input = Input { dir: None, bomb: false, needle: false, blink: false };
+const BOMB: Input = Input { dir: None, bomb: true, needle: false, blink: false, dig: false };
+const IDLE: Input = Input { dir: None, bomb: false, needle: false, blink: false, dig: false };
 
 #[test]
 fn input_bytes_round_trip() {
-    for b in 0..64u8 {
+    for b in 0..128u8 {
         let i = Input::from_byte(b);
         if b & 7 <= 4 {
             assert_eq!(i.to_byte(), b);
@@ -195,12 +195,16 @@ fn power_ups_do_what_they_say() {
         take(&mut st, item);
         assert_eq!((st.players[0].bombs, st.players[0].speed), (bombs, 1), "after {item:?}");
     }
-    for (item, most) in [(Item::Shield, MAX_SHIELDS), (Item::Blink, MAX_BLINKS)] {
+    for (item, most) in [(Item::Shield, MAX_SHIELDS), (Item::Blink, MAX_BLINKS), (Item::Burrow, MAX_DIGS)] {
         st.players[0].bombs = 1;
         for n in 1..=most + 1 {
             take(&mut st, item);
             let p = &st.players[0];
-            let has = if item == Item::Shield { p.shield } else { p.blinks };
+            let has = match item {
+                Item::Shield => p.shield,
+                Item::Blink => p.blinks,
+                _ => p.digs,
+            };
             assert_eq!((has, p.bombs), (n.min(most), 1 + n.saturating_sub(most)), "{n} of {item:?}");
         }
     }
@@ -360,6 +364,7 @@ fn each_mode_has_its_own_odds() {
         assert_eq!(odds.iter().map(|o| o.1).sum::<u32>(), 100);
         assert!(odds.contains(&(Item::Jetpack, 3)), "jetpacks as rare as jumps");
         assert!(odds.contains(&(Item::Plane, 2)), "planes rarer still");
+        assert!(odds.contains(&(Item::Burrow, 3)), "digs as rare as jumps");
         assert!(odds.contains(&(Item::RangeUp, 17)));
     }
     assert!(BATTLE_ODDS.contains(&(Item::BombUp, 20)) && BOSS_ODDS.contains(&(Item::BombUp, 22)));
@@ -424,7 +429,7 @@ fn the_dead_fly_over_everything_and_touch_nothing() {
     st.players[1].x = center(8);
     st.players[1].trapped = TRAP_TICKS;
     let bomb = st.bombs[0].clone();
-    let act = Input { dir: Some(Dir::Right), bomb: true, needle: true, blink: true };
+    let act = Input { dir: Some(Dir::Right), bomb: true, needle: true, blink: true, dig: false };
     hold(&mut st, 0, act, (6 * TILE / GHOST_SPEED) as u32);
     let ghost = &st.players[0];
     assert!((ghost.x - center(8)).abs() < TILE / 4 && ghost.y == center(2) && ghost.moving, "it flew straight on, to {}", ghost.x);
@@ -1128,7 +1133,7 @@ fn frozen_players_stand_still_until_they_thaw() {
     st.players[0].bombs = 2;
     st.bombs.push(Bomb { remote: true, ..bomb_at_rest(1, 0, 6, 6) });
     st.players[0].frozen = FROZEN_TICKS;
-    hold(&mut st, 0, Input { dir: Some(Dir::Right), bomb: true, needle: true, blink: true }, 1);
+    hold(&mut st, 0, Input { dir: Some(Dir::Right), bomb: true, needle: true, blink: true, dig: true }, 1);
     hold(&mut st, 0, go(Dir::Right), FROZEN_TICKS as u32 - 2);
     assert_eq!((st.players[0].x, st.bombs.len()), (center(2), 1), "no move, no bomb, no remote");
     assert!(st.players[0].frozen > 0);
@@ -2350,4 +2355,228 @@ fn a_hero_does_not_come_down_onto_a_skull() {
     hold(&mut st, 0, IDLE, 1);
     assert_ne!(st.player_tile(0), (6, 2), "not onto the skull");
     assert_eq!((st.players[0].slow, st.players[0].dizzy), (0, 0), "not cursed");
+}
+
+// ---------------------------------------------------------------- burrowing
+
+const DIG: Input = Input { dir: None, bomb: false, needle: false, blink: false, dig: true };
+
+/// A board with a hero at (x, y) that has just dug itself in, and another far off.
+fn digger(x: i32, y: i32) -> State {
+    let mut st = board(&[(x, y, 0), (20, 12, 1)]);
+    st.players[0].digs = 1;
+    hold(&mut st, 0, DIG, 1);
+    assert_eq!((st.players[0].layer, st.players[0].digs), (Layer::Under, 0), "down it goes, for one of its digs");
+    assert!(st.players[0].burrowing());
+    st
+}
+
+/// Digging in takes a hero to the layer under the ground, and there it passes
+/// under walls, crates, bombs and fire; the key again brings it up.
+#[test]
+fn a_digger_goes_under_everything_and_comes_up_on_the_key() {
+    let mut st = digger(2, 2);
+    st.tiles[idx(3, 2)] = Tile::Wall;
+    st.tiles[idx(4, 2)] = Tile::Crate;
+    st.bombs.push(Bomb { fuse: 500, ..bomb_at_rest(1, 1, 5, 2) });
+    st.flames[idx(6, 2)] = u8::MAX;
+    // held down, the key does not bring it straight up again
+    let on = Input { dir: Some(Dir::Right), ..DIG };
+    while st.player_tile(0).0 < 7 {
+        hold(&mut st, 0, on, 1);
+        let p = &st.players[0];
+        assert!(p.layer == Layer::Under && p.trapped == 0 && p.moving, "at {:?}", st.player_tile(0));
+    }
+    assert_eq!((st.tiles[idx(4, 2)], st.bombs.len(), st.bombs[0].slide), (Tile::Crate, 1, None), "it leaves what is over it alone");
+    hold(&mut st, 0, IDLE, 1);
+    hold(&mut st, 0, DIG, 1);
+    let p = &st.players[0];
+    assert_eq!((p.layer, p.dug), (Layer::Ground, 0));
+    assert_eq!((p.x, p.y), (center(7), center(2)), "up in the cell it was under");
+    // and up here the wall is a wall again
+    st.tiles[idx(8, 2)] = Tile::Wall;
+    hold(&mut st, 0, go(Dir::Right), 60);
+    assert_eq!(st.player_tile(0), (7, 2));
+}
+
+/// Out of time it comes up by itself; under a wall, a crate, a bomb or a fire,
+/// in the nearest cell beside it.
+#[test]
+fn a_digger_out_of_time_comes_up_beside_what_is_over_it() {
+    let mut st = digger(4, 4);
+    hold(&mut st, 0, IDLE, BURROW_TICKS as u32 - 1);
+    assert_eq!(st.players[0].layer, Layer::Under, "not yet");
+    for (x, y, tile) in [(4, 4, Tile::Wall), (3, 4, Tile::Crate), (4, 3, Tile::Wall)] {
+        st.tiles[idx(x, y)] = tile;
+    }
+    st.bombs.push(Bomb { fuse: 500, ..bomb_at_rest(1, 1, 5, 4) });
+    hold(&mut st, 0, IDLE, 1);
+    assert_eq!((st.players[0].layer, st.players[0].dug), (Layer::Ground, 0));
+    assert_eq!(st.player_tile(0), (4, 5), "the only free cell next to it");
+}
+
+/// The edge of the board is the edge under it too.
+#[test]
+fn a_digger_stays_under_the_board() {
+    let mut st = digger(1, 0);
+    hold(&mut st, 0, go(Dir::Up), 30);
+    hold(&mut st, 0, go(Dir::Left), 120);
+    assert_eq!((st.players[0].x, st.players[0].y), (center(0), center(0)));
+}
+
+/// Under the ground there is nothing to do but dig: no bombs, no throws, no
+/// kicks, no jumps.
+#[test]
+fn a_digger_has_its_hands_full() {
+    let mut st = digger(4, 4);
+    let p = &mut st.players[0];
+    (p.blinks, p.glove, p.kick, p.bombs) = (1, true, true, 3);
+    st.bombs.push(Bomb { layer: Layer::Under, fuse: 500, ..bomb_at_rest(1, 1, 5, 4) });
+    st.players[0].facing = Dir::Right;
+    hold(&mut st, 0, Input { dir: Some(Dir::Right), bomb: true, needle: false, blink: true, dig: false }, 1);
+    assert_eq!((st.bombs.len(), st.bombs[0].slide, st.bombs[0].fly, st.players[0].blinks), (1, None, 0, 1));
+}
+
+/// Without a dig left, in a bubble, in ice, up in the air or upstairs the key
+/// does nothing, and costs nothing.
+#[test]
+fn digging_in_needs_the_ground_under_free_feet() {
+    let tried = |change: &dyn Fn(&mut Player)| {
+        let mut st = layered_board(&[(4, 4, 0, Layer::Ground), (20, 12, 1, Layer::Ground)]);
+        st.players[0].digs = 1;
+        change(&mut st.players[0]);
+        let before = (st.players[0].layer, st.players[0].digs);
+        hold(&mut st, 0, DIG, 1);
+        assert_eq!((st.players[0].layer, st.players[0].digs), before);
+        assert!(!st.players[0].burrowing());
+    };
+    tried(&|p| p.digs = 0);
+    tried(&|p| p.trapped = 100);
+    tried(&|p| p.frozen = 100);
+    tried(&|p| p.mount = jet(300));
+    tried(&|p| p.layer = Layer::Upper);
+}
+
+/// In a map with tunnels they are on the layer it digs through: it goes past
+/// their holes, and their fire catches it, down there.
+#[test]
+fn a_digger_meets_what_is_in_the_tunnels() {
+    let mut st = digger(2, 2);
+    st.levels |= Layer::Under.bit();
+    for x in 3..6 {
+        st.tiles[lidx(Layer::Under, x, 2)] = Tile::Wall;
+    }
+    st.tiles[idx(6, 2)] = Tile::Hole;
+    st.tiles[lidx(Layer::Under, 6, 2)] = Tile::Hole;
+    while st.player_tile(0).0 < 7 {
+        hold(&mut st, 0, go(Dir::Right), 1);
+        assert_eq!(st.players[0].layer, Layer::Under, "at {:?}", st.player_tile(0));
+    }
+    st.flames[lidx(Layer::Under, 7, 2)] = FLAME_TICKS;
+    hold(&mut st, 0, IDLE, 1);
+    let p = &st.players[0];
+    assert!(p.trapped > 0 && !p.burrowing() && p.layer == Layer::Under, "in a bubble, in the tunnel");
+}
+
+/// Nothing a boss does on the ground gets at a hero under it.
+#[test]
+fn bosses_do_not_reach_a_digger() {
+    let under = |theme: u8, act: Act, ticks: u32| {
+        let mut st = arena(&[(8, 6)]);
+        st.theme = theme;
+        boss_at(&mut st, 4, 6);
+        st.players[0].layer = Layer::Under;
+        st.players[0].dug = u16::MAX;
+        st.monsters[0].facing = Dir::Right;
+        st.monsters[0].act = act;
+        for _ in 0..ticks {
+            hold(&mut st, 0, IDLE, 1);
+            assert!(st.players[0].trapped == 0 && st.players[0].frozen == 0, "{act:?}");
+        }
+        st.monsters[0].act
+    };
+    under(maps::LAKE, Act::Spray { t: 0, dir: Dir::Right }, monsters::SPRAY_CHARGE as u32 + 30);
+    under(maps::FROST, Act::Frost { t: 0, range: 6 }, monsters::FROST_CHARGE as u32 + 60);
+    let landed = under(maps::JUNGLE, Act::Pounce { t: 1, to: (8, 6), left: 2 }, 1);
+    assert!(matches!(landed, Act::Dazed(_)), "nobody to go for: {landed:?}");
+    under(maps::JUNGLE, Act::Pounce { t: 1, to: (8, 6), left: 2 }, 200);
+    under(maps::MEADOW, Act::Rise { t: 1, to: (8, 6) }, 60);
+}
+
+/// A bot under the ground comes up out of the way of the blast to come, not in
+/// the nearest free cell.
+#[test]
+fn a_bot_comes_up_out_of_the_blast() {
+    let mut st = digger(4, 4);
+    st.bombs.push(Bomb { fuse: 100, range: 6, ..bomb_at_rest(1, 1, 4, 4) });
+    let mut brain = ai::Brain::new(1);
+    while st.players[0].burrowing() {
+        let input = ai::think(&st, 0, &mut brain);
+        step(&mut st, &[input]);
+    }
+    let (x, y) = st.player_tile(0);
+    assert!(x != 4 && y != 4, "up at ({x}, {y}), in the blast");
+    assert!(!st.bombs.is_empty(), "before it goes off");
+}
+
+/// A bot shut in with a bomb and a dig left digs out from under it, and comes
+/// up where nothing burns.
+#[test]
+fn a_bot_digs_out_of_a_dead_end() {
+    let mut st = board(&[(2, 2, 0), (20, 12, 1)]);
+    for (x, y) in [(1, 2), (2, 1), (2, 3), (3, 2)] {
+        st.tiles[idx(x, y)] = Tile::Wall;
+    }
+    st.players[0].digs = 1;
+    let mut brain = ai::Brain::new(1);
+    hold(&mut st, 0, BOMB, 1);
+    let mut under = 0;
+    for _ in 0..FUSE_TICKS + 5 {
+        let input = ai::think(&st, 0, &mut brain);
+        step(&mut st, &[input]);
+        under += st.players[0].burrowing() as u32;
+    }
+    let p = &st.players[0];
+    assert!(p.digs == 0 && p.trapped == 0 && p.alive, "it is at {:?}", st.player_tile(0));
+    assert!(under > 0 && under < BURROW_TICKS as u32 && p.layer == Layer::Ground, "{under} ticks under, up by its own will");
+}
+
+/// Whatever keys heroes with digs press, on a map with tunnels and on one
+/// without: they are on the layer they should be, on the board, and on foot
+/// never in a wall.
+#[test]
+fn diggers_always_come_up_somewhere_they_can_stand() {
+    for map in [maps::first(Mode::Battle), four_layers(), maps::first(Mode::Boss)] {
+        let co_op = maps::get(map).mode.rules().co_op();
+        let specs: Vec<PlayerSpec> = (0..4).map(|i| PlayerSpec { team: if co_op { 0 } else { i }, hero: i, skin: 0 }).collect();
+        let mut st = new_game(map, 5, &specs);
+        let mut rng = splitmix(map as u64);
+        let mut inputs = vec![Input::default(); 4];
+        let (mut dives, mut was) = (0, [false; 4]);
+        for t in 0..60 * TICK_HZ {
+            for (input, p) in inputs.iter_mut().zip(&mut st.players) {
+                if t % 20 == 0 {
+                    input.dir = Dir::ALL.get(rand_next(&mut rng) as usize % 5).copied();
+                }
+                input.dig = rand_next(&mut rng).is_multiple_of(40);
+                input.bomb = rand_next(&mut rng).is_multiple_of(90);
+                // hit as often as may be, but never out of the round
+                (p.digs, p.lives, p.trapped) = (MAX_DIGS, 3, 0);
+            }
+            step(&mut st, &inputs);
+            for (i, p) in st.players.iter().enumerate().filter(|(_, p)| p.alive) {
+                let (x, y) = st.player_tile(i);
+                assert!(in_bounds(x, y), "map {map} tick {t}: hero {i} at ({x}, {y})");
+                dives += (p.burrowing() && !was[i]) as u32;
+                was[i] = p.burrowing();
+                if p.burrowing() {
+                    assert_eq!(p.layer, Layer::Under, "map {map} tick {t}: hero {i}");
+                } else if !p.flying() {
+                    assert!(walkable(st.tile_at(p.layer, x, y)), "map {map} tick {t}: hero {i} in a {:?}", st.tile_at(p.layer, x, y));
+                    assert!(p.layer == Layer::Ground || st.levels & p.layer.bit() != 0, "map {map} tick {t}: hero {i} left on {:?}", p.layer);
+                }
+            }
+        }
+        assert!(dives > 40, "map {map}: only {dives} dives");
+    }
 }

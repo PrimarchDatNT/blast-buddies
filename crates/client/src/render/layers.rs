@@ -11,8 +11,9 @@ use bb_sim::Layer as Level;
 pub(super) const UPPER_Z: f64 = 34.0;
 /// How much of the upper floor shows where a hero stands under it.
 pub(super) const SEE_THROUGH: f64 = 0.45;
-/// What covers the world above while the viewer is in the tunnels.
-const DARK: &str = "rgba(10,8,20,0.6)";
+/// What covers the world above while the viewer is in the tunnels, and how much.
+const DARK: &str = "rgb(10,8,20)";
+pub(super) const TUNNEL_SHADE: f64 = 0.6;
 
 /// The upper floor's boards: their tops, lit from the back, and their fronts.
 const BOARD: [&str; 2] = ["#efcb8f", "#d6a565"];
@@ -360,21 +361,27 @@ pub(super) fn draw_upper(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut
     ctx.restore();
 }
 
-/// The tunnels, while the viewer's hero is in them: the world above goes
-/// dark, and the tunnels show with their crates, items, bombs, blasts and
-/// heroes. Their rock is the dark.
+/// The layer under the ground, while the viewer's hero is there: the world
+/// above goes dark, and the tunnels show with their crates, items, bombs,
+/// blasts and heroes, and the holes of those digging. The rock is the dark: on a
+/// map without tunnels, all there is.
 pub(super) fn draw_under(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: &View, fx: &Fx, zoom: f64) {
-    if v.st.levels & Level::Under.bit() == 0 || !below(v) {
+    if !below(v) {
         return;
     }
     let mut st = layer_view(v.st, Level::Under);
+    if st.levels & Level::Under.bit() == 0 {
+        st.tiles[..CELLS].fill(Tile::Void);
+    }
     for t in &mut st.tiles[..CELLS] {
         if *t == Tile::Wall {
             *t = Tile::Void;
         }
     }
-    draw_tunnels(ctx, &st.tiles[..CELLS]);
+    draw_tunnels(ctx, &st.tiles[..CELLS], shade(v, fx));
     let down = view_of(v, &st);
+    draw_burrows(ctx, &down, fx);
+    draw_way_up(ctx, v);
     if let Some(l) = layers.as_deref_mut() {
         l.at = Level::Under;
     }
@@ -467,11 +474,13 @@ fn hole(ctx: &CanvasRenderingContext2d, gx: f64, gy: f64, under: bool) {
 
 /// The tunnels' floor under what stands in them: earth where one can walk,
 /// a rock face where the rock is behind, light falling down the holes. The
-/// rock is the dark over the world above.
-pub(super) fn draw_tunnels(ctx: &CanvasRenderingContext2d, tiles: &[Tile]) {
+/// rock is the dark over the world above, `shade` (0..1) of it.
+pub(super) fn draw_tunnels(ctx: &CanvasRenderingContext2d, tiles: &[Tile], shade: f64) {
     let dug = |x: i32, y: i32| in_bounds(x, y) && !matches!(tiles[idx(x, y)], Tile::Wall | Tile::Void);
+    ctx.set_global_alpha(shade);
     ctx.set_fill_style_str(DARK);
     ctx.fill_rect(0.0, HUD, GAME_W as f64, GAME_H as f64 - HUD);
+    ctx.set_global_alpha(1.0);
     let (top, bottom) = (pos(0.0, 0.0).1, pos(0.0, H as f64).1);
     let earth = ctx.create_linear_gradient(0.0, top, 0.0, bottom);
     let _ = earth.add_color_stop(0.0, EARTH[0]);

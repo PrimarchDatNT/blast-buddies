@@ -390,6 +390,31 @@ fn jump_out(st: &State, me: usize, danger: &[u16], block: &[bool]) -> Option<Inp
     Dir::ALL.into_iter().find(safe).map(|d| press(Some(d), false))
 }
 
+/// With no way out of a blast on foot nor by a jump: into the ground.
+fn dig_in(st: &State, me: usize) -> Option<Input> {
+    let p = &st.players[me];
+    p.can_dig().then(|| Input { dig: !p.input.dig, ..Input::default() })
+}
+
+/// Under the ground: to the nearest cell it can come up in with no blast,
+/// monster or skull about, nothing being in its way down there, and up. While
+/// there is none it stays where it is.
+fn come_up(st: &State, me: usize, danger: &[u16], threat: &[bool]) -> Input {
+    let (tx, ty) = st.player_tile(me);
+    let fine = |&(x, y): &(i32, i32)| {
+        let c = idx(x, y);
+        walkable(st.tiles[c]) && danger[c] == SAFE && !threat[c] && st.items[c] != Some(Item::Skull) && st.bomb_at(x, y).is_none()
+    };
+    let far = |&(x, y): &(i32, i32)| (x - tx).abs() + (y - ty).abs();
+    let Some((x, y)) = (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).filter(fine).min_by_key(far) else {
+        return Input::default();
+    };
+    if (x, y) == (tx, ty) {
+        return Input { dig: !st.players[me].input.dig, ..Input::default() };
+    }
+    press(Dir::ALL.into_iter().find(|d| d.delta() == if x != tx { ((x - tx).signum(), 0) } else { (0, (y - ty).signum()) }), false)
+}
+
 /// The way bot `me` wants to go this tick, and what it wants to do.
 fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
     let p = &st.players[me];
@@ -457,6 +482,9 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
         bomb_cells[lidx(b.layer, b.tx as i32, b.ty as i32)] = true;
     }
     let (block, threat) = monster_zones(st);
+    if p.burrowing() {
+        return come_up(st, me, &danger, &threat);
+    }
     let enemies: Vec<usize> = if boss {
         st.monsters.iter().filter(|m| m.solid() && m.hurtable()).flat_map(|m| m.cells()).map(|(x, y)| idx(x, y)).collect()
     } else {
@@ -488,7 +516,7 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
         if let Some(d) = escape(st, me, &danger, &block, &threat) {
             return press(Some(d), false);
         }
-        return jump_out(st, me, &danger, &block).unwrap_or_else(|| press(random_step(st, me, brain, None), false));
+        return jump_out(st, me, &danger, &block).or_else(|| dig_in(st, me)).unwrap_or_else(|| press(random_step(st, me, brain, None), false));
     }
 
     let can_bomb = brain.bomb_cooldown == 0

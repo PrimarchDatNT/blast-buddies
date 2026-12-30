@@ -250,7 +250,7 @@ impl Ears {
                 };
                 let far = |i: &usize| (st.players[*i].x - center(x)).abs() + (st.players[*i].y - center(y)).abs();
                 if let Some(i) = (0..st.players.len()).filter(near).min_by_key(far) {
-                    let rare = matches!(item, Item::RangeMax | Item::Kick | Item::Shield | Item::Glove | Item::Remote | Item::Blink | Item::Jetpack | Item::Plane);
+                    let rare = matches!(item, Item::RangeMax | Item::Kick | Item::Shield | Item::Glove | Item::Remote | Item::Blink | Item::Jetpack | Item::Plane | Item::Burrow);
                     let gain = if i == me { 1.0 } else { OTHERS * 0.7 };
                     let sound = if item == Item::Skull { Sound::Curse } else if rare { Sound::Power } else { Sound::Item };
                     self.say(st, sound, c as u32, gain, pan);
@@ -287,10 +287,14 @@ impl Ears {
     fn players(&mut self, old: &State, st: &State, me: usize, confirm: u32) {
         for (i, (o, p)) in old.players.iter().zip(&st.players).enumerate() {
             let mine = i == me;
+            let (gain, key, pan) = (if mine { 1.0 } else { OTHERS }, i as u32, side(p.x));
+            // digging in or out is heard up on the ground
+            if o.alive && p.alive && p.trapped == 0 && o.burrowing() != p.burrowing() {
+                self.say(st, if p.burrowing() { Sound::Dig } else { Sound::Leap }, key, gain, pan);
+            }
             if !mine && !heard(st, me, p.layer) {
                 continue;
             }
-            let (gain, key, pan) = (if mine { 1.0 } else { OTHERS }, i as u32, side(p.x));
             if o.alive && !p.alive {
                 self.hold(Sound::Out, i, st.tick + confirm, if mine { 1.0 } else { 0.8 }, pan);
                 continue;
@@ -557,6 +561,27 @@ mod tests {
         a.players[0].mount = jet(1);
         b.tick += 1;
         assert_eq!(heard(&a, &b), [Sound::Land], "the tank ran dry");
+    }
+
+    /// Anyone digging in or coming up is heard from the ground, though the
+    /// layer it goes to is not.
+    #[test]
+    fn a_digger_is_heard_going_in_and_out() {
+        let st = started(Mode::Battle, 2);
+        let mut under = st.clone();
+        under.tick += 1;
+        (under.players[1].dug, under.players[1].layer) = (100, Layer::Under);
+        let heard = |from: &State, to: &State| {
+            let mut to = to.clone();
+            to.tick = from.tick + 1;
+            let mut ears = Ears::default();
+            ears.listen(from, 0, 0);
+            ears.listen(&to, 0, 0);
+            ears.out.iter().map(|p| p.sound).collect::<Vec<_>>()
+        };
+        assert_eq!(heard(&st, &under), [Sound::Dig]);
+        assert_eq!(heard(&under, &st), [Sound::Leap]);
+        assert_eq!(heard(&under, &under), []);
     }
 
     /// Bots play whole rounds; what is heard is what happened.

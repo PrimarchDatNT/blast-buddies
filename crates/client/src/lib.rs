@@ -48,11 +48,13 @@ struct Keys {
     bomb: bool,
     needle: bool,
     blink: bool,
+    dig: bool,
     /// Presses since the last tick, so a tap shorter than a tick still
     /// counts.
     bomb_tap: bool,
     needle_tap: bool,
     blink_tap: bool,
+    dig_tap: bool,
 }
 
 impl Keys {
@@ -63,10 +65,12 @@ impl Keys {
             bomb: self.bomb || self.bomb_tap,
             needle: self.needle || self.needle_tap,
             blink: self.blink || self.blink_tap,
+            dig: self.dig || self.dig_tap,
         };
         self.bomb_tap = false;
         self.needle_tap = false;
         self.blink_tap = false;
+        self.dig_tap = false;
         input
     }
 }
@@ -227,6 +231,10 @@ impl App {
                 self.keys.blink_tap |= down && !self.keys.blink;
                 self.keys.blink = down;
             }
+            "KeyF" | "KeyI" => {
+                self.keys.dig_tap |= down && !self.keys.dig;
+                self.keys.dig = down;
+            }
             "Enter" if down => {
                 if let Mode::Offline(o) = &self.mode
                     && matches!(o.st.phase, Phase::Over { .. })
@@ -243,6 +251,19 @@ impl App {
             }
             _ => return false,
         }
+        true
+    }
+
+    /// Offline, lays the `n`-th power-up (in the order of `bb_sim::Item`) under
+    /// our hero, to try it out: `blastBuddies.app.give(13)` in the console.
+    /// Returns whether it did.
+    pub fn give(&mut self, n: usize) -> bool {
+        let Mode::Offline(o) = &mut self.mode else { return false };
+        let odds = o.st.mode.rules().item_odds();
+        let Some(&(item, _)) = odds.iter().find(|(item, _)| *item as usize == n) else { return false };
+        let (x, y) = o.st.player_tile(0);
+        let c = bb_sim::lidx(o.st.players[0].layer, x, y);
+        o.st.items[c] = Some(item);
         true
     }
 
@@ -493,7 +514,7 @@ impl App {
         let players: Vec<_> = st
             .players
             .iter()
-            .map(|p| serde_json::json!({ "x": p.x, "y": p.y, "layer": format!("{:?}", p.layer), "alive": p.alive, "trapped": p.trapped, "team": p.team, "skin": p.skin, "mount": p.mount.map(|m| format!("{:?} {} {}", m.kind, m.fuel, m.hits)) }))
+            .map(|p| serde_json::json!({ "x": p.x, "y": p.y, "layer": format!("{:?}", p.layer), "digs": p.digs, "dug": p.dug, "alive": p.alive, "trapped": p.trapped, "team": p.team, "skin": p.skin, "mount": p.mount.map(|m| format!("{:?} {} {}", m.kind, m.fuel, m.hits)) }))
             .collect();
         serde_json::json!({
             "mode": mode,

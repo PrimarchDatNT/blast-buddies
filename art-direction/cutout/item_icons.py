@@ -319,7 +319,6 @@ def jetpack():
 
 
 
-
 def plane():
     """The plane: seen from above, nose to the upper right, swept teal wings and tail
     on a cream body, a blue cockpit and a red nose with a propeller."""
@@ -337,8 +336,26 @@ def plane():
     return i.done()
 
 
+def burrow():
+    """The burrow: a spade stuck in a heap of earth, clods flying off."""
+    i, a = Icon(), 24
+    t = lambda pts: [(*q, *p[2:]) for q, p in zip(turn(pts, a, (320, 330)), pts)]
+    at = lambda x, y: turn([(x, y)], a, (320, 330))[0]
+    i.part(rope(t([(320, 70), (320, 330)]), 52), YELLOW, 0, round_=.2, glints=[(*at(308, 200), 8, 62, a)])
+    i.part(rope(t([(250, 62), (390, 62)]), 58), RED, 0, round_=.2, glints=[(*at(292, 50), 28, 9, a)])
+    i.part(curve(t([(212, 296, 1), (428, 296, 1), (432, 430), (384, 520), (320, 560), (256, 520), (208, 430)])), SILVER, 14, round_=.18,
+           glints=[(*at(252, 372), 12, 46, a)])
+    for x, y, r in ((112, 330, 38), (540, 300, 44), (500, 402, 30)):
+        i.part(ring(x, y, r), CORK, 0, edge=15)
+    i.part(curve([(44, 600, 1), (76, 520), (170, 452), (258, 474), (330, 430), (430, 452), (530, 500), (590, 556), (604, 600, 1)]), CORK, 14, round_=.16,
+           glints=[(176, 492, 40, 14, -14)])
+    for x, y, r in ((196, 556, 26), (350, 520, 32), (474, 562, 24)):
+        i.lay(shape(ring(x, y, r)), CORK[2])
+    return i.done()
+
+
 # in the order of bb_sim::Item
-ICONS = (bomb, flask, runner, needle, burst, boot, shield, glove, remote, blink, skull, jetpack, plane)
+ICONS = (bomb, flask, runner, needle, burst, boot, shield, glove, remote, blink, skull, jetpack, plane, burrow)
 
 
 def main() -> None:
