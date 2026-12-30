@@ -93,8 +93,8 @@ function show(id) {
   backdrop();
 }
 
-// The picture behind the frame, the menu's table: of the room's map online,
-// else of the map picked in the menu. Only that one is fetched; until it has arrived the old
+// The picture behind the frame: of the room's map online, else of the map
+// picked in the menu, whose own colours lie over it. Only that one is fetched; until it has arrived the old
 // one stays, and without it the page keeps its paper.
 let wanted = ''; // the picture to show
 let shown = ''; // the one laid down last
@@ -233,9 +233,9 @@ const moreBots = (by) => () => { prefs[vsBoss() ? 'bossBots' : 'bots'] = pickedB
 $('#bots-less').onclick = moreBots(-1);
 $('#bots-more').onclick = moreBots(1);
 
-/** A card: its colour, its picture, its name on paper. */
+/** A card: its colour, its picture, its name on paper, glass over it all. */
 function tcard(tag, color, art, ...name) {
-  const c = el(tag, { className: 'tcard' }, art, el('span', { className: 'name' }, ...name));
+  const c = el(tag, { className: 'tcard' }, art, el('span', { className: 'name' }, ...name), el('span', { className: 'glass' }));
   c.style.setProperty('--c', color);
   return c;
 }
@@ -245,7 +245,6 @@ const mark = (box, i) => [...$(box).children].forEach((b, k) => { b.classList.to
 // ---- maps ----
 // The pictures on the map cards are drawn by the game, one a frame so that the
 // menu stays smooth, and kept: the middle of the board, or the boss in its lair.
-const MAP_FRAMES = { battle: '#7fae62', boss: '#c4573f' };
 const pictures = new Map();
 const scratch = document.createElement('canvas');
 let drawing = 0;
@@ -277,10 +276,11 @@ function mapArt(map) {
 }
 function dealMaps() {
   const maps = deckMaps();
-  $('#maps').replaceChildren(...maps.map(([full, map]) => {
+  $('#maps').replaceChildren(...maps.map(([full, map], k) => {
     // "Hồ Băng · Đồ Chơi": the same map in another look
     const [name, set] = full.split(' · ');
-    const c = tcard('button', vsBoss() ? MAP_FRAMES.boss : MAP_FRAMES.battle, el('span', { className: 'art' }, mapArt(map)), name);
+    // round the colour wheel once, from the first card to the last
+    const c = tcard('button', `hsl(${Math.round((k * 360) / maps.length)} 80% 60%)`, el('span', { className: 'art' }, mapArt(map)), name);
     if (set) c.append(el('span', { className: 'set', textContent: set }));
     c.title = full;
     c.onclick = () => {
@@ -350,16 +350,9 @@ function renderLooks() {
   const bomb = portrait(prefs.skin, 76, drawBomb);
   bomb.classList.add('bomb');
   card.append(bomb);
-  const lay = () => $('#my-card').replaceChildren(card);
-  const old = $('#my-card').firstChild;
-  // another hero: the card turns over
-  if (inHand >= 0 && inHand !== hero && old && !$('#menu').hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    old.animate([{ transform: 'rotateY(0)' }, { transform: 'rotateY(90deg)' }], { duration: 110, easing: 'ease-in' }).finished.then(() => {
-      if (inHand !== hero) return;
-      lay();
-      card.animate([{ transform: 'rotateY(-90deg)' }, { transform: 'rotateY(0)' }], { duration: 170, easing: 'ease-out' });
-    }, () => {});
-  } else lay();
+  // another hero: light runs over the glass
+  card.classList.toggle('fresh', inHand !== hero);
+  $('#my-card').replaceChildren(card);
   inHand = hero;
 }
 renderLooks();
@@ -370,10 +363,16 @@ $('#my-card').onpointermove = (e) => {
   const set = (k, v) => e.currentTarget.style.setProperty(k, v);
   set('--ry', `${(x - 0.5) * 18}deg`);
   set('--rx', `${(0.5 - y) * 14}deg`);
-  set('--mx', `${x * 100}%`);
-  set('--shine', 1);
 };
-$('#my-card').onpointerleave = (e) => { for (const k of ['--rx', '--ry', '--shine']) e.currentTarget.style.removeProperty(k); };
+$('#my-card').onpointerleave = (e) => { for (const k of ['--rx', '--ry']) e.currentTarget.style.removeProperty(k); };
+// where the glass of the card under the pointer shimmers
+$('#menu').addEventListener('pointermove', (e) => {
+  const card = e.target.closest('.tcard');
+  if (!card) return;
+  const r = card.getBoundingClientRect();
+  card.style.setProperty('--mx', `${((e.clientX - r.left) / r.width) * 100}%`);
+  card.style.setProperty('--my', `${((e.clientY - r.top) / r.height) * 100}%`);
+});
 
 const readName = () => { prefs.name = $('#name').value.trim(); save(); return prefs.name; };
 
