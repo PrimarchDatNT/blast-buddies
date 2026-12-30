@@ -32,6 +32,7 @@ pub(super) fn item_fill(item: Item) -> &'static str {
         Item::Skull => "#6b6478",
         Item::Jetpack => "#3aa0e8",
         Item::Plane => "#39c46e",
+        Item::Burrow => "#c98a4a",
     }
 }
 
@@ -146,6 +147,15 @@ pub(super) fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: 
             inked(ctx, PAPER, 1.2);
             circle(ctx, x, y - s * 0.45, s * 0.14);
             inked(ctx, "#3aa0e8", 0.9);
+        }
+        Item::Burrow => {
+            // a spade in a heap of earth
+            line(ctx, (x, y - s * 0.9), (x, y), 2.6, INK);
+            line(ctx, (x - s * 0.35, y - s * 0.9), (x + s * 0.35, y - s * 0.9), 2.6, INK);
+            rrect(ctx, x - s * 0.35, y - s * 0.2, s * 0.7, s * 0.8, s * 0.2);
+            inked(ctx, "#d8e6f5", 1.2);
+            poly(ctx, &[(x - s * 0.95, y + s * 0.8), (x - s * 0.4, y + s * 0.25), (x + s * 0.4, y + s * 0.25), (x + s * 0.95, y + s * 0.8)]);
+            inked(ctx, "#9a6a3e", 1.2);
         }
         Item::Blink => {
             for k in 0..2 {

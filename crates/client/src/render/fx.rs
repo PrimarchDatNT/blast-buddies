@@ -20,6 +20,13 @@ pub(super) struct Death {
 /// A jump: from where, to where, when, and on which layer.
 pub(super) type Jump = ((f64, f64), (f64, f64), f64, Level);
 
+/// A hero going into the ground (or, not `down`, coming out of it), and when.
+pub(super) struct Dive {
+    player: usize,
+    down: bool,
+    start: f64,
+}
+
 /// Animations the simulation has no state for (a crate breaking, a hero
 /// fading out), started by comparing each frame's state with the last.
 #[derive(Default)]
@@ -46,6 +53,11 @@ pub struct Fx {
     pub(super) sparkles: Vec<(f64, f64, f64, Level)>,
     /// Bombs the boss threw and when they appeared.
     pub(super) drops: Vec<(u32, f64)>,
+    /// Who was digging under the ground last frame, who lately went in or came
+    /// out, and where those down there have been: who, where, when.
+    pub(super) dug: Vec<bool>,
+    pub(super) dives: Vec<Dive>,
+    pub(super) trails: Vec<(usize, f64, f64, f64)>,
 }
 
 impl Fx {
@@ -64,6 +76,8 @@ impl Fx {
             self.sparkles.clear();
             self.drops.clear();
             self.blinks.clear();
+            self.dives.clear();
+            self.trails.clear();
             self.placed = vec![f64::MIN; st.players.len()];
             self.kicked = vec![f64::MIN; st.players.len()];
             self.thrown = vec![f64::MIN; st.players.len()];
@@ -84,6 +98,17 @@ impl Fx {
                 }
             }
             for (i, p) in st.players.iter().enumerate() {
+                if p.alive && p.trapped == 0 && p.burrowing() != self.dug[i] {
+                    self.dives.retain(|d| d.player != i);
+                    self.dives.push(Dive { player: i, down: p.burrowing(), start: now });
+                }
+                if p.burrowing() {
+                    let (gx, gy) = (units_to_tiles(p.x), units_to_tiles(p.y));
+                    let last = self.trails.iter().rev().find(|t| t.0 == i);
+                    if last.is_none_or(|t| (t.1 - gx).abs() + (t.2 - gy).abs() >= TRAIL_STEP) {
+                        self.trails.push((i, gx, gy, now));
+                    }
+                }
                 if self.alive[i] && !p.alive {
                     let (gx, gy) = (units_to_tiles(p.x), units_to_tiles(p.y));
                     self.deaths.push(Death { player: i, hero: p.hero as usize, gx, gy, start: now, layer: p.layer });
@@ -123,6 +148,7 @@ impl Fx {
         self.tiles.clone_from(&st.tiles);
         self.items.clone_from(&st.items);
         self.alive = st.players.iter().map(|p| p.alive).collect();
+        self.dug = st.players.iter().map(|p| p.burrowing()).collect();
         self.stood = st.players.iter().map(|p| (units_to_tiles(p.x), units_to_tiles(p.y), p.blinks)).collect();
         self.bombs = st.bombs.iter().map(|b| b.id).collect();
         self.moves = st.bombs.iter().map(|b| (b.id, b.slide.is_some(), b.fly > 0)).collect();
@@ -136,6 +162,20 @@ impl Fx {
         self.deaths.retain(|d| now - d.start < DEATH_MS);
         self.sparkles.retain(|s| now - s.2 < SPARKLE_MS);
         self.drops.retain(|d| now - d.1 < DROP_MS);
+        self.dives.retain(|d| now - d.start < DIVE_MS);
+        self.trails.retain(|t| now - t.3 < TRAIL_MS);
+    }
+
+    /// How far (0..1) hero `i` is on its way into the ground, or out of it, if
+    /// it is on it.
+    pub(super) fn dive(&self, i: usize, down: bool, now: f64) -> Option<f64> {
+        let d = self.dives.iter().find(|d| d.player == i && d.down == down)?;
+        Some(((now - d.start) / DIVE_MS).clamp(0.0, 1.0)).filter(|&k| k < 1.0)
+    }
+
+    /// Where hero `i` has lately dug, and how long ago (0..1).
+    pub(super) fn trail(&self, i: usize, now: f64) -> Vec<(f64, f64, f64)> {
+        self.trails.iter().filter(|t| t.0 == i).map(|t| (t.1, t.2, ((now - t.3) / TRAIL_MS).clamp(0.0, 1.0))).collect()
     }
 
     /// How far (1 → 0) bomb `id` still has to fall.
@@ -176,6 +216,34 @@ mod tests {
         st.tick = ahead.tick;
         fx.update(&st, 32.0);
         assert_eq!((fx.deaths.len(), fx.breaks.len()), (1, 1));
+    }
+
+    /// A hero digging in is seen going down, then leaves a trail where it
+    /// digs, and is seen coming up; the old trail closes.
+    #[test]
+    fn a_digger_is_seen_going_in_and_out() {
+        let (mut st, _) = round();
+        let mut fx = Fx::default();
+        fx.update(&st, 0.0);
+        let next = |st: &mut State, fx: &mut Fx, now: f64| {
+            st.tick += 1;
+            fx.update(st, now);
+        };
+        (st.players[1].dug, st.players[1].layer) = (100, Level::Under);
+        next(&mut st, &mut fx, 10.0);
+        assert_eq!((fx.dive(1, true, 10.0 + DIVE_MS / 2.0), fx.dive(1, false, 10.0), fx.dive(0, true, 10.0)), (Some(0.5), None, None));
+        next(&mut st, &mut fx, 20.0);
+        assert_eq!(fx.trail(1, 20.0).len(), 1, "it has not moved");
+        for k in 1..=4 {
+            st.players[1].x += TILE / 4;
+            next(&mut st, &mut fx, 20.0 + k as f64);
+        }
+        assert_eq!(fx.trail(1, 30.0).len(), 5);
+        (st.players[1].dug, st.players[1].layer) = (0, Level::Ground);
+        next(&mut st, &mut fx, 300.0);
+        assert!(fx.dive(1, false, 301.0).is_some() && fx.dive(1, true, 301.0).is_none());
+        next(&mut st, &mut fx, 24.0 + TRAIL_MS);
+        assert!(fx.trail(1, 24.0 + TRAIL_MS).is_empty() && fx.dive(1, false, 24.0 + TRAIL_MS).is_none());
     }
 
     #[test]

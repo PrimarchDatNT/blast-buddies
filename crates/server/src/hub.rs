@@ -328,6 +328,7 @@ impl Hub {
                     first.bomb |= dropped.iter().any(|i| i.bomb);
                     first.needle |= dropped.iter().any(|i| i.needle);
                     first.blink |= dropped.iter().any(|i| i.blink);
+                    first.dig |= dropped.iter().any(|i| i.dig);
                 }
             }
             other => self.on_room_message(id, room_id, other),
@@ -816,9 +817,10 @@ mod tests {
         inputs[3] = Input { bomb: true, ..Input::default() }.to_byte();
         inputs[5] = Input { needle: true, ..Input::default() }.to_byte();
         inputs[7] = Input { blink: true, ..Input::default() }.to_byte();
+        inputs[9] = Input { dig: true, ..Input::default() }.to_byte();
         say(&mut hub, &a, C2S::Input { round: 1, seq: 1, inputs });
         let first = hub.room_of(1).unwrap().slots[0].queue[0].1;
-        assert_eq!(first, Input { dir: None, bomb: true, needle: true, blink: true });
+        assert_eq!(first, Input { dir: None, bomb: true, needle: true, blink: true, dig: true });
         for _ in 0..INPUT_KEEP {
             hub.tick();
         }

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod ai;
 pub mod airdrop;
+mod burrow;
 mod heroes;
 mod layers;
 pub mod maps;
@@ -18,6 +19,7 @@ pub mod monsters;
 pub mod raid;
 
 pub use airdrop::Airdrop;
+pub use burrow::{BURROW_TICKS, MAX_DIGS};
 pub use heroes::HEROES;
 pub use layers::{LAYERS, Layer, lidx};
 pub use modes::{Rules, Waves};
@@ -134,19 +136,21 @@ impl Dir {
     }
 }
 
-/// One tick of player intent. `bomb`, `needle` and `blink` act on the press,
-/// not while held.
+/// One tick of player intent. `bomb`, `needle`, `blink` and `dig` act on the
+/// press, not while held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Input {
     pub dir: Option<Dir>,
     pub bomb: bool,
     pub needle: bool,
     pub blink: bool,
+    pub dig: bool,
 }
 
 const BTN_BOMB: u8 = 1;
 const BTN_NEEDLE: u8 = 2;
 const BTN_BLINK: u8 = 4;
+const BTN_DIG: u8 = 8;
 
 impl Input {
     pub fn to_byte(self) -> u8 {
@@ -157,7 +161,7 @@ impl Input {
             Some(Dir::Left) => 3,
             Some(Dir::Right) => 4,
         };
-        d | ((self.bomb as u8) << 3) | ((self.needle as u8) << 4) | ((self.blink as u8) << 5)
+        d | ((self.bomb as u8) << 3) | ((self.needle as u8) << 4) | ((self.blink as u8) << 5) | ((self.dig as u8) << 6)
     }
 
     pub fn from_byte(b: u8) -> Self {
@@ -168,11 +172,11 @@ impl Input {
             4 => Some(Dir::Right),
             _ => None,
         };
-        Input { dir, bomb: b & 8 != 0, needle: b & 16 != 0, blink: b & 32 != 0 }
+        Input { dir, bomb: b & 8 != 0, needle: b & 16 != 0, blink: b & 32 != 0, dig: b & 64 != 0 }
     }
 
     fn buttons(self) -> u8 {
-        ((self.bomb as u8) * BTN_BOMB) | ((self.needle as u8) * BTN_NEEDLE) | ((self.blink as u8) * BTN_BLINK)
+        ((self.bomb as u8) * BTN_BOMB) | ((self.needle as u8) * BTN_NEEDLE) | ((self.blink as u8) * BTN_BLINK) | ((self.dig as u8) * BTN_DIG)
     }
 }
 
@@ -222,6 +226,9 @@ pub enum Item {
     Jetpack,
     /// Brings a plane to ride (`MountKind::Plane`).
     Plane,
+    /// Digs its taker down to the layer under the ground, on its own key
+    /// (`burrow`).
+    Burrow,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,6 +292,10 @@ pub struct Player {
     pub remote: bool,
     /// Jumps left.
     pub blinks: u8,
+    /// Times it can still dig itself in, and the ticks left of the one it is
+    /// down for; 0 when not digging (`burrow`).
+    pub digs: u8,
+    pub dug: u16,
     /// What it rides, if anything: it flies over walls, crates and bombs
     /// (`State::solid_for`), and comes down when the fuel runs out or the
     /// mount has taken its hits (`land`).
@@ -421,7 +432,8 @@ pub fn walkable(t: Tile) -> bool {
 }
 
 /// The cells of every layer: the ground's, then the tunnels' and the upper
-/// floor's if the map has them; empty floor for the rest, which nobody enters.
+/// floor's if the map has them; empty floor for the rest, which nobody enters
+/// but a hero digging its way through the one under the ground (`burrow`).
 fn layered(mut ground: Vec<Tile>, under: Option<Vec<Tile>>, upper: Option<Vec<Tile>>) -> Vec<Tile> {
     ground.resize(LAYERS * CELLS, Tile::Floor);
     for (layer, cells) in [(Layer::Under, under), (Layer::Upper, upper)] {
@@ -468,6 +480,8 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
                 glove: false,
                 remote: false,
                 blinks: 0,
+                digs: 0,
+                dug: 0,
                 mount: None,
                 boost: 0,
                 slow: 0,
@@ -536,10 +550,10 @@ impl State {
     }
 
     /// Whether player `pid` cannot enter cell (tx, ty). Off stairs or a
-    /// hole a step may go onto either layer they join. Flying, only the edge
-    /// of the board stops it.
+    /// hole a step may go onto either layer they join. Flying, or digging its
+    /// own way under the ground, only the edge of the board stops it.
     pub fn solid_for(&self, tx: i32, ty: i32, pid: usize) -> bool {
-        if self.players[pid].flying() {
+        if self.players[pid].flying() || self.players[pid].burrowing() {
             return !in_bounds(tx, ty);
         }
         let layer = self.players[pid].layer;
@@ -577,6 +591,12 @@ impl State {
             Some(b) => self.bombs[b].fly == 0 && self.bombs[b].pass & (1 << pid) == 0,
             None => false,
         }
+    }
+
+    /// The cell of `layer` hero `i` would come down in now, or up in out of
+    /// the ground.
+    pub fn landing(&self, i: usize, layer: Layer) -> Option<(i32, i32)> {
+        landing(self, i, layer)
     }
 
     pub fn player_tile(&self, i: usize) -> (i32, i32) {
@@ -665,7 +685,11 @@ impl Player {
                 self.blinks += 1;
                 false
             }
-            Item::Shield | Item::Blink => true,
+            Item::Burrow if self.digs < MAX_DIGS => {
+                self.digs += 1;
+                false
+            }
+            Item::Shield | Item::Blink | Item::Burrow => true,
             Item::Skull => {
                 (self.slow, self.dizzy) = if luck % 2 == 0 { (CURSE_TICKS, 0) } else { (0, CURSE_TICKS) };
                 false
@@ -687,6 +711,7 @@ impl Player {
     /// Gets on a fresh mount of `kind`: another of the kind it rides fills
     /// the tank and its hits up again, one of another kind takes its place.
     fn ride(&mut self, kind: MountKind) {
+        self.dug = 0;
         self.mount = Some(Mount::new(kind));
     }
 
@@ -699,6 +724,7 @@ impl Player {
             (Item::Needle, self.needles),
             (Item::Shield, self.shield),
             (Item::Blink, self.blinks),
+            (Item::Burrow, self.digs),
             (Item::Kick, self.kick as u8),
             (Item::Glove, self.glove as u8),
             (Item::Remote, self.remote as u8),
@@ -726,6 +752,8 @@ impl Player {
             self.invuln = INVULN_TICKS;
         } else {
             self.trapped = TRAP_TICKS;
+            // caught in a tunnel's fire: the bubble stays in the tunnel
+            self.dug = 0;
         }
     }
 
@@ -822,6 +850,7 @@ fn update_player(st: &mut State, i: usize) {
             land(st, i);
         }
     }
+    burrow::wear(st, i);
     let p = &mut st.players[i];
     if p.frozen > 0 {
         p.moving = false;
@@ -845,7 +874,8 @@ fn update_player(st: &mut State, i: usize) {
     // The bomb goes on the cell the player is in before this tick's move.
     // With the glove, pressing on a bomb throws it; out of bombs, the one
     // right ahead.
-    if st.players[i].trapped == 0 && pressed & BTN_BOMB != 0 {
+    let hands = st.players[i].trapped == 0 && !st.players[i].burrowing();
+    if hands && pressed & BTN_BOMB != 0 {
         let (tx, ty) = st.player_tile(i);
         let glove = st.players[i].glove;
         let (dx, dy) = st.players[i].facing.delta();
@@ -854,8 +884,11 @@ fn update_player(st: &mut State, i: usize) {
         }
     }
 
-    if st.players[i].trapped == 0 && pressed & BTN_BLINK != 0 {
+    if hands && pressed & BTN_BLINK != 0 {
         blink(st, i);
+    }
+    if pressed & BTN_DIG != 0 {
+        burrow::dig(st, i);
     }
 
     let dir = st.players[i].heading();
@@ -864,6 +897,7 @@ fn update_player(st: &mut State, i: usize) {
         && st.players[i].kick
         && st.players[i].trapped == 0
         && !st.players[i].flying()
+        && !st.players[i].burrowing()
     {
         kick(st, i, d);
     }
@@ -893,8 +927,8 @@ fn update_player(st: &mut State, i: usize) {
 /// stepped onto (`State::step_layer`). Standing on them changes nothing.
 fn climb(st: &mut State, i: usize, was: (i32, i32)) {
     let (tx, ty) = st.player_tile(i);
-    // flying, it goes over them
-    if (tx, ty) == was || st.players[i].flying() {
+    // flying it goes over them, digging it goes past them
+    if (tx, ty) == was || st.players[i].flying() || st.players[i].burrowing() {
         return;
     }
     let layer = st.players[i].layer;
@@ -913,18 +947,26 @@ pub fn led_to(tile: Tile, layer: Layer) -> Layer {
     }
 }
 
-/// A hero whose flight is over comes down in the middle of a cell of its
-/// layer it can stand in, the one whose middle is nearest to where it is:
+/// A hero whose flight is over, or that comes up out of the ground, is set in
+/// the middle of a cell of its layer it can stand in, the one whose middle is
+/// nearest to where it is:
 /// one with no monster, no fire and no skull if there is one, else one with
 /// no monster, else any.
 fn land(st: &mut State, i: usize) {
+    if let Some((x, y)) = st.landing(i, st.players[i].layer) {
+        let p = &mut st.players[i];
+        (p.x, p.y) = (center(x), center(y));
+    }
+}
+
+fn landing(st: &State, i: usize, layer: Layer) -> Option<(i32, i32)> {
     let p = &st.players[i];
-    let (layer, px, py) = (p.layer, p.x as i64, p.y as i64);
+    let (px, py) = (p.x as i64, p.y as i64);
     let stand = |x: i32, y: i32| {
         walkable(st.tile_at(layer, x, y)) && st.bomb_on(layer, x, y).is_none_or(|k| st.bombs[k].pass & (1 << i) != 0)
     };
     let monster = |x: i32, y: i32| layer == Layer::Ground && st.monsters.iter().any(|m| m.solid() && m.cells().contains(&(x, y)));
-    let spot = (0..H)
+    (0..H)
         .flat_map(|y| (0..W).map(move |x| (x, y)))
         .filter(|&(x, y)| stand(x, y))
         .min_by_key(|&(x, y)| {
@@ -933,11 +975,7 @@ fn land(st: &mut State, i: usize) {
             let rank = if monster(x, y) { 2 } else if calm { 0 } else { 1 };
             let (dx, dy) = (center(x) as i64 - px, center(y) as i64 - py);
             (rank, dx * dx + dy * dy)
-        });
-    if let Some((x, y)) = spot {
-        let p = &mut st.players[i];
-        (p.x, p.y) = (center(x), center(y));
-    }
+        })
 }
 
 /// Moves a dead player's ghost: through walls, crates and bombs, up to the
@@ -1202,12 +1240,12 @@ fn release_bomb_passes(st: &mut State) {
 }
 
 /// What a power-up is, out of 100, in a battle.
-pub const BATTLE_ODDS: [(Item, u32); 13] = [
+pub const BATTLE_ODDS: [(Item, u32); 14] = [
     (Item::BombUp, 20),
     (Item::RangeUp, 17),
-    (Item::SpeedUp, 13),
-    (Item::Needle, 8),
-    (Item::Kick, 8),
+    (Item::SpeedUp, 12),
+    (Item::Needle, 7),
+    (Item::Kick, 7),
     (Item::Shield, 5),
     (Item::Glove, 5),
     (Item::RangeMax, 6),
@@ -1216,23 +1254,25 @@ pub const BATTLE_ODDS: [(Item, u32); 13] = [
     (Item::Skull, 5),
     (Item::Jetpack, 3),
     (Item::Plane, 2),
+    (Item::Burrow, 3),
 ];
 /// Against a boss: firepower and shields, no traps, fewer tricks to play on
 /// one another.
-pub const BOSS_ODDS: [(Item, u32); 13] = [
+pub const BOSS_ODDS: [(Item, u32); 14] = [
     (Item::BombUp, 22),
     (Item::RangeUp, 17),
-    (Item::SpeedUp, 14),
+    (Item::SpeedUp, 13),
     (Item::Needle, 8),
     (Item::Kick, 4),
-    (Item::Shield, 12),
+    (Item::Shield, 11),
     (Item::Glove, 3),
-    (Item::RangeMax, 8),
+    (Item::RangeMax, 7),
     (Item::Remote, 4),
     (Item::Blink, 3),
     (Item::Skull, 0),
     (Item::Jetpack, 3),
     (Item::Plane, 2),
+    (Item::Burrow, 3),
 ];
 
 fn roll_item(st: &mut State) -> Option<Item> {

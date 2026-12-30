@@ -83,13 +83,26 @@ struct PlayerSeen<'a> {
     /// What it rides and the hits that has left, left out on foot.
     #[serde(skip_serializing_if = "Option::is_none")]
     ride: Option<(MountKind, u8)>,
+    /// Its digs, the ticks left of the one it is down for and whether it holds
+    /// the key, left out while there is nothing of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    burrow: Option<(u8, u16, bool)>,
     boost: &'a u16,
     slow: &'a u16,
     dizzy: &'a u16,
     lives: u8,
     respawn: &'a u16,
     home: (u8, u8),
-    input: &'a Input,
+    input: InputSeen<'a>,
+}
+
+/// The keys a hero holds; the one that digs is in `PlayerSeen::burrow`.
+#[derive(Serialize)]
+struct InputSeen<'a> {
+    dir: &'a Option<bb_sim::Dir>,
+    bomb: bool,
+    needle: bool,
+    blink: bool,
 }
 
 fn grounded(wings: &u16) -> bool {
@@ -211,13 +224,14 @@ fn fingerprint(st: &State) -> u64 {
                 blinks: &p.blinks,
                 wings: p.fuel(),
                 ride: p.mount.map(|m| (m.kind, m.hits)),
+                burrow: (p.digs > 0 || p.dug > 0 || p.input.dig).then_some((p.digs, p.dug, p.input.dig)),
                 boost: &p.boost,
                 slow: &p.slow,
                 dizzy: &p.dizzy,
                 lives: p.lives,
                 respawn: &p.respawn,
                 home: p.home,
-                input: &p.input,
+                input: InputSeen { dir: &p.input.dir, bomb: p.input.bomb, needle: p.input.needle, blink: p.input.blink },
             })
             .collect(),
         monsters: st

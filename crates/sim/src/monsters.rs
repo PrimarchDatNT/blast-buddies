@@ -511,7 +511,7 @@ fn update(st: &mut State, k: usize, danger: &[u16], targets: &[(i32, i32)]) {
             crush(st, &cells);
             // whoever it touches is caught this very tick: go for someone else
             let m = &st.monsters[k];
-            let free = st.players.iter().filter(|p| p.alive && p.trapped == 0 && !m.touches(p));
+            let free = st.players.iter().filter(|p| p.alive && p.trapped == 0 && p.layer == Layer::Ground && !m.touches(p));
             let others: Vec<(i32, i32)> = free.map(|p| (tile_of(p.x), tile_of(p.y))).collect();
             if left == 0 || !pounce(st, k, &others, left - 1) {
                 st.monsters[k].act = Act::Dazed(DAZED_TICKS);
@@ -981,7 +981,7 @@ fn spray(st: &mut State, k: usize, first: bool) {
         }
     }
     st.bombs.retain(|b| b.fly > 0 || !cells.contains(&idx(b.tx as i32, b.ty as i32)));
-    for p in st.players.iter_mut().filter(|p| p.alive && p.trapped == 0 && p.invuln == 0) {
+    for p in st.players.iter_mut().filter(|p| p.alive && p.trapped == 0 && p.invuln == 0 && p.layer == Layer::Ground) {
         if cells.contains(&idx(tile_of(p.x), tile_of(p.y))) {
             p.hit();
         }
@@ -1075,7 +1075,7 @@ fn frost(st: &mut State, k: usize, t: u16, range: u8) {
         if t == at {
             crush(st, &[(x, y)]);
         }
-        for p in st.players.iter_mut().filter(|p| p.alive && p.trapped == 0 && p.invuln == 0) {
+        for p in st.players.iter_mut().filter(|p| p.alive && p.trapped == 0 && p.invuln == 0 && p.layer == Layer::Ground) {
             if (tile_of(p.x), tile_of(p.y)) == (x, y) {
                 p.chill();
             }

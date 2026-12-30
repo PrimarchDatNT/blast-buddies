@@ -835,7 +835,7 @@ fn boss_art(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, p: &BossPose, pale: bo
     }
     c.restore();
     if matches!(cell, DIVE | BURST) && look.kind == bb_sim::Boss::Mole {
-        dirt_ring(c, x, y, t, if cell == DIVE { p.sink } else { 1.0 - p.sink });
+        dirt_ring(c, &EARTH, x, y, t, if cell == DIVE { p.sink } else { 1.0 - p.sink }, 1.0);
     }
     if matches!(cell, CHARGE | STRIKE) && look.kind == bb_sim::Boss::Beetle {
         sparks(c, x, base - if cell == CHARGE { 128.0 } else { 40.0 }, t);
@@ -858,7 +858,7 @@ fn boss(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, x: f64, y: f64, time: f64)
             Act::Rise { t, .. } => 1.0 + (1.0 - t.saturating_sub(BURST_TICKS) as f64 / (RISE_TICKS - BURST_TICKS) as f64) * 0.45,
             _ => 1.0,
         };
-        return mound(c, x + p.shake, y - 22.0, 36.0 * grow, f.t, f.moving);
+        return mound(c, &EARTH, x + p.shake, y - 22.0, 36.0 * grow, f.t, f.moving);
     }
     let t = f.t;
     let pale = f.pale || (p.dying > 0.0 && p.dying < 0.6 && (time / 110.0) as i64 % 2 == 0);
@@ -972,9 +972,22 @@ fn boss(c: &Ctx, m: &Monster, look: &Boss, f: &Frame, x: f64, y: f64, time: f64)
     last_breath(c, look, &p, x, y, t);
 }
 
-/// The heap of earth over the mole under the ground, its foot along y, `w`
-/// px each side; clods fly off it while it moves.
-fn mound(c: &Ctx, x: f64, y: f64, w: f64, t: f64, moving: bool) {
+/// What a heap of earth is made of: its light and its shade, its clods, and
+/// whether grass still stands on it.
+pub struct Soil {
+    pub heap: [&'static str; 2],
+    pub clod: &'static str,
+    pub grass: bool,
+}
+
+/// The meadow's, where the mole lives.
+pub const EARTH: Soil = Soil { heap: ["#9a6a3e", "#6f4626"], clod: "#b78452", grass: true };
+
+/// The heap of earth over the mole or a hero under the ground, its foot along
+/// y, `w` px each side; clods fly off it while it moves.
+pub fn mound(c: &Ctx, soil: &Soil, x: f64, y: f64, w: f64, t: f64, moving: bool) {
+    // the mole's is the size it was drawn for
+    let s = (w / 36.0).min(1.0);
     let heap = |c: &Ctx| {
         c.begin_path();
         c.move_to(x - w, y);
@@ -982,24 +995,24 @@ fn mound(c: &Ctx, x: f64, y: f64, w: f64, t: f64, moving: bool) {
         c.quadratic_curve_to(x, y + w * 0.16, x - w, y);
         c.close_path();
     };
-    shaded(c, &heap, "#9a6a3e", "#6f4626");
+    shaded(c, &heap, soil.heap[0], soil.heap[1]);
     for (dx, dy, r) in [(-0.45, -0.22, 0.17), (0.05, -0.36, 0.2), (0.5, -0.18, 0.15), (-0.12, -0.12, 0.12)] {
         circle(c, x + dx * w, y + dy * w, r * w);
-        inked(c, "#b78452", 1.6);
+        inked(c, soil.clod, 1.6 * s.max(0.7));
     }
-    for s in [-1.0, 1.0] {
-        let gx = x + s * w * 0.3;
-        poly(c, &[(gx - 4.0, y - w * 0.4), (gx - 1.0, y - w * 0.4 - 9.0), (gx + 1.0, y - w * 0.4 - 3.0), (gx + 4.0, y - w * 0.4 - 10.0), (gx + 5.0, y - w * 0.4)]);
+    for side in [-1.0, 1.0].into_iter().filter(|_| soil.grass) {
+        let (gx, gy) = (x + side * w * 0.3, y - w * 0.4);
+        poly(c, &[(gx - 4.0 * s, gy), (gx - s, gy - 9.0 * s), (gx + s, gy - 3.0 * s), (gx + 4.0 * s, gy - 10.0 * s), (gx + 5.0 * s, gy)]);
         inked(c, "#7cc95a", 1.4);
     }
     if moving {
         for k in 0..4 {
             let p = (t * 2.2 + k as f64 / 4.0).fract();
-            let s = if k % 2 == 0 { -1.0 } else { 1.0 };
-            let (cx, cy) = (x + s * (w * 0.5 + p * 22.0), y - w * 0.5 - (p * (1.0 - p)) * 60.0);
+            let side = if k % 2 == 0 { -1.0 } else { 1.0 };
+            let (cx, cy) = (x + side * (w * 0.5 + p * 22.0 * s), y - w * 0.5 - (p * (1.0 - p)) * 60.0 * s);
             c.set_global_alpha(1.0 - p * 0.6);
-            circle(c, cx, cy, 3.4 - p * 1.5);
-            inked(c, "#9a6a3e", 1.2);
+            circle(c, cx, cy, (3.4 - p * 1.5) * s.max(0.75));
+            inked(c, soil.heap[0], 1.2);
         }
         c.set_global_alpha(1.0);
     }
@@ -1023,19 +1036,19 @@ fn sparks(c: &Ctx, x: f64, y: f64, t: f64) {
     }
 }
 
-/// Earth thrown up round the mole going in or out of the ground at (x, y),
-/// `k` (0..1) of the way.
-fn dirt_ring(c: &Ctx, x: f64, y: f64, t: f64, k: f64) {
-    let w = 52.0 + k * 10.0;
-    let ring = |c: &Ctx| oval(c, x, y - 6.0, w, 13.0, 0.0);
-    shaded(c, &ring, "#9a6a3e", "#6f4626");
+/// Earth thrown up round the mole, or a hero `s` its size, going in or out of
+/// the ground at (x, y), `k` (0..1) of the way.
+pub fn dirt_ring(c: &Ctx, soil: &Soil, x: f64, y: f64, t: f64, k: f64, s: f64) {
+    let w = (52.0 + k * 10.0) * s;
+    let ring = |c: &Ctx| oval(c, x, y - 6.0 * s, w, 13.0 * s, 0.0);
+    shaded(c, &ring, soil.heap[0], soil.heap[1]);
     for j in 0..6 {
         let p = (t * 2.5 + j as f64 / 6.0).fract();
         let a = j as f64 / 6.0 * TAU + 0.3;
-        let (cx, cy) = (x + a.cos() * (w * 0.7 + p * 26.0), y - 8.0 + a.sin() * 8.0 - (p * (1.0 - p)) * 70.0);
+        let (cx, cy) = (x + a.cos() * (w * 0.7 + p * 26.0 * s), y + (a.sin() * 8.0 - 8.0 - (p * (1.0 - p)) * 70.0) * s);
         c.set_global_alpha((1.0 - p) * 0.9);
-        circle(c, cx, cy, 4.0 - p * 2.0);
-        inked(c, "#9a6a3e", 1.2);
+        circle(c, cx, cy, (4.0 - p * 2.0) * s.max(0.7));
+        inked(c, soil.heap[0], 1.2);
     }
     c.set_global_alpha(1.0);
 }
