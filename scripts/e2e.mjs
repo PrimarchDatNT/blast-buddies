@@ -346,6 +346,14 @@ const newPage = async (init = cuttable) => {
   await sleep(150);
   const had = (await state(page)).players[0].digs;
   await shot(page, '2c-practice');
+  // the bottom row, far from the hero
+  const floor = () => page.evaluate(() => { const c = document.querySelector('#game'); return [...c.getContext('2d').getImageData(c.width * 0.5, c.height * 0.93, 1, 1).data].join(); });
+  const lit = await floor();
+  await page.keyboard.press('KeyF');
+  await sleep(400);
+  const under = (await state(page)).players[0].layer;
+  check(under === 'Under' && (await floor()) === lit, `practice: a digger goes on seeing the map as it was (${under}, ${lit})`);
+  await shot(page, '2d-dig');
   await page.keyboard.press('Enter');
   await sleep(100);
   s = await state(page);

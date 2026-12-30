@@ -438,8 +438,8 @@ enum Obj {
     Bomb(usize),
     Death(usize),
     Player(usize),
-    /// The heap over a hero digging under the ground.
-    Heap(usize),
+    /// The earth over a hero digging under the ground.
+    Buried(usize),
     Monster(usize),
 }
 
@@ -530,7 +530,7 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
     let th = theme(kind);
     let teams = is_team_game(st);
     let tiles = &st.tiles[..CELLS];
-    let on = |p: &Player| p.alive && p.layer == level;
+    let on = |p: &Player| p.alive && p.layer == level && !p.burrowing();
     for b in &st.bombs {
         let (gx, gy, z) = bomb_spot(b);
         let (x, y) = pos(gx, gy);
@@ -620,10 +620,11 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
             let (gx, gy) = player_grid(v, i);
             let open = boards.map(|d| &d.open[..]);
             objs.push((hero_order(gy, p.flying(), (gx as i32, gy as i32), open), 5, Obj::Player(i)));
-        } else if level == Level::Ground && heaped(v, i) {
-            // over the blocks it passes under, as a flier
+        } else if level != Level::Upper && buried(p) {
             let (gx, gy) = player_grid(v, i);
-            objs.push((hero_order(gy, true, (gx as i32, gy as i32), boards.map(|d| &d.open[..])), 5, Obj::Heap(i)));
+            let lies = earth_order((gx, gy), tiles, boards.map(|d| &d.open[..]));
+            // the hero still stands while it sinks in
+            objs.push((if fx.dive(i, true, v.time).is_some() { lies.max(gy) } else { lies }, 1, Obj::Buried(i)));
         }
     }
     for (k, m) in st.monsters.iter().enumerate() {
@@ -688,12 +689,11 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
                 }
             }
             Obj::Death(k) => draw_death(ctx, &fx.deaths[k], v.time),
-            Obj::Player(i) => match (fx.dive(i, false, v.time), fx.dive(i, true, v.time)) {
-                (Some(k), _) if level == Level::Ground => draw_through(ctx, v, fx, i, k),
-                (_, Some(k)) if level == Level::Under => draw_leap(ctx, v, fx, i, k),
-                _ => draw_player(ctx, v, fx, i),
+            Obj::Player(i) => match fx.dive(i, false, v.time) {
+                Some(k) => draw_through(ctx, v, fx, i, k),
+                None => draw_player(ctx, v, fx, i),
             },
-            Obj::Heap(i) => draw_heap(ctx, v, fx, i),
+            Obj::Buried(i) => draw_buried(ctx, v, fx, i),
             Obj::Monster(k) => {
                 let m = &st.monsters[k];
                 let (x, y) = monster_feet(m);
