@@ -58,10 +58,13 @@ pub enum Sheet {
     /// The shark's fin over a digging hero, going right and seen edge on (klein_items.py).
     /// Has no tinted row.
     Fin,
+    /// The jetpack on a hero's back with its flames off, seen from behind and from its
+    /// side, its back to the right (klein_items.py). Has no tinted row.
+    Jetpack,
 }
 
 /// File name and cell side in pixels, in the order of `Sheet`.
-const SHEETS: [(&str, f64); 30] = [
+const SHEETS: [(&str, f64); 31] = [
     ("planes", 256.0),
     ("boss", 320.0),
     ("crab", 320.0),
@@ -92,6 +95,7 @@ const SHEETS: [(&str, f64); 30] = [
     ("storm", 192.0),
     ("eye", 192.0),
     ("fin", 160.0),
+    ("jetpack", 160.0),
 ];
 /// Pixels between cells and around the sheet.
 const GAP: f64 = 4.0;
@@ -160,7 +164,7 @@ mod tests {
         use Sheet::*;
         let all = [
             Planes, Boss, Crab, Leopard, Bombs, Jungle, Lake, Desert, Meadow, Mole, Beetle, Hippo, Scorpion, Frost, Workshop, Lava, Christmas, MeadowBrush,
-            FrostBrush, WorkshopBrush, LavaBrush, JungleBrush, LakeBrush, DesertBrush, Airdrop, Energy, Emerald, Storm, Eye, Fin,
+            FrostBrush, WorkshopBrush, LavaBrush, JungleBrush, LakeBrush, DesertBrush, Airdrop, Energy, Emerald, Storm, Eye, Fin, Jetpack,
         ];
         assert_eq!(all.len(), SHEETS.len());
         for (k, sheet) in all.into_iter().enumerate() {
