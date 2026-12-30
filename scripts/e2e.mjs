@@ -186,6 +186,12 @@ const newPage = async (init = cuttable) => {
   await page.hover('#heroes button:nth-child(8)');
   check(await page.waitForFunction(() => { const lit = [...document.querySelectorAll('.tcard > .glass')].filter((g) => +getComputedStyle(g, '::after').opacity > 0.5); return lit.length === 1 && lit[0].parentElement.textContent === 'Cam'; }, null, { timeout: 2000 }).then(() => true, () => false)
     && await page.evaluate(() => [...document.querySelectorAll('.tcard')].every((c) => c.querySelector('.glass'))), 'menu: every card is under glass, which shimmers under the pointer only');
+  const still = () => page.$eval('#my-card .tcard', (c) => { const g = c.querySelector('.glass'); return [getComputedStyle(c).transform, getComputedStyle(g, '::before').transform, getComputedStyle(g, '::after').opacity, c.getAttribute('style')].join('|'); });
+  await page.waitForFunction(() => !document.querySelector('#my-card').getAnimations({ subtree: true }).length);
+  const calm = await still();
+  await page.hover('#my-card');
+  await page.waitForTimeout(300);
+  check(await still() === calm, 'menu: the card in hand keeps still under the pointer');
   await page.click('#any-hero');
   check(await page.evaluate(() => { const h = JSON.parse(localStorage.getItem('blast-buddies')).hero; return h !== 3 && document.querySelector('#heroes').children[h].matches('.on'); }), 'menu: the face-down card picks another hero');
   check(await page.waitForFunction(() => !document.querySelector('#maps canvas:not(.done)') && [...document.images].every((i) => i.complete && i.naturalWidth), null, { timeout: 8000 }).then(() => true, () => false),

@@ -356,18 +356,9 @@ function renderLooks() {
   inHand = hero;
 }
 renderLooks();
-$('#my-card').onpointermove = (e) => {
-  if (e.pointerType !== 'mouse') return;
-  const r = e.currentTarget.getBoundingClientRect();
-  const [x, y] = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
-  const set = (k, v) => e.currentTarget.style.setProperty(k, v);
-  set('--ry', `${(x - 0.5) * 18}deg`);
-  set('--rx', `${(0.5 - y) * 14}deg`);
-};
-$('#my-card').onpointerleave = (e) => { for (const k of ['--rx', '--ry']) e.currentTarget.style.removeProperty(k); };
 // where the glass of the card under the pointer shimmers
 $('#menu').addEventListener('pointermove', (e) => {
-  const card = e.target.closest('.tcard');
+  const card = e.target.closest('.deck .tcard');
   if (!card) return;
   const r = card.getBoundingClientRect();
   card.style.setProperty('--mx', `${((e.clientX - r.left) / r.width) * 100}%`);
