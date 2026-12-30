@@ -11,7 +11,7 @@ git switch datnt_store && git merge main && git push
 
 Người đang chơi bị ngắt lúc server khởi động lại, nên đừng deploy giữa ván.
 
-Đường đi của người chơi: `*.workers.dev` → Worker `play` (`worker/`) → Workers VPC → Cloudflare Tunnel `blast-buddies` → `127.0.0.1:18200` trên desktop. Không mở cổng nào trên router. UDP (WebRTC) không đi qua tunnel được, nên ván online chạy bằng WebSocket.
+Đường đi của người chơi: `*.workers.dev` → Worker `play` (`worker/`) → Workers VPC → Cloudflare Tunnel `blast-buddies` → `127.0.0.1:18200` trên desktop. Không mở cổng nào trên router. File của trang (ảnh, wasm, nhạc) thì Worker giữ bản sao trên Cloudflare (KV, khoá là mã băm nội dung) nên chỉ đi qua tunnel một lần: tunnel chỉ được 0,1–0,4 MB/s, cả trang gần 9 MB. Danh sách file và mã băm là `files.json`, CI tạo lúc đóng gói; bản cũ không có danh sách thì mọi thứ đi thẳng tới desktop. Header `x-from` cho biết file đến từ `kv` hay `desktop`. UDP (WebRTC) không đi qua tunnel được, nên ván online chạy bằng WebSocket.
 
 ## Trên desktop
 

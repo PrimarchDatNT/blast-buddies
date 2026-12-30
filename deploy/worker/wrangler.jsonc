@@ -6,5 +6,7 @@
   "workers_dev": true,
   "preview_urls": false,
   // the tunnel "blast-buddies", and through it only 127.0.0.1:18200 on the desktop
-  "vpc_services": [{ "binding": "DESKTOP", "service_id": "01a2c28d-078a-7062-aa95-bfb21124b662" }]
+  "vpc_services": [{ "binding": "DESKTOP", "service_id": "01a2c28d-078a-7062-aa95-bfb21124b662" }],
+  // the page's files, by the hash of what is in them
+  "kv_namespaces": [{ "binding": "FILES", "id": "b0e5cae00dd1482fa6c70835356823b4" }]
 }

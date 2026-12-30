@@ -73,6 +73,9 @@ jobs:
         run: |
           mkdir -p out/release
           cp -R target/release/bb-server web out/release/
+          # what the Worker keeps for the players (deploy/worker/index.js): path -> SHA-256
+          (cd web && find . -type f -printf '%P\0' | sort -z | xargs -0 sha256sum) |
+            jq -Rn '[inputs | capture("^(?<value>[0-9a-f]{64})  (?<key>.+)$")] | from_entries' > out/release/web/files.json
           tar -czf out/release.tar.gz -C out/release .
           cp deploy/deploy.sh out/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
