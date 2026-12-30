@@ -410,7 +410,7 @@ fn doings(o: &Monster, m: &Monster) -> Vec<Sound> {
 /// Whether player `me` hears what happens on `layer`: the tunnels only from
 /// inside them.
 fn heard(st: &State, me: usize, layer: Layer) -> bool {
-    layer != Layer::Under || st.players.get(me).is_some_and(|p| p.layer == Layer::Under)
+    layer != Layer::Under || st.players.get(me).is_some_and(|p| p.layer == Layer::Under && !p.burrowing())
 }
 
 /// Where something at `x`, in world units, is heard: never all on one side.
