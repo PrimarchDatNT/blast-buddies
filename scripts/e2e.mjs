@@ -18,6 +18,14 @@ const check = (ok, msg) => {
   if (!ok) failures++;
 };
 
+/// The menu's controls: the kind of game (0 each for themselves, 1 two teams,
+/// 2 boss), the map by its place in the deck, how many bots.
+const pickMode = (page, i) => page.click(`#off-mode button:nth-child(${i + 1})`);
+const pickMap = (page, i) => page.click(`#maps button:nth-child(${i + 1})`);
+async function pickBots(page, n) {
+  for (let has; (has = +(await page.textContent('#bots'))) !== n; ) await page.click(has < n ? '#bots-more' : '#bots-less');
+}
+
 async function hold(page, key, ms) {
   await page.keyboard.down(key);
   await sleep(ms);
@@ -103,7 +111,7 @@ const newPage = async (init = cuttable) => {
     });
     await page.goto(url);
     await page.waitForFunction(() => window.blastBuddies);
-    const pick = (index) => page.selectOption('#off-map', { index });
+    const pick = (index) => pickMap(page, index);
     /// The pictures in view, by file name, once all fading is over.
     const behind = async () => {
       await sleep(600);
@@ -138,7 +146,7 @@ const newPage = async (init = cuttable) => {
   m = await menu(() => ({ broken }));
   check(String(await m.behind()) === '', 'backdrop: a missing picture leaves the plain page');
   broken = false;
-  await m.page.dispatchEvent('#off-map', 'change');
+  await m.pick(0);
   check(String(await m.behind()) === '01', 'backdrop: a failed picture is tried again');
   await m.close();
 
@@ -172,6 +180,21 @@ const newPage = async (init = cuttable) => {
   const page = await newPage();
   await shot(page, '1-menu');
   await page.fill('#name', 'Tester');
+  await page.click('#heroes button:nth-child(4)');
+  check(await page.waitForFunction(() => document.querySelector('#my-card').textContent.startsWith('Bíp'), null, { timeout: 2000 }).then(() => true, () => false),
+    'menu: the card in hand is the picked hero');
+  await page.click('#any-hero');
+  check(await page.evaluate(() => { const h = JSON.parse(localStorage.getItem('blast-buddies')).hero; return h !== 3 && document.querySelector('#heroes').children[h].matches('.on'); }), 'menu: the face-down card picks another hero');
+  check(await page.waitForFunction(() => !document.querySelector('#maps canvas:not(.done)') && [...document.images].every((i) => i.complete && i.naturalWidth), null, { timeout: 8000 }).then(() => true, () => false),
+    'menu: every card has its picture');
+  for (const [width, height] of [[1280, 720], [1100, 700], [1920, 1080]]) {
+    await page.setViewportSize({ width, height });
+    const out = await page.$$eval('#menu *', (all) => all.filter((e) => {
+      const r = e.getBoundingClientRect(), m = e.closest('#menu').getBoundingClientRect();
+      return r.width && (r.left < 0 || r.right > innerWidth || r.top < m.top || r.bottom > m.bottom);
+    }).map((e) => e.className || e.tagName));
+    check(out.length === 0, `menu: all of it fits a ${width}x${height} window (${out.slice(0, 3)})`);
+  }
   await page.click('#skins button:nth-child(3)');
   check(await page.evaluate(() => JSON.parse(localStorage.getItem('blast-buddies')).skin === 2), 'menu: the picked bomb is remembered');
   check(await page.evaluate(async () => (await fetch('assets/heroes.webp')).headers.get('cache-control') === 'no-cache'), 'menu: the browser asks for new pictures after an update');
@@ -225,8 +248,8 @@ const newPage = async (init = cuttable) => {
       set.call(this, v);
     } });
   });
-  await page.selectOption('#off-map', { index: 1 });
-  await page.selectOption('#bots', '7');
+  await pickMap(page, 1);
+  await pickBots(page, 7);
   await page.click('#play-offline');
   await waitPlaying(page);
   const { crates } = await state(page);
@@ -280,11 +303,11 @@ const newPage = async (init = cuttable) => {
 // ---- offline boss round ----
 {
   const page = await newPage();
-  await page.selectOption('#off-mode', 'boss');
-  await page.selectOption('#off-map', { index: 1 });
-  const picked = () => page.$eval('#off-map', (s) => s.selectedOptions[0].textContent);
+  await pickMode(page, 2);
+  await pickMap(page, 1);
+  const picked = () => page.$eval('#maps .on', (c) => c.title);
   const bossMap = await picked();
-  await page.selectOption('#bots', '1');
+  await pickBots(page, 1);
   await page.click('#play-offline');
   await waitPlaying(page);
   const s = await state(page);

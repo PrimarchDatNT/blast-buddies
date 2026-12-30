@@ -1,6 +1,6 @@
 // Menus, lobby and the connection: a WebSocket, and a WebRTC data channel
 // for the game. The game itself runs in Rust (pkg/).
-import init, { App, portrait as drawPortrait, hero_sheet as heroSheet, monster_sheet as monsterSheet, plane_sheet as planeSheet, bomb_portrait as drawBomb, set_hero_art as setHeroArt, set_item_art as setItemArt, set_sheet as setSheet, set_blast_style as setBlast, blast_preview as blastPreview } from './pkg/bb_client.js';
+import init, { App, portrait as drawPortrait, hero_sheet as heroSheet, monster_sheet as monsterSheet, plane_sheet as planeSheet, bomb_portrait as drawBomb, set_hero_art as setHeroArt, set_item_art as setItemArt, set_sheet as setSheet, set_blast_style as setBlast, blast_preview as blastPreview, map_picture as mapPicture } from './pkg/bb_client.js';
 import { Sfx, SOUNDS } from './sfx.js';
 import { Music, SONGS } from './music.js';
 
@@ -93,13 +93,13 @@ function show(id) {
   backdrop();
 }
 
-// The picture behind the frame: of the room's map online, else of the map
-// picked in the menu. Only that one is fetched; until it has arrived the old
+// The picture behind the frame, the menu's table: of the room's map online,
+// else of the map picked in the menu. Only that one is fetched; until it has arrived the old
 // one stays, and without it the page keeps its paper.
 let wanted = ''; // the picture to show
 let shown = ''; // the one laid down last
 function backdrop() {
-  const map = welcomed && room ? room.map : +$('#off-map').value;
+  const map = welcomed && room ? room.map : pickedMap();
   const url = `assets/bg/${cat.mapSlugs[map]}.webp`;
   if (url === wanted) return;
   wanted = url;
@@ -210,27 +210,108 @@ const options = (select, labels, value) => {
   select.replaceChildren(...labels.map((l, i) => el('option', { value: i, textContent: l })));
   select.value = value;
 };
-const mapOptions = (list) => list.map(([name, i]) => el('option', { value: i, textContent: name }));
-/** The offline card's map and bot choices for the chosen mode. */
+const MODES = [['ffa', 'Mỗi người một phe'], ['teams', '2 đội'], ['boss', 'Đánh boss']];
+const vsBoss = () => prefs.mode === 'boss';
+const deckMaps = () => (vsBoss() ? bossMaps : battleMaps);
+/** The map picked for the chosen kind of game. */
+function pickedMap() {
+  const name = vsBoss() ? prefs.bossMap : prefs.map;
+  return (deckMaps().find(([n]) => n === name) ?? deckMaps()[0])[1];
+}
+/** Bots to play with, within what the kind of game takes. */
+const pickedBots = () => Math.min(Math.max(vsBoss() ? prefs.bossBots : prefs.bots, vsBoss() ? 0 : 1), 7);
+
+function refreshBots() {
+  const n = pickedBots();
+  $('#bots-label').textContent = vsBoss() ? 'Bot đồng đội' : 'Số bot';
+  $('#bots').textContent = n;
+  $('#bots-less').disabled = n === (vsBoss() ? 0 : 1);
+  $('#bots-more').disabled = n === 7;
+  $('#play-offline').textContent = n === 0 ? 'Chơi một mình' : vsBoss() ? 'Đánh boss' : 'Chơi với bot';
+}
+const moreBots = (by) => () => { prefs[vsBoss() ? 'bossBots' : 'bots'] = pickedBots() + by; save(); refreshBots(); };
+$('#bots-less').onclick = moreBots(-1);
+$('#bots-more').onclick = moreBots(1);
+
+/** A card: its colour, its picture, its name on paper. */
+function tcard(tag, color, art, ...name) {
+  const c = el(tag, { className: 'tcard' }, art, el('span', { className: 'name' }, ...name));
+  c.style.setProperty('--c', color);
+  return c;
+}
+/** Marks the card at `i` of a row of buttons as the picked one. */
+const mark = (box, i) => [...$(box).children].forEach((b, k) => { b.classList.toggle('on', k === i); b.ariaPressed = k === i; });
+
+// ---- maps ----
+// The pictures on the map cards are drawn by the game, one a frame so that the
+// menu stays smooth, and kept: the middle of the board, or the boss in its lair.
+const MAP_FRAMES = { battle: '#7fae62', boss: '#c4573f' };
+const pictures = new Map();
+const scratch = document.createElement('canvas');
+let drawing = 0;
+function drawMaps() {
+  cancelAnimationFrame(drawing);
+  const next = [...document.querySelectorAll('#maps canvas:not(.done)')][0];
+  if (!next) return;
+  drawing = requestAnimationFrame(() => {
+    const boss = !!cat.bossMaps[next.dataset.map];
+    const [bx, by, bw, bh, fx, fy] = mapPicture(scratch, +next.dataset.map, 1);
+    // seven rows of the board, as wide as the card is; a boss stands low in them
+    const h = (bh * 7) / 15;
+    const w = (h * next.width) / next.height;
+    const x = Math.min(Math.max(fx - w / 2, bx), bx + bw - w);
+    const y = Math.min(Math.max(fy - h * (boss ? 0.62 : 0.5), by), by + bh - h);
+    next.getContext('2d').drawImage(scratch, x, y, w, h, 0, 0, next.width, next.height);
+    next.classList.add('done');
+    drawMaps();
+  });
+}
+function mapArt(map) {
+  if (!pictures.has(map)) {
+    const [width, height] = cat.bossMaps[map] ? [260, 416] : [368, 240];
+    const c = el('canvas', { width, height });
+    c.dataset.map = map;
+    pictures.set(map, c);
+  }
+  return pictures.get(map);
+}
+function dealMaps() {
+  const maps = deckMaps();
+  $('#maps').replaceChildren(...maps.map(([full, map]) => {
+    // "Hồ Băng · Đồ Chơi": the same map in another look
+    const [name, set] = full.split(' · ');
+    const c = tcard('button', vsBoss() ? MAP_FRAMES.boss : MAP_FRAMES.battle, el('span', { className: 'art' }, mapArt(map)), name);
+    if (set) c.append(el('span', { className: 'set', textContent: set }));
+    c.title = full;
+    c.onclick = () => {
+      prefs[vsBoss() ? 'bossMap' : 'map'] = full;
+      save();
+      mark('#maps', maps.findIndex(([, m]) => m === map));
+      backdrop();
+    };
+    return c;
+  }));
+  $('#maps').classList.toggle('bosses', vsBoss());
+  // battle maps lie in two rows, bosses stand in one
+  $('#maps').style.setProperty('--cols', vsBoss() ? maps.length : Math.ceil(maps.length / 2));
+  $('#maps').style.setProperty('--art', vsBoss() ? '5 / 8' : '23 / 15');
+  mark('#maps', maps.findIndex(([, m]) => m === pickedMap()));
+  drawMaps();
+}
+/** Everything that hangs on the kind of game. */
 function refreshOffline() {
-  const boss = $('#off-mode').value === 'boss';
-  const list = boss ? bossMaps : battleMaps;
-  const map = boss ? prefs.bossMap : prefs.map;
-  $('#off-map').replaceChildren(...mapOptions(list));
-  $('#off-map').value = (list.find(([name]) => name === map) ?? list[0])[1];
-  const counts = boss ? [0, 1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5, 6, 7];
-  const bots = boss ? prefs.bossBots : prefs.bots;
-  $('#bots').replaceChildren(...counts.map((n) => el('option', { value: n, textContent: n === 0 ? '0 (một mình)' : n })));
-  $('#bots').value = Math.min(Math.max(bots, counts[0]), 7);
-  $('#bots-label').textContent = boss ? 'Bot đồng đội' : 'Số bot';
-  $('#straight-row').hidden = !boss;
-  $('#straight').checked = !!prefs.straight;
+  mark('#off-mode', MODES.findIndex(([m]) => m === prefs.mode));
+  $('#straight-row').hidden = !vsBoss();
+  refreshBots();
+  dealMaps();
   backdrop();
 }
-$('#off-map').onchange = () => backdrop();
-$('#off-mode').value = prefs.mode;
-$('#off-mode').onchange = refreshOffline;
+$('#off-mode').replaceChildren(...MODES.map(([mode, textContent]) => el('button', { textContent, onclick: () => { prefs.mode = mode; save(); refreshOffline(); } })));
+if (!MODES.some(([m]) => m === prefs.mode)) prefs.mode = 'ffa';
+$('#straight').checked = !!prefs.straight;
+$('#straight').onchange = (e) => { prefs.straight = e.target.checked; save(); };
 refreshOffline();
+const mapOptions = (list) => list.map(([name, i]) => el('option', { value: i, textContent: name }));
 $('#room-map').replaceChildren(
   el('optgroup', { label: 'Đối kháng' }, ...mapOptions(battleMaps)),
   el('optgroup', { label: 'Đánh boss (cùng phe)' }, ...mapOptions(bossMaps)),
@@ -243,37 +324,61 @@ setBlast(prefs.blast);
 $('#blast').onchange = (e) => { prefs.blast = +e.target.value; save(); setBlast(prefs.blast); };
 options($('#my-team'), cat.teams.map((t) => `Đội ${t}`), 0);
 
-/** Buttons to pick `prefs[key]` from `names`, each with its picture. */
-function renderPicker(box, names, key, draw) {
-  $(box).replaceChildren(...names.map((name, i) => {
-    const b = el('button', { className: 'hero' + (i === prefs[key] ? ' on' : '') }, portrait(i, 38, draw), name);
-    b.onclick = () => { prefs[key] = i; save(); renderPicker(box, names, key, draw); };
-    return b;
-  }));
+// ---- heroes and bombs ----
+const heroArtOf = (hero) => el('img', { className: 'art', src: `assets/cards/${hero}.webp`, alt: '', draggable: false });
+$('#heroes').replaceChildren(
+  ...cat.heroes.map((name, i) => Object.assign(tcard('button', cat.heroColors[i], heroArtOf(i), name), { onclick: () => pickHero(i) })),
+  Object.assign(tcard('button', '#35507e', el('span', { className: 'art back', textContent: '?' }), 'Ngẫu nhiên'), {
+    id: 'any-hero',
+    // never the one already picked
+    onclick: () => pickHero((prefs.hero + 1 + Math.floor(Math.random() * (cat.heroes.length - 1))) % cat.heroes.length),
+  }),
+);
+$('#skins').replaceChildren(...cat.skins.map((name, i) => el('button', { onclick: () => { prefs.skin = i; save(); renderLooks(); } }, portrait(i, 32, drawBomb), name)));
+function pickHero(i) {
+  prefs.hero = i;
+  save();
+  renderLooks();
 }
+
+let inHand = -1; // the hero on the big card
 function renderLooks() {
-  renderPicker('#heroes', cat.heroes, 'hero', drawPortrait);
-  renderPicker('#skins', cat.skins, 'skin', drawBomb);
+  mark('#heroes', prefs.hero);
+  mark('#skins', prefs.skin);
+  const hero = prefs.hero;
+  const card = tcard('div', cat.heroColors[hero], heroArtOf(hero), cat.heroes[hero], el('small', { textContent: cat.heroLines[hero] }));
+  const bomb = portrait(prefs.skin, 76, drawBomb);
+  bomb.classList.add('bomb');
+  card.append(bomb);
+  const lay = () => $('#my-card').replaceChildren(card);
+  const old = $('#my-card').firstChild;
+  // another hero: the card turns over
+  if (inHand >= 0 && inHand !== hero && old && !$('#menu').hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    old.animate([{ transform: 'rotateY(0)' }, { transform: 'rotateY(90deg)' }], { duration: 110, easing: 'ease-in' }).finished.then(() => {
+      if (inHand !== hero) return;
+      lay();
+      card.animate([{ transform: 'rotateY(-90deg)' }, { transform: 'rotateY(0)' }], { duration: 170, easing: 'ease-out' });
+    }, () => {});
+  } else lay();
+  inHand = hero;
 }
 renderLooks();
+$('#my-card').onpointermove = (e) => {
+  if (e.pointerType !== 'mouse') return;
+  const r = e.currentTarget.getBoundingClientRect();
+  const [x, y] = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+  const set = (k, v) => e.currentTarget.style.setProperty(k, v);
+  set('--ry', `${(x - 0.5) * 18}deg`);
+  set('--rx', `${(0.5 - y) * 14}deg`);
+  set('--mx', `${x * 100}%`);
+  set('--shine', 1);
+};
+$('#my-card').onpointerleave = (e) => { for (const k of ['--rx', '--ry', '--shine']) e.currentTarget.style.removeProperty(k); };
 
 const readName = () => { prefs.name = $('#name').value.trim(); save(); return prefs.name; };
 
 $('#play-offline').onclick = () => {
-  const bots = +$('#bots').value;
-  const map = +$('#off-map').value;
-  prefs.mode = $('#off-mode').value;
-  if (prefs.mode === 'boss') {
-    prefs.bossBots = bots;
-    prefs.bossMap = cat.maps[map];
-    prefs.straight = $('#straight').checked;
-  } else {
-    prefs.bots = bots;
-    prefs.map = cat.maps[map];
-  }
-  save();
-  const straight = prefs.mode === 'boss' && $('#straight').checked;
-  app.start_offline(readName(), prefs.hero, prefs.skin, bots, map, prefs.mode === 'teams', straight);
+  app.start_offline(readName(), prefs.hero, prefs.skin, pickedBots(), pickedMap(), prefs.mode === 'teams', vsBoss() && !!prefs.straight);
   show(null);
   $('#game').focus();
 };

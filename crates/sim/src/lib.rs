@@ -445,6 +445,19 @@ fn layered(mut ground: Vec<Tile>, under: Option<Vec<Tile>>, upper: Option<Vec<Ti
     ground
 }
 
+/// Map `map` with nobody on it, but its boss in its lair: what a picture of the
+/// map shows.
+pub fn scene(map: u8, seed: u64) -> State {
+    let mut st = new_game(map, seed, &[]);
+    st.phase = Phase::Playing;
+    st.monsters.clear();
+    if let Some(w) = st.waves {
+        monsters::spawn(&mut st, Kind::Boss, w.lair.0 as i32, w.lair.1 as i32);
+        st.monsters[0].act = Act::Roam;
+    }
+    st
+}
+
 pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
     let def = maps::get(map);
     let mut rng = splitmix(seed);

@@ -449,10 +449,20 @@ fn feet(gx: f64, gy: f64) -> (f64, f64) {
     (x, y + FEET)
 }
 
-pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: &View, fx: &Fx, zoom: f64) {
+pub fn draw(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, v: &View, fx: &Fx, zoom: f64) {
+    draw_world(ctx, layers, v, fx, zoom);
+    draw_over(ctx, v, fx);
+}
+
+/// The board and what is on it alone, without the HUD: a picture of a map.
+pub fn draw_scene(ctx: &CanvasRenderingContext2d, v: &View, zoom: f64) {
+    draw_world(ctx, None, v, &Fx::default(), zoom);
+}
+
+/// The layers of the world, from the ground up, and what flies over them.
+fn draw_world(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: &View, fx: &Fx, zoom: f64) {
     let st = v.st;
     let kind = theme_kind(st.theme);
-    let teams = is_team_game(st);
     // the ground's cells: the other layers are drawn on their own
     let ground = &st.tiles[..CELLS];
     let deck = Deck::of(v);
@@ -488,7 +498,13 @@ pub fn draw(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v: 
     }
     draw_sky(ctx, v);
     draw_under(ctx, layers, v, fx, zoom);
-    // the HUD goes over bubbles and ghosts that rise past the top row
+}
+
+/// What is told about the round over the world: the HUD goes over bubbles and
+/// ghosts that rise past the top row.
+fn draw_over(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx) {
+    let st = v.st;
+    let teams = is_team_game(st);
     draw_hud(ctx, v, teams);
     draw_boss_status(ctx, v);
     if let Some(r) = st.raid.filter(|r| r.t < RAID_WARN) {
