@@ -149,11 +149,12 @@ pub(super) fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: 
             inked(ctx, "#3aa0e8", 0.9);
         }
         Item::Burrow => {
-            // a spade in a heap of earth
-            line(ctx, (x, y - s * 0.9), (x, y), 2.6, INK);
-            line(ctx, (x - s * 0.35, y - s * 0.9), (x + s * 0.35, y - s * 0.9), 2.6, INK);
-            rrect(ctx, x - s * 0.35, y - s * 0.2, s * 0.7, s * 0.8, s * 0.2);
-            inked(ctx, "#d8e6f5", 1.2);
+            // a shark's fin out of a heap of earth
+            ctx.begin_path();
+            ctx.move_to(x - s * 0.6, y + s * 0.5);
+            ctx.quadratic_curve_to(x - s * 0.4, y - s * 0.6, x + s * 0.4, y - s * 0.95);
+            ctx.quadratic_curve_to(x + s * 0.1, y - s * 0.2, x + s * 0.55, y + s * 0.5);
+            inked(ctx, "#2f8df5", 1.2);
             poly(ctx, &[(x - s * 0.95, y + s * 0.8), (x - s * 0.4, y + s * 0.25), (x + s * 0.4, y + s * 0.25), (x + s * 0.95, y + s * 0.8)]);
             inked(ctx, "#9a6a3e", 1.2);
         }

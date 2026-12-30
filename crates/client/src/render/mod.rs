@@ -438,8 +438,10 @@ enum Obj {
     Bomb(usize),
     Death(usize),
     Player(usize),
-    /// The earth over a hero digging under the ground.
-    Buried(usize),
+    /// The earth over a hero digging under the ground, and the fin that stands
+    /// out of it.
+    Earth(usize),
+    Fin(usize),
     Monster(usize),
 }
 
@@ -623,8 +625,8 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
         } else if level != Level::Upper && buried(p) {
             let (gx, gy) = player_grid(v, i);
             let lies = earth_order((gx, gy), tiles, boards.map(|d| &d.open[..]));
-            // the hero still stands while it sinks in
-            objs.push((if fx.dive(i, true, v.time).is_some() { lies.max(gy) } else { lies }, 1, Obj::Buried(i)));
+            objs.push((lies, 1, Obj::Earth(i)));
+            objs.push((lies.max(gy), 5, Obj::Fin(i)));
         }
     }
     for (k, m) in st.monsters.iter().enumerate() {
@@ -690,10 +692,17 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
             }
             Obj::Death(k) => draw_death(ctx, &fx.deaths[k], v.time),
             Obj::Player(i) => match fx.dive(i, false, v.time) {
-                Some(k) => draw_through(ctx, v, fx, i, k),
+                Some(k) => {
+                    draw_earth(ctx, v, i, grown(1.0 - k));
+                    draw_sinking(ctx, v, fx, i, 1.0 - k);
+                }
                 None => draw_player(ctx, v, fx, i),
             },
-            Obj::Buried(i) => draw_buried(ctx, v, fx, i),
+            Obj::Earth(i) => draw_earth(ctx, v, i, fx.dive(i, true, v.time).map_or(1.0, grown)),
+            Obj::Fin(i) => match fx.dive(i, true, v.time) {
+                Some(k) => draw_sinking(ctx, v, fx, i, k),
+                None => draw_fin(ctx, v, i),
+            },
             Obj::Monster(k) => {
                 let m = &st.monsters[k];
                 let (x, y) = monster_feet(m);
