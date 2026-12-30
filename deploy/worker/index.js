@@ -1,7 +1,12 @@
 // The game's public address. The game itself, the WebSocket, goes to the server on
-// the desktop through its tunnel. The page's files come from Cloudflare: the tunnel
-// is far too slow for megabytes of pictures (0.1 to 0.4 MB/s), so each file crosses
-// it once and is kept in KV under the hash of what is in it.
+// the desktop through its tunnel. The page's files come from Cloudflare: each crosses
+// the tunnel once and is kept in KV under the hash of what is in it.
+//
+// The way from a player to *.workers.dev can be very slow (0.1 to 0.7 MB/s measured
+// where *.pages.dev gave 4 to 7), so the big files, pictures, music and font, lie on
+// Cloudflare Pages too (art.sh), and players are sent there. What Pages does not have,
+// or a player could not get there (?here), comes from KV. The secret ART is the address
+// of the Pages project; without it nobody is sent anywhere.
 //
 // The release says which files it has, and their hashes, in files.json (made in
 // .github/workflows/deploy.yml). What is not in there goes to the desktop.
@@ -9,7 +14,11 @@
 const LIST_MS = 3000; // how long a list of files is used before it is asked for again
 const KEEP_S = 60 * 86400; // files of releases long gone leave KV by themselves
 
+const ART_MS = 60_000; // the same for what Pages has
+const BIG = /^\/assets\/.+(\.(?:webp|mp3|ttf))$/;
+
 let list = { at: 0, files: null };
+let art = { at: 0, names: null };
 // what this instance has put in KV: a miss goes on being a miss there for a minute
 const put = new Set();
 
@@ -24,6 +33,15 @@ function files(env) {
     asked.catch(() => { if (list.files === asked) list.at = 0; });
   }
   return list.files;
+}
+
+/** What lies on Pages, by name: hash and ending. Nothing while it does not answer. */
+function onPages(env) {
+  if (Date.now() - art.at > ART_MS) {
+    const asked = fetch(`${env.ART}/list.json`, { signal: AbortSignal.timeout(2000) }).then((r) => (r.ok ? r.json() : []));
+    art = { at: Date.now(), names: asked.then((names) => new Set(names)).catch((e) => (console.error(String(e)), new Set())) };
+  }
+  return art.names;
 }
 
 async function sha256(bytes) {
@@ -44,6 +62,10 @@ async function file(request, env, ctx, path, hash) {
   // The browser asks each time whether its copy is still good, and is told so from here
   const headers = { etag: `"${hash}"`, 'cache-control': 'no-cache' };
   if ((request.headers.get('if-none-match') ?? '').includes(hash)) return new Response(null, { status: 304, headers });
+  const [, ending] = BIG.exec(path) ?? [];
+  if (env.ART && ending && !new URL(request.url).searchParams.has('here') && (await onPages(env)).has(hash + ending)) {
+    return new Response(null, { status: 302, headers: { location: `${env.ART}/${hash}${ending}`, 'cache-control': 'no-cache', 'x-from': 'pages' } });
+  }
   // KV failing, or its daily limit reached, only makes it slow again
   const kept = await env.FILES.getWithMetadata(hash, { type: 'stream' }).catch((e) => console.error(String(e)));
   if (kept?.value) return new Response(kept.value, { headers: { ...headers, 'content-type': kept.metadata?.type ?? 'application/octet-stream', 'x-from': 'kv' } });

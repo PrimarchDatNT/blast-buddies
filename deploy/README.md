@@ -11,7 +11,7 @@ git switch datnt_store && git merge main && git push
 
 Người đang chơi bị ngắt lúc server khởi động lại, nên đừng deploy giữa ván.
 
-Đường đi của người chơi: `*.workers.dev` → Worker `play` (`worker/`) → Workers VPC → Cloudflare Tunnel `blast-buddies` → `127.0.0.1:18200` trên desktop. Không mở cổng nào trên router. File của trang (ảnh, wasm, nhạc) thì Worker giữ bản sao trên Cloudflare (KV, khoá là mã băm nội dung) nên chỉ đi qua tunnel một lần: tunnel chỉ được 0,1–0,4 MB/s, cả trang gần 9 MB. Danh sách file và mã băm là `files.json`, CI tạo lúc đóng gói; bản cũ không có danh sách thì mọi thứ đi thẳng tới desktop. Header `x-from` cho biết file đến từ `kv` hay `desktop`. UDP (WebRTC) không đi qua tunnel được, nên ván online chạy bằng WebSocket.
+Đường đi của người chơi: `*.workers.dev` → Worker `play` (`worker/`) → Workers VPC → Cloudflare Tunnel `blast-buddies` → `127.0.0.1:18200` trên desktop. Không mở cổng nào trên router. File của trang (ảnh, wasm, nhạc) thì Worker giữ bản sao trên Cloudflare (KV, khoá là mã băm nội dung) nên chỉ đi qua tunnel một lần. Đường từ người chơi tới `*.workers.dev` có thể rất chậm (đo được 0,1–0,7 MB/s ở nơi `*.pages.dev` được 4–7), nên ảnh, nhạc và font còn nằm trên Cloudflare Pages (`worker/art.sh`), Worker chuyển hướng người chơi sang đó; file Pages chưa có, hoặc trình duyệt không tải được ở đó (`?here`), thì lấy từ KV. Danh sách file và mã băm là `files.json`, CI tạo lúc đóng gói; bản cũ không có danh sách thì mọi thứ đi thẳng tới desktop. Header `x-from` cho biết file đến từ `kv` hay `desktop`. UDP (WebRTC) không đi qua tunnel được, nên ván online chạy bằng WebSocket.
 
 ## Trên desktop
 
@@ -34,6 +34,7 @@ journalctl --user -u blast-buddies -f
 - Push rồi mà bản mới không lên, job `deploy` cứ `queued`: runner đang offline. Xem `gh api repos/PrimarchDatNT/blast-buddies/actions/runners`, rồi trên desktop `journalctl --user -u blast-buddies-runner -n 30`. Runner lên lại là tự cài bản đang chờ (GitHub giữ 24 giờ).
 - Sửa gì trong `desktop/` thì chép thư mục đó sang desktop rồi chạy lại `install.sh`. CI cố ý không làm việc này.
 - Sửa `worker/` thì chạy `npx wrangler@4 deploy` trong thư mục đó.
+- Đổi ảnh, nhạc, font thì chạy `deploy/worker/art.sh TÊN_PROJECT_PAGES` trước khi deploy. Quên thì file mới vẫn chạy, chỉ tải chậm. Địa chỉ của project Pages là secret `ART` của Worker (`npx wrangler@4 secret put ART`, dạng `https://….pages.dev`, không có `/` ở cuối). Project tạo một lần, trong một thư mục trống: `npx wrangler@4 pages project create TÊN --production-branch main --force`; thiếu `--force` mà lệnh do agent chạy thì wrangler tạo một Worker ở `*.workers.dev`, đúng chỗ chậm.
 
 ## Vì sao khoá chặt
 
