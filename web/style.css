@@ -52,7 +52,8 @@ button.ghost:active { transform: none; }
   position: fixed; inset: 0 0 46px; padding: 0; background: none; border: 0; box-shadow: none; border-radius: 0; font-size: max(11px, 14 * var(--u));
   display: grid; grid-template: auto auto / calc(290 * var(--u)) calc(1056 * var(--u)); gap: calc(16 * var(--u)) calc(30 * var(--u));
   justify-content: center; align-content: center; }
-#menu::before { content: ""; position: fixed; inset: 0; z-index: -1;
+#menu::before { content: ""; position: fixed; inset: 0; z-index: -1; }
+#menu::before, .backdrop.table {
   background: linear-gradient(rgba(255, 255, 255, .1) 1px, transparent 1px) 50% 0 / 48px 48px, linear-gradient(90deg, rgba(255, 255, 255, .1) 1px, transparent 1px) 50% 0 / 48px 48px,
               radial-gradient(60% 75% at 0% 0%, #4a1c5e, transparent), radial-gradient(55% 75% at 100% 0%, #123f5c, transparent), radial-gradient(60% 75% at 100% 100%, #0f4a48, transparent),
               radial-gradient(60% 75% at 0% 100%, #2b2170, transparent), #14121f; }

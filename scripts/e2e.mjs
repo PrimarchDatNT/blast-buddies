@@ -19,7 +19,7 @@ const check = (ok, msg) => {
 };
 
 /// The menu's controls: the kind of game (0 each for themselves, 1 two teams,
-/// 2 boss), the map by its place in the deck, how many bots.
+/// 2 boss, 3 alone), the map by its place in the deck, how many bots.
 const pickMode = (page, i) => page.click(`#off-mode button:nth-child(${i + 1})`);
 const pickMap = (page, i) => page.click(`#maps button:nth-child(${i + 1})`);
 async function pickBots(page, n) {
@@ -328,6 +328,29 @@ const newPage = async (init = cuttable) => {
   await page.reload();
   await page.waitForFunction(() => window.blastBuddies);
   check((await picked()) === bossMap, `menu: ${bossMap} is still picked after a reload`);
+  await page.context().close();
+}
+
+// ---- alone on the practice ground ----
+{
+  const page = await newPage();
+  await pickMode(page, 3);
+  check((await page.locator('#maps button').count()) === 1 && !(await page.isVisible('#bots-row')), 'menu: the practice ground is one map, without bots');
+  check(await page.$$eval('#room-map option', (all) => all.length > 20 && all.every((o) => o.textContent !== 'Sân Tập')), 'menu: it is not among the maps of a room');
+  await page.click('#play-offline');
+  await waitPlaying(page);
+  let s = await state(page);
+  check(s.players.length === 1 && !s.boss && s.monsters === 0 && s.crates > 40, `practice: alone with ${s.crates} crates`);
+  await hold(page, 'ArrowDown', 200);
+  await page.evaluate(() => window.blastBuddies.app.give(13));
+  await sleep(150);
+  const had = (await state(page)).players[0].digs;
+  await shot(page, '2c-practice');
+  await page.keyboard.press('Enter');
+  await sleep(100);
+  s = await state(page);
+  check(had === 1 && s.phase.startsWith('Countdown') && s.players[0].digs === 0, `practice: Enter starts it over with nothing in hand (${had} dig, then ${s.players[0].digs})`);
+  await page.keyboard.press('Escape');
   await page.context().close();
 }
 

@@ -1527,7 +1527,7 @@ fn bots_step_out_of_lightning_and_jets() {
 /// and crates, and the same boss.
 #[test]
 fn brush_maps_play_like_their_themes_maps() {
-    let brushed: Vec<_> = maps::MAPS.iter().filter(|m| m.theme >= maps::BRUSH).collect();
+    let brushed: Vec<_> = maps::MAPS.iter().filter(|m| (maps::BRUSH..maps::PLAIN).contains(&m.theme)).collect();
     assert!(!brushed.is_empty());
     for m in brushed {
         let base = maps::base(m.theme);
@@ -1552,6 +1552,97 @@ fn each_mode_has_its_rules() {
     assert_eq!((boss.lives(), boss.round_ticks()), (BOSS_LIVES, BOSS_ROUND_TICKS));
     assert_eq!(boss.item_odds(), &BOSS_ODDS[..]);
     assert!(boss.raids() && boss.airdrops());
+    assert!(!battle.solo() && !boss.solo());
+    let sandbox = Mode::Sandbox.rules();
+    assert!(sandbox.solo() && !sandbox.co_op() && !sandbox.raids() && !sandbox.airdrops());
+}
+
+/// One hero on the sandbox map, the round under way.
+fn sandbox() -> State {
+    let mut st = new_game(maps::first(Mode::Sandbox), 5, &[PlayerSpec { team: 0, hero: 0, skin: 0 }]);
+    st.phase = Phase::Playing;
+    st
+}
+
+fn stand(st: &mut State, (x, y): (i32, i32)) {
+    (st.players[0].x, st.players[0].y) = (center(x), center(y));
+}
+
+/// The cells `item` lies on.
+fn lying(st: &State, item: Item) -> Vec<(i32, i32)> {
+    (0..CELLS).filter(|&c| st.items[c] == Some(item)).map(|c| (c as i32 % W, c as i32 / W)).collect()
+}
+
+/// Every kind of power-up lies on the shelf from the start, once, and stepping
+/// off and on again takes one more each time.
+#[test]
+fn the_sandbox_shelf_has_every_item_and_fills_up_again() {
+    let mut st = sandbox();
+    for (item, _) in BATTLE_ODDS {
+        assert_eq!(lying(&st, item).len(), 1, "{item:?}");
+    }
+    let at = lying(&st, Item::BombUp)[0];
+    let home = st.player_tile(0);
+    assert!((0..H).all(|y| st.items[idx(home.0, y)].is_none()), "nothing to step on by chance above or below the start");
+    for bombs in 2..=MAX_BOMBS {
+        stand(&mut st, at);
+        hold(&mut st, 0, IDLE, 30);
+        assert_eq!(st.players[0].bombs, bombs, "one for each time it steps on");
+        stand(&mut st, home);
+        hold(&mut st, 0, IDLE, 2);
+    }
+    for (item, _) in BATTLE_ODDS {
+        assert_eq!(lying(&st, item).len(), 1, "{item:?} is back");
+    }
+}
+
+/// Fire clears the shelf as it does any floor, and it fills up once it is out.
+#[test]
+fn the_sandbox_shelf_burns_and_comes_back() {
+    let mut st = sandbox();
+    let at = lying(&st, Item::Kick)[0];
+    st.flames[idx(at.0, at.1)] = 10;
+    st.items[idx(at.0, at.1)] = None;
+    hold(&mut st, 0, IDLE, 5);
+    assert_eq!(lying(&st, Item::Kick), [], "not into the fire");
+    hold(&mut st, 0, IDLE, 6);
+    assert_eq!(lying(&st, Item::Kick), [at]);
+}
+
+/// Broken crates come back, but never next to the hero, and nothing piles up
+/// where they stand.
+#[test]
+fn sandbox_crates_come_back_away_from_the_hero() {
+    let mut st = sandbox();
+    let crates: Vec<usize> = (0..CELLS).filter(|&c| st.tiles[c] == Tile::Crate).collect();
+    assert!(crates.len() >= 40);
+    for &c in &crates {
+        st.tiles[c] = Tile::Floor;
+        st.items[c] = Some(Item::Needle);
+    }
+    stand(&mut st, (0, 2));
+    hold(&mut st, 0, IDLE, RESTOCK);
+    let (near, far): (Vec<usize>, Vec<usize>) = crates.iter().partition(|&&c| c as i32 % W <= 2 && c as i32 / W <= 4);
+    assert!(near.len() == 6 && near.iter().all(|&c| st.tiles[c] == Tile::Floor), "none within two cells of the hero");
+    assert!(far.iter().all(|&c| st.tiles[c] == Tile::Crate && st.items[c].is_none()), "all the others");
+}
+
+/// Nothing ends a round there: not the clock, not being caught again and again,
+/// and nothing comes from the sky.
+#[test]
+fn a_sandbox_round_never_ends() {
+    let mut st = sandbox();
+    let mut caught = 0;
+    for _ in 0..2 * ROUND_TICKS {
+        if st.players[0].alive && st.players[0].trapped == 0 && st.players[0].invuln == 0 {
+            st.players[0].hit();
+            caught += 1;
+        }
+        step(&mut st, &[IDLE]);
+        assert!(st.phase == Phase::Playing && st.raid.is_none() && st.airdrop.is_none() && st.monsters.is_empty());
+        assert!(st.time_left >= ROUND_TICKS / 2, "the clock stands");
+    }
+    assert!(caught > 20, "caught {caught} times, back each time");
 }
 
 /// A boss round is lost, with no winner, once nobody is left to play.

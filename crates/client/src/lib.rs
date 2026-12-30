@@ -183,6 +183,7 @@ impl App {
         let maps: Vec<&str> = maps::MAPS.iter().map(|m| m.name).collect();
         let slugs: Vec<&str> = maps::MAPS.iter().map(|m| m.slug).collect();
         let boss: Vec<bool> = maps::MAPS.iter().map(|m| m.mode.rules().co_op()).collect();
+        let solo: Vec<bool> = maps::MAPS.iter().map(|m| m.mode.rules().solo()).collect();
         serde_json::json!({
             "heroes": HEROES,
             "skins": BOMB_SKINS,
@@ -195,6 +196,7 @@ impl App {
             "themes": maps::THEMES[..maps::BRUSH as usize],
             "maps": maps,
             "bossMaps": boss,
+            "soloMaps": solo,
             "mapSlugs": slugs,
             "teams": style::TEAM_NAMES,
             "teamColors": style::TEAM_COLORS,
@@ -237,8 +239,9 @@ impl App {
                 self.keys.dig = down;
             }
             "Enter" if down => {
+                // a round that never ends starts over when asked
                 if let Mode::Offline(o) = &self.mode
-                    && matches!(o.st.phase, Phase::Over { .. })
+                    && (matches!(o.st.phase, Phase::Over { .. }) || o.st.mode.rules().solo())
                 {
                     let s = o.setup.clone();
                     self.start_offline(&s.name, s.hero, s.skin, s.bots, s.map, s.teams, s.straight);
@@ -274,12 +277,17 @@ impl App {
     }
 
     /// Starts a round against bots. On a boss map the bots are teammates
-    /// and there may be none; with `straight` there is no first wave, and the
-    /// boss lands as the round starts (to try out the bosses).
+    /// and there may be none, and on a sandbox map there never are any; with
+    /// `straight` there is no first wave, and the boss lands as the round
+    /// starts (to try out the bosses).
     #[allow(clippy::too_many_arguments)]
     pub fn start_offline(&mut self, name: &str, hero: u8, skin: u8, bots: u8, map: u8, teams: bool, straight: bool) {
-        let boss = maps::get(map).mode.rules().co_op();
-        let bots = if boss { bots.min(7) } else { bots.clamp(1, 7) } as usize;
+        let rules = maps::get(map).mode.rules();
+        let bots = match () {
+            _ if rules.solo() => 0,
+            _ if rules.co_op() => bots.min(7),
+            _ => bots.clamp(1, 7),
+        } as usize;
         let seed = random_seed();
         let mut rng = bb_sim::splitmix(seed);
         let team_of = |i: usize| if teams { (i % 2) as u8 } else { i as u8 };
@@ -323,7 +331,7 @@ impl App {
             Mode::Online(n) if n.done => return None,
             Mode::Online(n) => &n.st,
         };
-        (!matches!(st.phase, Phase::Over { .. })).then_some(maps::base(st.theme))
+        (!matches!(st.phase, Phase::Over { .. })).then_some(sounds::tune(st.theme))
     }
 
     pub fn in_game(&self) -> bool {

@@ -6,7 +6,8 @@
 //! Legend: `#` wall, `X` crate, `.` crate or floor (random), ` ` floor,
 //! `1`–`8` spawn points (floor). Boss maps also have `m`, where the first
 //! monsters start, and `B`, the top-left cell of the 2×2 spot where the
-//! boss lands (both floor).
+//! boss lands (both floor). Sandbox maps have `i`, the shelf of power-ups
+//! (floor too).
 
 use crate::{CELLS, H, Mode, Tile, idx, rand_next};
 
@@ -30,10 +31,12 @@ pub const CHRISTMAS: u8 = 7;
 /// its maps were made with: the theme plus BRUSH, once painted with a brush.
 /// Christmas Eve has only a toy set.
 pub const BRUSH: u8 = 8;
+/// The practice ground's: a flat checkerboard and plain crates, with no set at all.
+pub const PLAIN: u8 = 15;
 
 /// The theme whose rules a map plays by: `theme`, or the one its toy set is of.
 pub fn base(theme: u8) -> u8 {
-    if theme >= BRUSH { theme - BRUSH } else { theme }
+    if (BRUSH..PLAIN).contains(&theme) { theme - BRUSH } else { theme }
 }
 
 /// Spawn point used by the n-th player: opposite corners first.

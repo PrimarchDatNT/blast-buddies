@@ -294,6 +294,11 @@ fn play(map: u8, scenario: usize, out: &mut String) -> State {
     st
 }
 
+/// The maps with rounds to play: a sandbox's never ends.
+fn played() -> impl Iterator<Item = u8> {
+    (0..maps::MAPS.len() as u8).filter(|&m| maps::get(m).mode != Mode::Sandbox)
+}
+
 fn golden_file() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/replays.txt")
 }
@@ -302,7 +307,7 @@ fn golden_file() -> PathBuf {
 #[cfg_attr(debug_assertions, ignore = "slow in debug: cargo test -p bb-sim --release --test golden")]
 fn replays_match_the_golden_file() {
     let mut now = String::new();
-    for map in 0..maps::MAPS.len() as u8 {
+    for map in played() {
         for scenario in 0..SCENARIOS.len() {
             play(map, scenario, &mut now);
         }
@@ -334,7 +339,7 @@ fn fingerprint_sees_a_change() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug: cargo test -p bb-sim --release --test golden")]
 fn golden_rounds_play_to_the_end() {
-    for map in 0..maps::MAPS.len() as u8 {
+    for map in played() {
         for (scenario, name) in SCENARIOS.iter().enumerate() {
             let mut lines = String::new();
             let st = play(map, scenario, &mut lines);

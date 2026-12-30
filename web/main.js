@@ -76,8 +76,9 @@ const el = (tag, props = {}, ...kids) => {
 
 // maps as [name, index], split by mode
 const allMaps = cat.maps.map((name, i) => [name, i]);
-const battleMaps = allMaps.filter(([, i]) => !cat.bossMaps[i]);
+const battleMaps = allMaps.filter(([, i]) => !cat.bossMaps[i] && !cat.soloMaps[i]);
 const bossMaps = allMaps.filter(([, i]) => cat.bossMaps[i]);
+const soloMaps = allMaps.filter(([, i]) => cat.soloMaps[i]);
 
 // maps are saved by name: their numbers change when one is added
 const saved = JSON.parse(localStorage.getItem('blast-buddies') || '{}');
@@ -104,6 +105,12 @@ function backdrop() {
   if (url === wanted) return;
   wanted = url;
   if (url === shown) return;
+  if (cat.soloMaps[map]) {
+    // it has no picture: the board lies on the menu's table
+    shown = url;
+    layBackdrop('');
+    return;
+  }
   const img = new Image();
   img.src = url;
   img.decode().then(() => {
@@ -130,7 +137,8 @@ function fade(layer, [from, to]) {
  *  in, so the paper never shows through, and go once it has. */
 function layBackdrop(url) {
   const layer = el('div', { className: 'backdrop' });
-  layer.style.backgroundImage = `url("${url}")`;
+  if (url) layer.style.backgroundImage = `url("${url}")`;
+  else layer.classList.add('table');
   $('#stage').before(layer);
   fade(layer, [0, 1]).then(() => {
     while (layer.previousElementSibling?.matches('.backdrop')) layer.previousElementSibling.remove();
@@ -210,24 +218,28 @@ const options = (select, labels, value) => {
   select.replaceChildren(...labels.map((l, i) => el('option', { value: i, textContent: l })));
   select.value = value;
 };
-const MODES = [['ffa', 'Mỗi người một phe'], ['teams', '2 đội'], ['boss', 'Đánh boss']];
+const MODES = [['ffa', 'Mỗi người một phe'], ['teams', '2 đội'], ['boss', 'Đánh boss'], ['solo', 'Sân tập']];
 const vsBoss = () => prefs.mode === 'boss';
-const deckMaps = () => (vsBoss() ? bossMaps : battleMaps);
+// alone, with every power-up at hand and nobody to beat
+const solo = () => prefs.mode === 'solo';
+const deckMaps = () => (solo() ? soloMaps : vsBoss() ? bossMaps : battleMaps);
+/** Where the map picked for the chosen kind of game is kept. */
+const mapPref = () => (solo() ? 'soloMap' : vsBoss() ? 'bossMap' : 'map');
 /** The map picked for the chosen kind of game. */
 function pickedMap() {
-  const name = vsBoss() ? prefs.bossMap : prefs.map;
-  return (deckMaps().find(([n]) => n === name) ?? deckMaps()[0])[1];
+  return (deckMaps().find(([n]) => n === prefs[mapPref()]) ?? deckMaps()[0])[1];
 }
 /** Bots to play with, within what the kind of game takes. */
-const pickedBots = () => Math.min(Math.max(vsBoss() ? prefs.bossBots : prefs.bots, vsBoss() ? 0 : 1), 7);
+const pickedBots = () => solo() ? 0 : Math.min(Math.max(vsBoss() ? prefs.bossBots : prefs.bots, vsBoss() ? 0 : 1), 7);
 
 function refreshBots() {
   const n = pickedBots();
+  $('#bots-row').hidden = solo();
   $('#bots-label').textContent = vsBoss() ? 'Bot đồng đội' : 'Số bot';
   $('#bots').textContent = n;
   $('#bots-less').disabled = n === (vsBoss() ? 0 : 1);
   $('#bots-more').disabled = n === 7;
-  $('#play-offline').textContent = n === 0 ? 'Chơi một mình' : vsBoss() ? 'Đánh boss' : 'Chơi với bot';
+  $('#play-offline').textContent = solo() ? 'Vào sân tập' : n === 0 ? 'Chơi một mình' : vsBoss() ? 'Đánh boss' : 'Chơi với bot';
 }
 const moreBots = (by) => () => { prefs[vsBoss() ? 'bossBots' : 'bots'] = pickedBots() + by; save(); refreshBots(); };
 $('#bots-less').onclick = moreBots(-1);
@@ -244,7 +256,8 @@ const mark = (box, i) => [...$(box).children].forEach((b, k) => { b.classList.to
 
 // ---- maps ----
 // The pictures on the map cards are drawn by the game, one a frame so that the
-// menu stays smooth, and kept: the middle of the board, or the boss in its lair.
+// menu stays smooth, and kept: the middle of the board, or the boss in its lair,
+// or all of the board on the one big card of the practice ground.
 const pictures = new Map();
 const scratch = document.createElement('canvas');
 let drawing = 0;
@@ -256,7 +269,7 @@ function drawMaps() {
     const boss = !!cat.bossMaps[next.dataset.map];
     const [bx, by, bw, bh, fx, fy] = mapPicture(scratch, +next.dataset.map, 1);
     // seven rows of the board, as wide as the card is; a boss stands low in them
-    const h = (bh * 7) / 15;
+    const h = cat.soloMaps[next.dataset.map] ? bh : (bh * 7) / 15;
     const w = (h * next.width) / next.height;
     const x = Math.min(Math.max(fx - w / 2, bx), bx + bw - w);
     const y = Math.min(Math.max(fy - h * (boss ? 0.62 : 0.5), by), by + bh - h);
@@ -267,7 +280,7 @@ function drawMaps() {
 }
 function mapArt(map) {
   if (!pictures.has(map)) {
-    const [width, height] = cat.bossMaps[map] ? [260, 416] : [368, 240];
+    const [width, height] = cat.bossMaps[map] ? [260, 416] : cat.soloMaps[map] ? [736, 480] : [368, 240];
     const c = el('canvas', { width, height });
     c.dataset.map = map;
     pictures.set(map, c);
@@ -284,7 +297,7 @@ function dealMaps() {
     if (set) c.append(el('span', { className: 'set', textContent: set }));
     c.title = full;
     c.onclick = () => {
-      prefs[vsBoss() ? 'bossMap' : 'map'] = full;
+      prefs[mapPref()] = full;
       save();
       mark('#maps', maps.findIndex(([, m]) => m === map));
       backdrop();
@@ -292,8 +305,8 @@ function dealMaps() {
     return c;
   }));
   $('#maps').classList.toggle('bosses', vsBoss());
-  // battle maps lie in two rows, bosses stand in one
-  $('#maps').style.setProperty('--cols', vsBoss() ? maps.length : Math.ceil(maps.length / 2));
+  // battle maps lie in two rows, bosses stand in one; one map to practise on is as high as either
+  $('#maps').style.setProperty('--cols', solo() ? 3 : vsBoss() ? maps.length : Math.ceil(maps.length / 2));
   $('#maps').style.setProperty('--art', vsBoss() ? '5 / 8' : '23 / 15');
   mark('#maps', maps.findIndex(([, m]) => m === pickedMap()));
   drawMaps();

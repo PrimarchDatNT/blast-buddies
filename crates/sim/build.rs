@@ -8,8 +8,8 @@ use std::{env, fs};
 const W: usize = 23;
 const H: usize = 15;
 /// In the order of `THEMES` in the client's render.rs, then the toy sets
-/// of the first seven (`TOY_THEMES`), from `maps::BRUSH` on.
-const THEMES: [&str; 15] = [
+/// of the first seven (`TOY_THEMES`), from `maps::BRUSH` on, then `maps::PLAIN`.
+const THEMES: [&str; 16] = [
     "meadow",
     "frost",
     "workshop",
@@ -25,6 +25,7 @@ const THEMES: [&str; 15] = [
     "jungle-brush",
     "lake-brush",
     "desert-brush",
+    "plain",
 ];
 
 fn main() {
@@ -41,8 +42,8 @@ fn main() {
             Err(e) => println!("cargo::error=maps/{}: {e}", f.file_name().unwrap().display()),
         }
     }
-    if !["Battle", "Boss"].iter().all(|m| defs.contains(&format!("Mode::{m}"))) {
-        println!("cargo::error=maps/ needs a battle map and a boss map");
+    if !["Battle", "Boss", "Sandbox"].iter().all(|m| defs.contains(&format!("Mode::{m}"))) {
+        println!("cargo::error=maps/ needs a battle map, a boss map and a sandbox map");
     }
     let code = format!(
         "pub static MAPS: [MapDef; {}] = [\n{defs}];\n/// The names of the themes a map can have.\npub const THEMES: [&str; {}] = {THEMES:?};\n",
@@ -71,7 +72,7 @@ fn map_def(slug: &str, text: &str) -> Result<String, String> {
             if w != W {
                 return Err(at(format!("{w} cells, a row has {W}")));
             }
-            let cells = ["#X. 12345678mBHO", "#_OX", " =#X.H"][section];
+            let cells = ["#X. 12345678mBHOi", "#_OX", " =#X.H"][section];
             if let Some(c) = row.chars().find(|&c| !cells.contains(c)) {
                 return Err(at(format!("unknown cell {c:?}")));
             }
@@ -82,6 +83,7 @@ fn map_def(slug: &str, text: &str) -> Result<String, String> {
                 "name" => name = Some(value),
                 "mode" if value == "battle" => mode = Some("Battle"),
                 "mode" if value == "boss" => mode = Some("Boss"),
+                "mode" if value == "sandbox" => mode = Some("Sandbox"),
                 "theme" if THEMES.contains(&value) => theme = THEMES.iter().position(|&t| t == value),
                 "crates" if value.parse().is_ok_and(|c: u8| c <= 100) => crates = Some(value),
                 "layers" => {
@@ -94,7 +96,7 @@ fn map_def(slug: &str, text: &str) -> Result<String, String> {
                         };
                     }
                 }
-                "mode" => return Err(at("mode is battle or boss".into())),
+                "mode" => return Err(at("mode is battle, boss or sandbox".into())),
                 "theme" => return Err(at(format!("theme is one of {THEMES:?}"))),
                 "crates" => return Err(at("crates is a percentage, 0 to 100".into())),
                 _ => return Err(at(format!("unknown key {key:?}"))),
@@ -126,7 +128,7 @@ fn map_def(slug: &str, text: &str) -> Result<String, String> {
         if x < 0 || y < 0 { None } else { rows.get(y as usize).and_then(|r| r.chars().nth(x as usize)) }
     };
     // what is never a crate, and what is never open, on each layer
-    let ground_free = " 12345678mB";
+    let ground_free = " 12345678mBi";
     for (way, other, other_free, other_shut) in [('H', &upper, "=", " #"), ('O', &under, "_", "#")] {
         for y in 0..H as i32 {
             for x in 0..W as i32 {
@@ -162,8 +164,11 @@ fn map_def(slug: &str, text: &str) -> Result<String, String> {
         return Err(format!("spawn {d} appears {} times, not once", count(d)));
     }
     let (lairs, monsters) = (count('B'), count('m'));
-    if mode == "Battle" && lairs + monsters > 0 {
+    if mode != "Boss" && lairs + monsters > 0 {
         return Err("B and m are for boss maps only".into());
+    }
+    if (mode == "Sandbox") != (count('i') > 0) {
+        return Err("a sandbox map has a shelf of i cells, and no other has".into());
     }
     if mode == "Boss" && (lairs != 1 || monsters < 6) {
         return Err(format!("a boss map has one B and at least 6 m, not {lairs} and {monsters}"));

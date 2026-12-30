@@ -22,7 +22,7 @@ pub use airdrop::Airdrop;
 pub use burrow::{BURROW_TICKS, MAX_DIGS};
 pub use heroes::HEROES;
 pub use layers::{LAYERS, Layer, lidx};
-pub use modes::{Rules, Waves};
+pub use modes::{RESTOCK, Rules, Waves};
 pub use mounts::{Mount, MountKind, MountSpec};
 pub use monsters::{Act, Boss, Kind, Monster};
 pub use raid::Raid;
@@ -188,6 +188,8 @@ pub enum Mode {
     Battle,
     /// All players together against waves of monsters, then a boss.
     Boss,
+    /// One player alone with every power-up, to try things out.
+    Sandbox,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

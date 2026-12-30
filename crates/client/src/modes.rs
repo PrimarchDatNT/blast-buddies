@@ -15,6 +15,8 @@ pub fn copy(mode: Mode) -> &'static ModeCopy {
     match mode {
         Mode::Battle => &ModeCopy { intro: "Sẵn sàng!", win: "THẮNG RỒI!" },
         Mode::Boss => &ModeCopy { intro: "Cùng nhau dọn quái, rồi hạ boss!", win: "HẠ BOSS RỒI!" },
+        // its round is never won
+        Mode::Sandbox => &ModeCopy { intro: "Enter: làm lại từ đầu  ·  Esc: về menu", win: "" },
     }
 }
 

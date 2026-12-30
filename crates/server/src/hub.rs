@@ -361,7 +361,11 @@ impl Hub {
                 }
             }
             C2S::SetMap { map } if is_host => {
-                room.map = map % maps::MAPS.len() as u8;
+                let map = map % maps::MAPS.len() as u8;
+                // one to play alone is not for a room
+                if !maps::get(map).mode.rules().solo() {
+                    room.map = map;
+                }
             }
             C2S::AddBot if is_host => {
                 if room.slots.len() >= MAX_PLAYERS {
@@ -654,6 +658,16 @@ mod tests {
         assert_eq!(game.mode, Mode::Boss);
         assert!(!game.monsters.is_empty());
         assert!(a.drain().iter().any(|m| matches!(m, S2C::GameStart { .. })));
+    }
+
+    #[test]
+    fn a_room_never_plays_a_map_for_one() {
+        let mut hub = Hub::new(None, 1, None);
+        let a = connect(&mut hub, 1, "An", "");
+        say(&mut hub, &a, C2S::CreateRoom { name: String::new() });
+        say(&mut hub, &a, C2S::SetMap { map: maps::first(Mode::Boss) });
+        say(&mut hub, &a, C2S::SetMap { map: maps::first(Mode::Sandbox) });
+        assert_eq!(hub.room_of(1).unwrap().map, maps::first(Mode::Boss), "the choice before it stays");
     }
 
     /// Bots get heroes nobody in the room plays, and keep them when the

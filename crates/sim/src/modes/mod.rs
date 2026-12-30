@@ -5,14 +5,20 @@
 
 mod battle;
 mod boss;
+mod sandbox;
 
 pub use boss::Waves;
+pub use sandbox::RESTOCK;
 
 use crate::{Item, Mode, State, maps};
 
 pub trait Rules: Sync {
     /// Everyone on one team, against the monsters: no two sides needed.
     fn co_op(&self) -> bool;
+    /// A mode for one player, offline only: no bots, and no room online.
+    fn solo(&self) -> bool {
+        false
+    }
     /// Lives each player starts with.
     fn lives(&self) -> u8;
     /// Ticks a round lasts.
@@ -43,6 +49,7 @@ impl Mode {
         match self {
             Mode::Battle => &battle::Battle,
             Mode::Boss => &boss::BossFight,
+            Mode::Sandbox => &sandbox::Sandbox,
         }
     }
 }
