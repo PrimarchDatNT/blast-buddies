@@ -1,16 +1,14 @@
 """Makes the pictures on the hero cards of the menu, web/assets/cards/<n>.webp
 (600x750, `n` as in bb_sim::HEROES).
 
-    cvpy art-direction/cutout/hero_cards.py refs      # what Gemini is shown
-    cvpy art-direction/cutout/hero_cards.py own [N..] # from our own hero art
-    cvpy art-direction/cutout/hero_cards.py gemini    # from Gemini's sheets
+    cvpy art-direction/cutout/hero_cards.py klein [N..] # from klein_cards.py's renders
+    cvpy art-direction/cutout/hero_cards.py own [N..]   # from our own hero art
+    cvpy art-direction/cutout/hero_cards.py sheet       # every render, to pick from
 
-`refs` writes art-direction/cards/ref-<1|2|3>.webp: the heroes of each sheet in
-the grid the prompt asks for (PROMPTS-CARDS.md). `gemini` cuts the cards out of
-art-direction/cards/gemini-<1|2|3>.<png|webp|jpg>, whichever are there; heroes
-without a sheet keep the card they have. `own` sets the hero's own picture
-(art-direction/heroes) before rays of its colour, for the cards Gemini has not
-painted.
+`klein` takes the render picked for each hero (PICKS) out of
+art-direction/build/klein/cards. `own` sets the hero's own picture
+(art-direction/heroes) before rays of its colour: a card for a hero that has no
+render yet.
 """
 
 import re
@@ -19,15 +17,14 @@ import sys
 import cv2
 import numpy as np
 
-from hero_atlas import HERE, ROOT, foreground_mask, state_cut
+from hero_atlas import ROOT, state_cut
 
 ART = ROOT / "art-direction"
-CARDS = ART / "cards"
+RENDERS = ART / "build" / "klein" / "cards"
 OUT = ROOT / "web" / "assets" / "cards"
 SIZE = (600, 750)
-# the heroes of a sheet, row by row: three columns, two rows
-SHEETS = [range(0, 6), range(6, 12), range(12, 17)]
-COLS, ROWS = 3, 2
+# the seed of the render each hero's card is made of, where it is not the first
+PICKS = {3: 2, 6: 2, 8: 3, 10: 2, 11: 2, 13: 2}
 # the pose each hero strikes on its own card: all of them look at us
 POSES = ["throw", "throw", "walk_front_b", "throw", "walk_front_a", "throw", "walk_front_a", "walk_front_a", "front",
          "throw", "walk_front_a", "walk_front_a", "front", "front", "front", "throw", "front"]
@@ -113,68 +110,39 @@ def write(hero: int, img: np.ndarray) -> None:
     cv2.imwrite(str(OUT / f"{hero}.webp"), img, [cv2.IMWRITE_WEBP_QUALITY, 84])
 
 
-def refs() -> None:
-    CARDS.mkdir(parents=True, exist_ok=True)
-    cw, ch = 640, 768
-    for n, heroes in enumerate(SHEETS, 1):
-        sheet = np.full((ROWS * ch, COLS * cw, 3), 236, np.float32)
-        for k, hero in enumerate(heroes):
-            cut = state_cut(picture(hero, POSES[hero]), 1.0)
-            cut = state_cut(picture(hero, POSES[hero]), min(cw * 0.92 / cut.shape[1], ch * 0.84 / cut.shape[0]))
-            cx, cy = (k % COLS) * cw + cw // 2, (k // COLS) * ch + round(ch * 0.94)
-            over(sheet, cut, cx - cut.shape[1] // 2, cy - cut.shape[0])
-        cv2.imwrite(str(CARDS / f"ref-{n}.webp"), sheet.astype(np.uint8), [cv2.IMWRITE_WEBP_QUALITY, 92])
-        print(f"wrote cards/ref-{n}.webp: heroes {list(heroes)}")
+def klein(hero: int) -> np.ndarray:
+    path = RENDERS / f"{hero}_s{PICKS.get(hero, 1)}.png"
+    if not path.exists():
+        sys.exit(f"no render {path.relative_to(ROOT)}: run klein_cards.py {hero}")
+    return cv2.resize(cv2.imread(str(path), cv2.IMREAD_COLOR), SIZE, interpolation=cv2.INTER_AREA)
 
 
-def bands(line: np.ndarray, count: int) -> list[tuple[int, int]]:
-    """Where the `count` cards lie along one side of a sheet: the stretches of
-    `line` (True on the gaps between them) that hold no gap, else even parts."""
-    runs, start = [], None
-    for i, gap in enumerate([*line, True]):
-        if not gap and start is None:
-            start = i
-        elif gap and start is not None:
-            runs.append((start, i))
-            start = None
-    runs = [r for r in runs if r[1] - r[0] > len(line) / count * 0.6]
-    if len(runs) == count:
-        return runs
-    return [(round(len(line) * i / count), round(len(line) * (i + 1) / count)) for i in range(count)]
-
-
-def gemini() -> None:
-    done = []
-    for n, heroes in enumerate(SHEETS, 1):
-        found = [p for ext in ("png", "webp", "jpg", "jpeg") if (p := CARDS / f"gemini-{n}.{ext}").exists()]
-        if not found:
-            print(f"no cards/gemini-{n}.*: heroes {list(heroes)} keep their cards")
-            continue
-        img = cv2.imread(str(found[0]), cv2.IMREAD_COLOR)
-        # the prompt asks for white gaps between the cards
-        white = (img.min(2) >= 243).astype(np.float32)
-        cols, rows = bands(white.mean(0) > 0.97, COLS), bands(white.mean(1) > 0.97, ROWS)
-        for k, hero in enumerate(heroes):
-            (x0, x1), (y0, y1) = cols[k % COLS], rows[k // COLS]
-            # past the soft edge, then the middle of it at the card's shape
-            pad = round((x1 - x0) * 0.012)
-            x0, x1, y0, y1 = x0 + pad, x1 - pad, y0 + pad, y1 - pad
-            w, h = x1 - x0, y1 - y0
-            tw, th = min(w, h * SIZE[0] / SIZE[1]), min(h, w * SIZE[1] / SIZE[0])
-            x0, y0 = round(x0 + (w - tw) / 2), round(y0 + (h - th) / 2)
-            card = img[y0:y0 + round(th), x0:x0 + round(tw)]
-            write(hero, cv2.resize(card, SIZE, interpolation=cv2.INTER_AREA if tw > SIZE[0] else cv2.INTER_CUBIC))
-            done.append(hero)
-    print(f"cut {len(done)} cards out of Gemini's sheets: {done}")
+def sheet() -> None:
+    """All renders side by side, each with its name on it."""
+    files = sorted(RENDERS.glob("[0-9]*_s*.png"), key=lambda p: tuple(int(n) for n in re.findall(r"\d+", p.stem)))
+    tiles = []
+    for p in files:
+        tile = cv2.resize(cv2.imread(str(p)), (320, 400), interpolation=cv2.INTER_AREA)
+        cv2.rectangle(tile, (0, 0), (86, 26), (0, 0, 0), -1)
+        cv2.putText(tile, p.stem, (6, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
+        tiles.append(tile)
+    cols = 6
+    tiles += [np.zeros((400, 320, 3), np.uint8)] * (-len(tiles) % cols)
+    rows = [np.hstack(tiles[i:i + cols]) for i in range(0, len(tiles), cols)]
+    out = RENDERS.parent / "cards.png"
+    cv2.imwrite(str(out), np.vstack(rows))
+    print(f"wrote {out}: {len(files)} renders")
 
 
 def main() -> None:
     colors = hero_colors()
     match sys.argv[1:]:
-        case ["refs"]:
-            refs()
-        case ["gemini"]:
-            gemini()
+        case ["sheet"]:
+            sheet()
+        case ["klein", *some]:
+            for hero in [int(n) for n in some] or range(len(colors)):
+                write(hero, klein(hero))
+            print(f"wrote {OUT.relative_to(ROOT)}")
         case ["own", *some]:
             for hero in [int(n) for n in some] or range(len(colors)):
                 write(hero, own(hero, colors[hero]))
