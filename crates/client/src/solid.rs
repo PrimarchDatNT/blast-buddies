@@ -87,6 +87,9 @@ pub struct Loft {
     /// Its outline has hollows: it is drawn ring by ring, where one that bulges all over
     /// is a single outline, a tenth of the work.
     hollow: bool,
+    /// Which ring of the whole tube each one is: a tube cut off at the ground has lost some,
+    /// and what is on it must not slide along for that.
+    rows: Vec<f64>,
     mids: Vec<V3>,
     pts: Vec<[V3; ROUND]>,
     /// The way the surface faces there.
@@ -119,7 +122,7 @@ impl Loft {
                 })
             })
             .collect();
-        Loft { hollow: false, mids: rings.iter().map(|r| r.at).collect(), pts, face }
+        Loft { hollow: false, rows: (0..=last).map(|i| i as f64).collect(), mids: rings.iter().map(|r| r.at).collect(), pts, face }
     }
 
     /// The same, to be drawn with the hollows it has.
@@ -177,8 +180,9 @@ impl Loft {
     /// and the way it faces.
     pub fn on(&self, row: f64, turn: f64) -> (V3, V3) {
         let last = self.pts.len() - 1;
-        let i = (row.max(0.0) as usize).min(last.saturating_sub(1));
-        let t = (row - i as f64).clamp(0.0, 1.0);
+        let i = self.rows.partition_point(|&r| r <= row).saturating_sub(1).min(last.saturating_sub(1));
+        let (from, to) = (self.rows[i], self.rows[(i + 1).min(last)]);
+        let t = if to > from { ((row - from) / (to - from)).clamp(0.0, 1.0) } else { 0.0 };
         let q = turn.rem_euclid(1.0) * ROUND as f64;
         let (k, u) = (q as usize % ROUND, q.fract());
         let of = |g: &[[V3; ROUND]]| {
@@ -188,6 +192,11 @@ impl Loft {
         (of(&self.pts), of(&self.face))
     }
 
+    /// Whether `row` is on what is left of it.
+    fn has(&self, row: f64) -> bool {
+        self.rows[0] <= row && row <= self.rows[self.rows.len() - 1]
+    }
+
     /// What of it is over the ground (`z` 0), or None. The rest is cut off flat.
     pub fn above(&self) -> Option<Loft> {
         let top = |i: usize| self.pts[i].iter().map(|p| p[2]).fold(f64::MIN, f64::max);
@@ -195,15 +204,17 @@ impl Loft {
         if self.pts.iter().flatten().all(|p| p[2] >= 0.0) {
             return Some(self.clone());
         }
-        let mut out = Loft { hollow: self.hollow, mids: Vec::new(), pts: Vec::new(), face: Vec::new() };
+        let mut out = Loft { hollow: self.hollow, rows: Vec::new(), mids: Vec::new(), pts: Vec::new(), face: Vec::new() };
         for i in 0..tops.len() {
             if tops[i] > 0.0 {
+                out.rows.push(self.rows[i]);
                 out.mids.push(self.mids[i]);
                 out.pts.push(self.pts[i]);
                 out.face.push(self.face[i]);
             }
             if i + 1 < tops.len() && (tops[i] > 0.0) != (tops[i + 1] > 0.0) {
                 let t = tops[i] / (tops[i] - tops[i + 1]);
+                out.rows.push(mix(self.rows[i], self.rows[i + 1], t));
                 out.mids.push(mix3(self.mids[i], self.mids[i + 1], t));
                 out.pts.push(std::array::from_fn(|k| mix3(self.pts[i][k], self.pts[i + 1][k], t)));
                 out.face.push(std::array::from_fn(|k| unit(mix3(self.face[i][k], self.face[i + 1][k], t))));
@@ -292,8 +303,8 @@ fn outline(p: &mut [(f64, f64)]) -> Vec<(f64, f64)> {
 
 /// Something on the surface of a part. Places are (row, turn), as `Loft::on` takes them.
 pub enum Mark {
-    /// A line round it at `row`, from one turn to another.
-    Seam { row: f64, from: f64, to: f64 },
+    /// A line from place to place with light in it, thinner towards its start.
+    Vein { via: Vec<(f64, f64)>, start: f64 },
     /// A line from place to place.
     Line { via: Vec<(f64, f64)>, wide: f64, color: Rgb },
     /// A patch, with an ink line round it if `inked`.
@@ -306,11 +317,13 @@ pub struct Part {
     pub marks: Vec<Mark>,
     /// Added to how near the viewer it is, to put it before or behind its neighbours.
     pub lift: f64,
+    /// How near it counts as, where its middle would not say it.
+    pub near: Option<f64>,
 }
 
 impl Part {
     pub fn new(loft: Loft, skin: Skin) -> Part {
-        Part { loft, skin, marks: Vec::new(), lift: 0.0 }
+        Part { loft, skin, marks: Vec::new(), lift: 0.0, near: None }
     }
 
     pub fn with(mut self, marks: Vec<Mark>) -> Part {
@@ -352,7 +365,8 @@ pub fn draw(c: &Ctx, mut parts: Vec<Part>, look: &Look) {
         }
         None => false,
     });
-    parts.sort_by(|a, b| (near(a.loft.mid()) + a.lift).total_cmp(&(near(b.loft.mid()) + b.lift)));
+    let depth = |p: &Part| p.near.unwrap_or_else(|| near(p.loft.mid())) + p.lift;
+    parts.sort_by(|a, b| depth(a).total_cmp(&depth(b)));
     c.set_line_join("round");
     c.set_line_cap("round");
     for p in &parts {
@@ -392,6 +406,12 @@ fn paint(c: &Ctx, p: &Part, look: &Look) {
     }
 }
 
+/// The places of a line with three more between each two.
+fn fine(via: &[(f64, f64)]) -> impl Iterator<Item = (f64, f64)> + '_ {
+    let steps = via.windows(2).flat_map(|w| (0..4).map(move |k| (mix(w[0].0, w[1].0, k as f64 / 4.0), mix(w[0].1, w[1].1, k as f64 / 4.0))));
+    steps.chain(via.last().copied())
+}
+
 fn mark(c: &Ctx, l: &Loft, m: &Mark, look: &Look) {
     // what of a line can be seen from here
     let trail = |via: &mut dyn Iterator<Item = (f64, f64)>| {
@@ -399,24 +419,27 @@ fn mark(c: &Ctx, l: &Loft, m: &Mark, look: &Look) {
         let mut on = false;
         for (row, turn) in via {
             let (p, n) = l.on(row, turn);
-            let seen = dot(n, TO_EYE) > 0.02;
+            let seen = l.has(row) && dot(n, TO_EYE) > 0.02;
             let (x, y) = flat(p);
             if seen && on { c.line_to(x, y) } else if seen { c.move_to(x, y) }
             on = seen;
         }
     };
     match m {
-        Mark::Seam { row, from, to } => {
-            trail(&mut (0..=16).map(|k| (*row, mix(*from, *to, k as f64 / 16.0))));
-            for (wide, a, white) in [(0.115, 0.30 * look.glow, 0.0), (0.050, 1.0, 0.0), (0.018, look.glow, 0.7)] {
-                c.set_stroke_style_str(&look.seam.mix(WHITE, f64::max(white, look.white)).css(a));
-                c.set_line_width(wide);
-                c.stroke();
+        Mark::Vein { via, start } => {
+            // in two pieces, as a line is as thick all along
+            let half = via.len() / 2;
+            for (piece, thick) in [(&via[..=half], mix(*start, 1.0, 0.4)), (&via[half..], 1.0)] {
+                trail(&mut fine(piece));
+                for (wide, a, white) in [(0.095, 0.30 * look.glow, 0.0), (0.050, 1.0, 0.0), (0.018, look.glow, 0.7)] {
+                    c.set_stroke_style_str(&look.seam.mix(WHITE, f64::max(white, look.white)).css(a));
+                    c.set_line_width(wide * thick);
+                    c.stroke();
+                }
             }
         }
         Mark::Line { via, wide, color } => {
-            let fine = via.windows(2).flat_map(|w| (0..4).map(move |k| (mix(w[0].0, w[1].0, k as f64 / 4.0), mix(w[0].1, w[1].1, k as f64 / 4.0))));
-            trail(&mut fine.chain(via.last().copied()));
+            trail(&mut fine(via));
             c.set_stroke_style_str(&look.tint(*color));
             c.set_line_width(*wide);
             c.stroke();
@@ -441,5 +464,23 @@ fn mark(c: &Ctx, l: &Loft, m: &Mark, look: &Look) {
             c.set_fill_style_str(&look.tint(*color));
             c.fill();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_on_a_tube_stays_where_it_is_as_the_ground_cuts_it() {
+        // standing on its end, the first two rings under the ground
+        let rings: Vec<Ring> = (0..6).map(|i| Ring { at: [0.0, 0.0, i as f64 - 1.5], a: [0.3, 0.0, 0.0], b: [0.0, 0.3, 0.0] }).collect();
+        let whole = Loft::new(&rings);
+        let cut = whole.above().unwrap();
+        for row in [1.8, 2.0, 3.3, 4.9] {
+            let (a, b) = (whole.on(row, 0.3).0, cut.on(row, 0.3).0);
+            assert!(cut.has(row) && len(sub(a, b)) < 1e-9, "{row}: {a:?} {b:?}");
+        }
+        assert!(!cut.has(1.0) && whole.has(1.0));
     }
 }
