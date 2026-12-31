@@ -17,7 +17,7 @@ use crate::solid::{self, Loft, Look, Mark, Part, Rgb, Ring, SP, Skin, rgb};
 const INK: Rgb = rgb(0x17122a);
 const PLATE: Skin = Skin::plain([rgb(0x211d42), rgb(0x353369), rgb(0x5b5da3)]);
 const LIMB: Skin = Skin::plain([rgb(0x1b1838), rgb(0x2b2958), rgb(0x4b4c8c)]);
-/// Where the arms are jointed.
+/// Where the arms are jointed, and the tusks held.
 const JOINT: Skin = Skin::plain([rgb(0x0f0c20), rgb(0x1a1634), rgb(0x2e2a58)]);
 const BONE: Skin = Skin::plain([rgb(0x7fb8a8), rgb(0xc2f0de), rgb(0xf1fff8)]);
 const JAW_BONE: Skin = Skin::plain([rgb(0x64998e), rgb(0x9fd6c4), rgb(0xd6f8ea)]);
@@ -131,6 +131,9 @@ const TUSK_ROOT: V3 = [0.10, 0.34, -0.02];
 const TUSK_HELD: f64 = 0.27;
 /// How far the claws reach on from the hand.
 const CLAW: f64 = 0.50;
+/// The stripes along the trunk: how far from the top of its back, as a part of the way
+/// round, and from which ring to which; those below 0 start at the end of the tail.
+const STRIPES: [(f64, f64, f64); 3] = [(0.09, -1.0, 5.5), (0.165, 0.6, 4.9), (0.24, -1.0, 5.5)];
 const TAIL: usize = 8;
 const TAIL_LEN: f64 = 1.18;
 
@@ -499,11 +502,23 @@ impl Sandfin {
         let head = |f: f64, s: f64, z: f64| here(self.on_head(f, s, z));
         let mut out = Vec::with_capacity(40);
 
-        // the trunk, in plates that lie over one another from the front back
-        let hull = [(-0.86, 0.24, 0.18, 0.17), (-0.66, 0.31, 0.29, 0.26), (-0.38, 0.45, 0.41, 0.37), (-0.08, 0.60, 0.51, 0.45), (0.20, 0.68, 0.55, 0.48), (0.42, 0.68, 0.50, 0.44), (0.58, 0.67, 0.38, 0.34), (0.70, 0.66, 0.24, 0.22)];
-        let rings: Vec<Ring> = hull.iter().map(|&(f, z, w, h)| ring(&body, f, z, w, h)).collect();
-        let belts = [1.35, 2.45, 3.60, 4.80].map(|row| Mark::Seam { row, from: -0.06, to: 0.56 });
-        out.push(Part::new(Loft::new(&rings), PLATE).with(belts.into()));
+        // the trunk and the tail are one tube, from the end of the tail to the neck
+        let hull = [(-0.66, 0.31, 0.29, 0.26), (-0.38, 0.45, 0.41, 0.37), (-0.08, 0.60, 0.51, 0.45), (0.20, 0.68, 0.55, 0.48), (0.42, 0.68, 0.50, 0.44), (0.58, 0.67, 0.38, 0.34), (0.70, 0.66, 0.24, 0.22)];
+        let trunk = hull.map(|(f, z, w, h)| ring(&body, f, z, w, h));
+        let mut rings = self.tail_rings(unit(trunk[0].a));
+        let first = rings.len() as f64;
+        rings.extend(trunk);
+        // stripes from the tail to the head, either side of the back (a quarter turn is its top)
+        let stripes = [1.0, -1.0].iter().flat_map(|side| {
+            STRIPES.map(|(turn, from, to)| {
+                let (from, to) = (if from < 0.0 { 2.0 } else { first + from }, first + to);
+                let via = (0..=12).map(|k| (mix(from, to, k as f64 / 12.0), 0.25 + side * turn)).collect();
+                Mark::Vein { via, start: 0.4 }
+            })
+        });
+        let mut whole = Part::new(Loft::new(&rings).hollow(), PLATE).with(stripes.collect());
+        whole.near = Loft::new(&trunk).above().map(|l| solid::near(l.mid()));
+        out.push(whole);
 
         self.fin(&mut out, &body);
         self.skull(&mut out, &head);
@@ -585,7 +600,7 @@ impl Sandfin {
             };
             let held = way(TUSK_HELD);
             let root = head(TUSK_ROOT[0], side * TUSK_ROOT[1], TUSK_ROOT[2]);
-            out.push(Part::new(Loft::limb(&[(root, 0.15), (held, 0.11)], 1.0), PLATE).with(vec![Mark::Seam { row: 1.4, from: 0.0, to: 1.0 }]).lifted(0.08));
+            out.push(Part::new(Loft::limb(&[(root, 0.15), (held, 0.11)], 1.0), JOINT).lifted(0.08));
             let top = unit(sub(head(0.0, 0.0, 1.0), head(0.0, 0.0, 0.0)));
             let rings: [Ring; 11] = std::array::from_fn(|k| {
                 let t = k as f64 / 10.0;
@@ -688,12 +703,29 @@ impl Sandfin {
         }
     }
 
-    /// The tail and the fin at its end.
+    /// The rings of the tail, its round end first. `across` is sideways where the trunk takes
+    /// it on; bone after bone tips it over with it, so that the stripes run straight.
+    fn tail_rings(&self, mut across: V3) -> Vec<Ring> {
+        let line = self.tail.map(|q| sub(q.p, self.at));
+        let mut rings = Vec::with_capacity(TAIL + 10);
+        let last = TAIL - 1;
+        for i in 1..=last {
+            let d = unit(sub(line[(i + 1).min(last)], line[i - 1]));
+            across = askew(across, d);
+            let up = cross(across, d);
+            let r = mix(0.225, 0.075, (i as f64 / last as f64).powf(0.8));
+            let ends = [(0.0, 1.0), (0.68, 0.73), (0.97, 0.24)];
+            for &(on, k) in &ends[..if i == last { 3 } else { 1 }] {
+                rings.push(Ring { at: add(line[i], mul(d, r * on)), a: mul(across, r * k), b: mul(up, r * k) });
+            }
+        }
+        rings.reverse();
+        rings
+    }
+
+    /// The fin at the end of the tail.
     fn stern(&self, out: &mut Vec<Part>) {
         let line = self.tail.map(|q| sub(q.p, self.at));
-        let path: Vec<(V3, f64)> = line.iter().enumerate().map(|(i, &p)| (p, mix(0.225, 0.075, (i as f64 / (TAIL - 1) as f64).powf(0.8)))).collect();
-        let belts = (0..6).map(|k| Mark::Seam { row: 2.6 + k as f64, from: 0.0, to: 1.0 }).collect();
-        out.push(Part::new(Loft::limb(&path, 1.0).hollow(), PLATE).with(belts));
         let end = line[TAIL - 1];
         let d = unit(sub(end, line[TAIL - 3]));
         // it stands upright, as a shark's does
