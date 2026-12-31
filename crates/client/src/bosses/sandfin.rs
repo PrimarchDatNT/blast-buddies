@@ -1,6 +1,6 @@
 //! The boss of the desert: a beast from another world that swims under the sand. A mask of
 //! pale bone, plates of dark indigo with light in the joints, a tall green fin, two arms
-//! that end in blades, on which it walks, two fangs, and a shark's tail it drags behind it.
+//! that end in blades, on which it walks, two tusks, and a shark's tail it drags behind it.
 //!
 //! Its own axes: forward, sideways (to its left, seen from above with y down), up.
 
@@ -22,7 +22,7 @@ const JAW_BONE: Skin = Skin::plain([rgb(0x64998e), rgb(0x9fd6c4), rgb(0xd6f8ea)]
 const GULLET: Skin = Skin::plain([rgb(0x4a1040), rgb(0x7c1f63), rgb(0xa93a84)]);
 /// Dark at the root, glowing towards the tip.
 const FIN: Skin = Skin { root: [rgb(0x11854a), rgb(0x27bd57), rgb(0x66e077)], tip: [rgb(0x67dc42), rgb(0xaefa58), rgb(0xe8ffa6)] };
-const IVORY: Rgb = rgb(0xfffdf2);
+const TUSK: Skin = Skin { root: [rgb(0xa8946c), rgb(0xdccda4), rgb(0xf6edd2)], tip: [rgb(0xd9ccaa), rgb(0xfffaea), rgb(0xffffff)] };
 const VEIN: Rgb = rgb(0x12924a);
 const SEAM: Rgb = rgb(0xb04dff);
 const RAGE: Rgb = rgb(0xff3d9a);
@@ -118,9 +118,9 @@ const SIDES: [f64; 2] = [-1.0, 1.0];
 const WALK: Gait = Gait { slack: 0.20, most: 0.46, secs: 0.17, high: 0.26, ahead: 0.17 };
 /// The two bones of an arm.
 const ARM: (f64, f64) = (0.58, 0.58);
-/// Where a fang grows, forward and out on the head, and how long it is.
-const FANG: (f64, f64) = (0.60, 0.20);
-const FANG_LEN: f64 = 0.40;
+/// The way a tusk takes from the corner of the mouth, as the four points of a curve on the
+/// head (forward, out, up): straight down, then forward and up at the end, as an elephant's.
+const TUSK_WAY: [V3; 4] = [[0.44, 0.27, -0.02], [0.44, 0.36, -0.52], [0.72, 0.38, -0.78], [1.16, 0.29, -0.50]];
 const TAIL: usize = 8;
 const TAIL_LEN: f64 = 1.18;
 
@@ -559,16 +559,22 @@ impl Sandfin {
             let maw: Vec<Ring> = [(0.02, 0.24), (0.20, 0.31), (0.44, 0.26), (0.68, 0.14)].iter().map(|&(f, w)| ring(&gap, f, 0.0, w, 0.10 * open + 0.02 + f * s * 0.42)).collect();
             out.push(Part::new(Loft::new(&maw), GULLET).lifted(-0.01));
         }
-        // the two fangs, over the lower jaw, bent back
         for side in [1.0, -1.0] {
-            let at = |t: f64| head(FANG.0 - 0.13 * t * t, side * (FANG.1 + 0.03 * t), -0.03 - FANG_LEN * t);
-            let rings: [Ring; 5] = std::array::from_fn(|k| {
-                let t = k as f64 / 4.0;
-                let (m, r) = (at(t), 0.082 * (1.0 - t).powf(0.7) + 0.008);
-                let o = head(0.0, 0.0, 0.0);
-                Ring { at: m, a: sub(head(r, 0.0, 0.0), o), b: sub(head(0.0, r, 0.0), o) }
+            let way = |t: f64| {
+                let u = 1.0 - t;
+                let k = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+                let [f, s, z] = [0, 1, 2].map(|i| (0..4).map(|n| k[n] * TUSK_WAY[n][i]).sum::<f64>());
+                head(f, side * s, z)
+            };
+            let flank = unit(sub(head(0.0, side, 0.0), head(0.0, 0.0, 0.0)));
+            let rings: [Ring; 9] = std::array::from_fn(|k| {
+                let t = k as f64 / 8.0;
+                let along = unit(sub(way((t + 0.05).min(1.0)), way((t - 0.05).max(0.0))));
+                let across = unit(cross(along, flank));
+                let r = 0.105 * (1.0 - t).powf(0.55) + 0.010;
+                Ring { at: way(t), a: mul(across, r), b: mul(cross(across, along), r) }
             });
-            out.push(Part::new(Loft::new(&rings), Skin::plain([IVORY; 3])).lifted(0.20));
+            out.push(Part::new(Loft::new(&rings).hollow(), TUSK).lifted(0.20));
         }
 
         let flare = self.h(FLARE);
