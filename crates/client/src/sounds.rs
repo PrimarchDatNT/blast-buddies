@@ -31,7 +31,7 @@ sounds! {
     Siren "siren", Plane "plane",
     Gifts "gifts", Cargo "cargo", Chute "chute", Parcel "parcel",
     Squish "squish", Hit "hit", BossDown "bossdown", Alarm "alarm", Charge "charge", Slam "slam", Rumble "rumble",
-    Ice "ice", Leap "leap", Dig "dig", Zap "zap", Spray "spray", Wind "wind", Spin "spin", Roar "roar", Dizzy "dizzy",
+    Ice "ice", Leap "leap", Dig "dig", Zap "zap", Spray "spray", Wind "wind", Spin "spin", Roar "roar", Dizzy "dizzy", Crack "crack",
 }
 
 impl Sound {
@@ -357,6 +357,10 @@ impl Ears {
                 Some(o) => {
                     if m.hp < o.hp && m.alive() {
                         self.say(st, Sound::Hit, m.id, 1.0, pan);
+                        // a tusk of the sandfin breaks
+                        if m.big() && m.angry() && !o.angry() && bb_sim::Boss::of(st.theme) == bb_sim::Boss::Sandfin {
+                            self.say(st, Sound::Crack, m.id, 1.0, pan);
+                        }
                     }
                     for sound in doings(o, m) {
                         self.say(st, sound, m.id, 1.0, pan);
@@ -723,6 +727,24 @@ mod tests {
             (Act::Spin(1), Act::Slide, vec![]),
         ] {
             assert_eq!(doings(&with(from), &with(then)), want, "{from:?} to {then:?}");
+        }
+    }
+
+    /// The tusk of the sandfin breaks on the hit that makes it angry, and no other boss has one.
+    #[test]
+    fn a_tusk_is_heard_to_break() {
+        for (theme, hp, want) in [(maps::DESERT, 4, false), (maps::DESERT, 3, true), (maps::DESERT, 2, false), (maps::MEADOW, 3, false)] {
+            let mut st = started(Mode::Boss, 1);
+            st.theme = theme;
+            st.monsters.truncate(1);
+            let m = &mut st.monsters[0];
+            (m.kind, m.act, m.max_hp, m.hp) = (Kind::Boss, Act::Roam, 9, hp + 1);
+            let mut ears = Ears::default();
+            ears.listen(&st, 0, 0);
+            st.monsters[0].hp = hp;
+            st.tick += 1;
+            let got = names(&ears.listen(&st, 0, 0));
+            assert!(got.contains(&"hit") && got.contains(&"crack") == want, "down to {hp} of 9 on {theme}: {got:?}");
         }
     }
 

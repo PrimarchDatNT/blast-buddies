@@ -82,6 +82,18 @@ const BETWEEN: usize = 4;
 const BAR: [(f64, f64); 8] = [(1.0, 0.45), (0.72, 1.0), (-0.72, 1.0), (-1.0, 0.45), (-1.0, -0.45), (-0.72, -1.0), (0.72, -1.0), (1.0, -0.45)];
 /// Points of a ring on each of its sides.
 const FLAT: usize = ROUND / BAR.len();
+/// Where a bar has broken, how far each place across it (-1..1) stands out, in half widths.
+const TEETH: [(f64, f64); 6] = [(-1.0, -0.15), (-0.72, 0.45), (-0.24, -0.50), (0.24, 0.60), (0.72, -0.40), (1.0, 0.20)];
+/// Steel where it has just broken.
+const FRESH: Rgb = rgb(0xeafcff);
+
+/// The points of a bar by their height and how far across they are.
+fn bar() -> [(f64, f64); ROUND] {
+    std::array::from_fn(|k| {
+        let (a, b, t) = (BAR[k / FLAT], BAR[(k / FLAT + 1) % BAR.len()], (k % FLAT) as f64 / FLAT as f64);
+        (mix(a.1, b.1, t), mix(a.0, b.0, t))
+    })
+}
 
 fn circle() -> [(f64, f64); ROUND] {
     std::array::from_fn(|k| (k as f64 / ROUND as f64 * std::f64::consts::TAU).sin_cos())
@@ -102,6 +114,10 @@ pub struct Loft {
     /// Which ring of the whole tube each one is: a tube cut off at the ground has lost some,
     /// and what is on it must not slide along for that.
     rows: Vec<f64>,
+    /// The last ring of the whole tube.
+    whole: f64,
+    /// A bar that has broken: an end of it is not flat.
+    broken: bool,
     mids: Vec<V3>,
     pts: Vec<[V3; ROUND]>,
     /// The way the surface faces there.
@@ -120,11 +136,7 @@ impl Loft {
 
     /// A bar with flat sides, straight from ring to ring: a square with its corners cut off.
     pub fn hard(rings: &[Ring]) -> Loft {
-        let section = std::array::from_fn(|k| {
-            let (a, b, t) = (BAR[k / FLAT], BAR[(k / FLAT + 1) % BAR.len()], (k % FLAT) as f64 / FLAT as f64);
-            (mix(a.1, b.1, t), mix(a.0, b.0, t))
-        });
-        Loft::drawn(rings, 1, &section)
+        Loft::drawn(rings, 1, &bar())
     }
 
     /// `section` is the shape of a ring of 1 by 1, each point by its height and its width.
@@ -156,7 +168,7 @@ impl Loft {
                 })
             })
             .collect();
-        Loft { rows, mids: rings.iter().map(|r| r.at).collect(), pts, face }
+        Loft { rows, whole: given as f64, broken: false, mids: rings.iter().map(|r| r.at).collect(), pts, face }
     }
 
     /// The piece of it from one row to another.
@@ -165,10 +177,39 @@ impl Loft {
         let of = |g: &Vec<[V3; ROUND]>| (0..g.len()).filter(kept).map(|i| g[i]).collect();
         Loft {
             rows: self.rows.iter().copied().filter(|r| (from..=to).contains(r)).collect(),
+            whole: self.whole,
+            broken: self.broken,
             mids: (0..self.mids.len()).filter(kept).map(|i| self.mids[i]).collect(),
             pts: of(&self.pts),
             face: of(&self.face),
         }
+    }
+
+    /// The two pieces of a bar broken across at `row`, that fit into one another.
+    pub fn snapped(&self, row: f64) -> (Loft, Loft) {
+        let i = self.rows.partition_point(|&r| r <= row) - 1;
+        let t = (row - self.rows[i]) / (self.rows[i + 1] - self.rows[i]);
+        let along = unit(sub(self.mids[i + 1], self.mids[i]));
+        let mid = mix3(self.mids[i], self.mids[i + 1], t);
+        let even: [V3; ROUND] = std::array::from_fn(|k| mix3(self.pts[i][k], self.pts[i + 1][k], t));
+        let wide = len(sub(even[0], even[ROUND / 2])) / 2.0;
+        let across = bar();
+        let pts = std::array::from_fn(|k| {
+            let x = across[k].1;
+            let n = TEETH.partition_point(|q| q.0 <= x).clamp(1, TEETH.len() - 1);
+            let ((x0, y0), (x1, y1)) = (TEETH[n - 1], TEETH[n]);
+            add(even[k], mul(along, wide * mix(y0, y1, (x - x0) / (x1 - x0))))
+        });
+        let (mut root, mut tip) = (self.piece(f64::MIN, row), self.piece(row, f64::MAX));
+        let face = self.face[i];
+        for (l, at) in [(&mut root, i + 1), (&mut tip, 0)] {
+            l.broken = true;
+            l.rows.insert(at, row);
+            l.mids.insert(at, mid);
+            l.pts.insert(at, pts);
+            l.face.insert(at, face);
+        }
+        (root, tip)
     }
 
     /// A round limb through points as thick as they say, `tall` times as high as wide,
@@ -229,7 +270,7 @@ impl Loft {
         if self.pts.iter().flatten().all(|p| p[2] >= 0.0) {
             return Some(self.clone());
         }
-        let mut out = Loft { rows: Vec::new(), mids: Vec::new(), pts: Vec::new(), face: Vec::new() };
+        let mut out = Loft { rows: Vec::new(), whole: self.whole, broken: self.broken, mids: Vec::new(), pts: Vec::new(), face: Vec::new() };
         for i in 0..tops.len() {
             if tops[i] > 0.0 {
                 out.rows.push(self.rows[i]);
@@ -424,11 +465,13 @@ pub struct Part {
     pub joined: Option<(f64, f64)>,
     /// Of steel: its sides are flat, with edges between them.
     pub steel: bool,
+    /// Come off the body: it does not turn white with it.
+    pub loose: bool,
 }
 
 impl Part {
     pub fn new(loft: Loft, skin: Skin) -> Part {
-        Part { loft, skin, marks: Vec::new(), lift: 0.0, near: None, joined: None, steel: false }
+        Part { loft, skin, marks: Vec::new(), lift: 0.0, near: None, joined: None, steel: false, loose: false }
     }
 
     pub fn with(mut self, marks: Vec<Mark>) -> Part {
@@ -439,6 +482,11 @@ impl Part {
     /// The same of steel. For a loft made `hard`.
     pub fn steel(mut self) -> Part {
         self.steel = true;
+        self
+    }
+
+    pub fn loose(mut self) -> Part {
+        self.loose = true;
         self
     }
 
@@ -489,7 +537,7 @@ pub fn draw(c: &Ctx, mut parts: Vec<Part>, look: &Look) {
             }
         }
         if p.steel {
-            steel(c, p, look);
+            steel(c, p, &Look { white: if p.loose { 0.0 } else { look.white }, ..*look });
             continue;
         }
         ink(c, &p.loft, seen, p.joined, look);
@@ -565,7 +613,9 @@ fn steel(c: &Ctx, p: &Part, look: &Look) {
     let l = &p.loft;
     let last = l.pts.len() - 1;
     let corner = |i: usize, j: usize| l.pts[i][j % BAR.len() * FLAT];
-    let whole = l.rows[last].max(1.0);
+    // where it has broken an end is not straight from corner to corner
+    let step = if l.broken { 1 } else { FLAT };
+    let rim = |i: usize, from: usize, to: usize| (from..=to).step_by(step).map(move |k| l.pts[i][k % ROUND]);
     // the way a side of it faces, by its diagonals, away from the middle
     let faces = |q: &[V3; 4], m: V3| {
         let n = unit(cross(sub(q[2], q[0]), sub(q[3], q[1])));
@@ -577,11 +627,16 @@ fn steel(c: &Ctx, p: &Part, look: &Look) {
         let n = faces(&q, mix3(l.mids[i], l.mids[i + 1], 0.5));
         (dot(n, TO_EYE) > 0.0).then_some((q, n))
     };
+    let shape = |i: usize, j: usize| -> Vec<V3> {
+        let (from, to) = (j * FLAT, (j + 1) * FLAT);
+        rim(i, from, to).chain(rim(i + 1, from, to).collect::<Vec<_>>().into_iter().rev()).collect()
+    };
     let mut sides: Vec<(usize, usize, [V3; 4], V3)> = (0..last).flat_map(|i| (0..BAR.len()).map(move |j| (i, j))).filter_map(|(i, j)| side(i, j).map(|(q, n)| (i, j, q, n))).collect();
     sides.sort_by(|a, b| near(add(a.2[0], a.2[2])).total_cmp(&near(add(b.2[0], b.2[2]))));
-    // the blunt end it starts with
-    let back = unit(sub(l.mids[0], l.mids[1]));
-    let end: Vec<V3> = if dot(back, TO_EYE) > 0.0 { (0..BAR.len()).map(|j| corner(0, j)).collect() } else { Vec::new() };
+    // the blunt ends, with the way they face; the last one is mostly a point
+    let pointed = len(sub(corner(last, 0), l.mids[last])) < 0.02;
+    let ends = [(0, 1), (last, last - 1)].into_iter().filter(|&(i, _)| i == 0 || !pointed);
+    let ends: Vec<(usize, V3, Vec<V3>)> = ends.map(|(i, on)| (i, unit(sub(l.mids[i], l.mids[on])), rim(i, 0, ROUND - step).collect())).filter(|e| dot(e.1, TO_EYE) > 0.0).collect();
     let add_shape = |shape: &[V3]| {
         for (k, q) in dug_out(shape).into_iter().enumerate() {
             let (x, y) = flat(q);
@@ -593,14 +648,14 @@ fn steel(c: &Ctx, p: &Part, look: &Look) {
     c.set_line_join("miter");
     c.set_miter_limit(1.6);
     c.begin_path();
-    sides.iter().for_each(|s| add_shape(&s.2));
-    add_shape(&end);
+    sides.iter().for_each(|s| add_shape(&shape(s.0, s.1)));
+    ends.iter().for_each(|e| add_shape(&e.2));
     c.set_stroke_style_str(&look.tint(look.ink));
     c.set_line_width(look.line * 2.0);
     c.stroke();
     // but for the one at its point, that is as sharp as it comes
     let tip = l.mids[last];
-    if tip[2] > 0.0 {
+    if pointed && tip[2] > 0.0 {
         let end = flat(tip);
         let mut round: Vec<(f64, f64)> = (0..BAR.len()).map(|j| flat(corner(last - 1, j))).collect();
         round.push(end);
@@ -619,7 +674,7 @@ fn steel(c: &Ctx, p: &Part, look: &Look) {
     let tone = |row: f64, n: V3| {
         let light = ((dot(n, LIGHT) + 0.32) / 1.60).clamp(0.0, 1.0) * 1.999;
         let of = |t: &[Rgb; 3]| t[light as usize].mix(t[light as usize + 1], light.fract());
-        let (t, half) = (row / whole, p.skin.half);
+        let (t, half) = (row / l.whole, p.skin.half);
         let t = if t < half { t / half * 0.5 } else { 0.5 + (t - half) / (1.0 - half) * 0.5 };
         look.tint(of(&p.skin.root).mix(of(&p.skin.tip), t))
     };
@@ -629,13 +684,14 @@ fn steel(c: &Ctx, p: &Part, look: &Look) {
         c.set_fill_style_str(style);
         c.fill();
     };
-    if !end.is_empty() {
-        fill(&end, &tone(0.0, back));
+    for (i, n, end) in &ends {
+        let row = l.rows[*i];
+        fill(end, &if l.broken && row > 0.0 { look.tint(FRESH) } else { tone(row, *n) });
     }
     c.set_line_width(0.014);
     for (i, j, q, n) in &sides {
         c.begin_path();
-        add_shape(q);
+        add_shape(&shape(*i, *j));
         let (a, b) = (flat(mix3(q[0], q[1], 0.5)), flat(mix3(q[3], q[2], 0.5)));
         let g = c.create_linear_gradient(a.0, a.1, b.0, b.1);
         let _ = g.add_color_stop(0.0, &tone(l.rows[*i], *n));
@@ -840,5 +896,21 @@ mod tests {
         assert!(cut.iter().all(|p| p[2] >= -1e-9) && cut.iter().filter(|p| p[2].abs() < 1e-9).count() == 2, "{cut:?}");
         assert_eq!(dug_out(&end.iter().map(|p| add(*p, [0.0, 0.0, 1.0])).collect::<Vec<_>>()).len(), BAR.len());
         assert!(dug_out(&end.iter().map(|p| add(*p, [0.0, 0.0, -1.0])).collect::<Vec<_>>()).is_empty());
+    }
+
+    /// The two pieces of a broken bar are all of it: one ends in the teeth the other starts
+    /// with, and the colours that run along it stay where they were.
+    #[test]
+    fn what_has_broken_fits_together() {
+        let ring = |x: f64| Ring { at: [x, 0.0, 1.0], a: [0.0, 0.2, 0.0], b: [0.0, 0.0, 0.1] };
+        let whole = Loft::hard(&[ring(0.0), ring(1.0), ring(2.0), ring(3.0)]);
+        let (root, tip) = whole.snapped(1.4);
+        assert_eq!((&root.rows[..], &tip.rows[..]), (&[0.0, 1.0, 1.4][..], &[1.4, 2.0, 3.0][..]));
+        assert_eq!((root.whole, tip.whole, root.pts[2] == tip.pts[0]), (3.0, 3.0, true));
+        assert!(root.pts[..2] == whole.pts[..2] && tip.pts[1..] == whole.pts[2..]);
+        let teeth = root.pts[2].map(|p| p[0] - 1.4);
+        let (low, high) = teeth.iter().fold((0.0f64, 0.0f64), |m, &x| (m.0.min(x), m.1.max(x)));
+        assert!(low < -0.06 && high > 0.06 && high - low < 0.3, "{low:.2} to {high:.2}");
+        assert!(root.pts[2].iter().zip(&whole.pts[1]).all(|(p, q)| (p[1] - q[1]).abs() + (p[2] - q[2]).abs() < 1e-9));
     }
 }

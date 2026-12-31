@@ -1,12 +1,13 @@
 //! The boss of the desert: a beast from another world that swims under the sand. A mask of
 //! pale bone, plates of dark indigo with light in the joints, a tall green fin, two arms
-//! with four claws each, on which it walks, two tusks like sickles at its cheeks, and a shark's tail it drags behind it.
+//! with four claws each, on which it walks, two tusks like sickles at its cheeks, one of
+//! which breaks as it gets angry, and a shark's tail it drags behind it.
 //!
 //! Its own axes: forward, sideways (to its left, seen from above with y down), up.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use bb_sim::Dir;
+use bb_sim::{Dir, H, W};
 
 use super::{Beat, Body, Ctx, Drive, What};
 use crate::rig::{Foot, Gait, Point, Turn, STEP, Spring, V3, add, but, cross, dice, dot, joint, leash, len, mix, mix3, mul, smooth, sub, unit, wrap};
@@ -143,6 +144,13 @@ const BENDS: (f64, f64) = (0.32, 0.68);
 /// How wide it is on that way: forged square, a collar where it is held, then straight and
 /// down to the point.
 const BLADE: [(f64, f64); 6] = [(0.0, 0.10), (0.10, 0.17), (0.33, 0.21), (0.37, 0.165), (0.74, 0.155), (1.0, 0.004)];
+/// The tusk that breaks, the same for all who play, and where: between which rings of it.
+const SNAPS: f64 = 1.0;
+const SNAP: f64 = 3.42;
+/// How long what has broken off flies, stands in the sand, and takes to go under, in seconds.
+const FLIES: f64 = 0.70;
+const STANDS: f64 = 2.2;
+const SINKS: f64 = 0.7;
 /// How far the claws reach on from the hand.
 const CLAW: f64 = 0.50;
 /// A vein on one side of it.
@@ -232,9 +240,106 @@ pub struct Sandfin {
     lay: [f64; 2],
     tail: [Point; TAIL],
     rage: Spring,
+    /// A tusk of it is broken, and what has come off, for as long as it is to be seen.
+    broken: bool,
+    shard: Option<Shard>,
     blink: f64,
     what: What,
     k: f64,
+}
+
+/// The end of a tusk, broken off.
+struct Shard {
+    /// The rings of the whole tusk as it broke, from the middle of what comes off.
+    rings: [Ring; BLADE.len()],
+    /// The seconds since.
+    t: f64,
+    /// Where its middle was, on the board, where it is to stand, and how long it is.
+    from: V3,
+    to: V3,
+    long: f64,
+    /// Along it, and square to its broad side: as it broke, and as it stands in the sand.
+    was: [V3; 2],
+    stands: [V3; 2],
+}
+
+impl Shard {
+    /// Off a tusk of `rings`, to fly `off` over the floor.
+    fn new(rings: [Ring; BLADE.len()], off: V3) -> Shard {
+        let (whole, last) = (Loft::hard(&rings), BLADE.len() - 1);
+        let (cut, tip) = (whole.core(SNAP), rings[last].at);
+        let (from, long) = (mix3(cut, tip, 0.5), len(sub(tip, cut)));
+        let along = unit(sub(tip, cut));
+        let broad = askew(rings[last - 1].b, along);
+        // point down and leaning, its broad side to the viewer; the one that is nearer to it
+        let down = unit([0.30 * off[0].signum(), 0.10, -1.0]);
+        let to_eye = askew([0.0, if along[1] < -0.3 { -1.0 } else { 1.0 }, 0.0], down);
+        // not over the edge of the board: a boss is drawn a little under where it is
+        let to = [(from[0] + off[0]).clamp(0.4 / SIZE, (W as f64 - 0.4) / SIZE), (from[1] + off[1]).clamp(0.2 / SP / SIZE, (H as f64 - 0.7) / SP / SIZE), long * 0.20];
+        Shard { rings: rings.map(|r| Ring { at: sub(r.at, from), ..r }), t: 0.0, from, to, long, was: [along, broad], stands: [down, to_eye] }
+    }
+
+    /// Where its middle is, on the board.
+    fn at(&self) -> V3 {
+        let k = (self.t / FLIES).min(1.0);
+        let gone = ((self.t - FLIES - STANDS) / SINKS).clamp(0.0, 1.0);
+        let [x, y, z] = mix3(self.from, self.to, k);
+        [x, y, z + 1.35 * 4.0 * k * (1.0 - k) - self.long * gone * gone]
+    }
+
+    fn done(&self) -> bool {
+        self.t > FLIES + STANDS + SINKS
+    }
+
+    /// It with its middle where `here` has it: once round in its flight, and quivering as it
+    /// has struck.
+    fn loft(&self, here: V3) -> Loft {
+        let k = self.t / FLIES;
+        let turn = if k < 1.0 { TAU * (1.0 - k) } else { 0.30 * (-5.5 * (self.t - FLIES)).exp() * (30.0 * (self.t - FLIES)).sin() };
+        let e = smooth(k);
+        let along = unit(mix3(self.was[0], self.stands[0], e));
+        let broad = askew(mix3(self.was[1], self.stands[1], e), along);
+        let (n, c) = turn.sin_cos();
+        let to = [add(mul(along, c), mul(cross(broad, along), n)), broad];
+        let of = |[u, b]: [V3; 2]| [u, b, cross(u, b)];
+        let (was, to) = (of(self.was), of(to));
+        let round = |v: V3| (0..3).fold([0.0; 3], |sum, i| add(sum, mul(to[i], dot(v, was[i]))));
+        let rings = self.rings.map(|r| Ring { at: add(here, round(r.at)), a: round(r.a), b: round(r.b) });
+        Loft::hard(&rings).snapped(SNAP).1
+    }
+
+    /// The splinters that fly with it, `off` is from the board to where they are drawn.
+    fn splinters(&self, off: V3) -> impl Iterator<Item = Loft> + '_ {
+        let cut = add(self.from, mul(self.was[0], -self.long / 2.0));
+        (0..5).filter_map(move |n| {
+            let (a, up) = (n as f64 * TAU / 5.0 + 0.4, 3.4 + 2.2 * dice(n as f64 * 1.7));
+            let (s, c) = a.sin_cos();
+            let z = cut[2] + up * self.t - 7.0 * self.t * self.t;
+            let at = add(off, [cut[0] + c * 1.5 * self.t, cut[1] + s * 1.5 * self.t, z]);
+            let (s, c) = (a + self.t * 17.0).sin_cos();
+            let (along, across, up) = ([c, 0.0, s], [-s, 0.0, c], [0.0, 1.0, 0.0]);
+            let ring = |on: f64, wide: f64| Ring { at: add(at, mul(along, on)), a: mul(across, wide), b: mul(up, wide * 0.6) };
+            (z > 0.0).then(|| Loft::hard(&[ring(-0.13, 0.004), ring(-0.02, 0.07), ring(0.13, 0.004)]))
+        })
+    }
+}
+
+/// The place `t` (0..1) along the tusk on `side` of a head.
+fn tusk_way(head: &Axes, side: f64, t: f64) -> V3 {
+    let u = 1.0 - t;
+    let k = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+    let [f, s, z] = [0, 1, 2].map(|i| (0..4).map(|n| k[n] * TUSK_WAY[n][i]).sum::<f64>());
+    head(f, side * s, z)
+}
+
+/// The rings of the whole of it.
+fn tusk(head: &Axes, side: f64) -> [Ring; BLADE.len()] {
+    let top = unit(sub(head(0.0, 0.0, 1.0), head(0.0, 0.0, 0.0)));
+    BLADE.map(|(t, wide)| {
+        let along = unit(sub(tusk_way(head, side, (t + 0.05).min(1.0)), tusk_way(head, side, (t - 0.05).max(0.0))));
+        let across = unit(cross(along, top));
+        Ring { at: tusk_way(head, side, t), a: mul(across, wide), b: mul(cross(across, along), wide * 0.66) }
+    })
 }
 
 /// Where on the board it is, as the feet see it.
@@ -293,6 +398,8 @@ impl Sandfin {
             lay: [0.0; 2],
             tail: [Point::default(); TAIL],
             rage: slow(f64::from(u8::from(d.angry)), 4.0, 1.0),
+            broken: d.angry,
+            shard: None,
             blink: 2.0,
             what: d.beat.what,
             k: d.beat.k,
@@ -416,6 +523,12 @@ impl Sandfin {
             self.hold[JAW].v += 9.0;
             self.bend.v += 4.0;
         }
+        // only a new round makes it whole: online, the server's word on a hit may come and go
+        if d.angry && !self.broken {
+            self.snap();
+        } else if !d.angry && what == What::Land {
+            (self.broken, self.shard) = (false, None);
+        }
         if what != self.what {
             match (self.what, what) {
                 // the claws have struck
@@ -428,6 +541,19 @@ impl Sandfin {
             }
             self.what = what;
         }
+    }
+
+    /// Its tusk breaks, and its head is thrown to the other side.
+    fn snap(&mut self) {
+        let head = |f: f64, s: f64, z: f64| self.on_head(f, s, z);
+        let level = |v: V3| unit([v[0], v[1], 0.0]);
+        let mid = head(0.0, 0.0, 0.0);
+        let (ahead, out) = (level(sub(head(1.0, 0.0, 0.0), mid)), level(sub(head(0.0, SNAPS, 0.0), mid)));
+        self.shard = Some(Shard::new(tusk(&head, SNAPS), add(mul(out, 0.60), mul(ahead, 0.40))));
+        self.broken = true;
+        self.gaze.v -= SNAPS * 5.0;
+        self.roll.v -= SNAPS * 1.5;
+        self.hold[HEAD_UP].v += 3.0;
     }
 
     /// The hold for a beat, and how fast it is taken.
@@ -538,6 +664,15 @@ impl Sandfin {
         }
         leash(&mut self.tail, TAIL_LEN / (TAIL - 1) as f64 * 1.35, 0.07 - 1.3 * self.deep.x.max(0.0));
 
+        if let Some(s) = &mut self.shard {
+            let flew = s.t < FLIES;
+            s.t += dt;
+            if flew && s.t >= FLIES {
+                self.landed.push(((s.to[0] - self.at[0]) * SIZE, (s.to[1] - self.at[1]) * SP * SIZE));
+            }
+        }
+        self.shard.take_if(|s| s.done());
+
         self.blink -= dt;
         if self.blink < -0.13 {
             self.blink = 1.8 + dice(self.t) * 3.5;
@@ -619,6 +754,10 @@ impl Sandfin {
             self.arm(&mut out, i, from);
         }
         self.stern(&mut out);
+        if let Some(s) = &self.shard {
+            out.push(Part::new(s.loft(here(s.at())), TUSK).steel().loose());
+            out.extend(s.splinters(mul(self.at, -1.0)).map(|l| Part::new(l, TUSK).steel().loose()));
+        }
         out
     }
 
@@ -687,22 +826,12 @@ impl Sandfin {
             out.push(Part::new(Loft::new(&maw), GULLET).lifted(0.09));
         }
         for side in [1.0, -1.0] {
-            let way = |t: f64| {
-                let u = 1.0 - t;
-                let k = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
-                let [f, s, z] = [0, 1, 2].map(|i| (0..4).map(|n| k[n] * TUSK_WAY[n][i]).sum::<f64>());
-                head(f, side * s, z)
-            };
-            let held = way(TUSK_HELD);
+            let held = tusk_way(head, side, TUSK_HELD);
             let root = head(TUSK_ROOT[0], side * TUSK_ROOT[1], TUSK_ROOT[2]);
             out.push(Part::new(Loft::limb(&[(root, 0.15), (mix3(root, held, 0.45), 0.095), (held, 0.12)], 1.0), JOINT).lifted(0.08));
-            let top = unit(sub(head(0.0, 0.0, 1.0), head(0.0, 0.0, 0.0)));
-            let rings = BLADE.map(|(t, wide)| {
-                let along = unit(sub(way((t + 0.05).min(1.0)), way((t - 0.05).max(0.0))));
-                let across = unit(cross(along, top));
-                Ring { at: way(t), a: mul(across, wide), b: mul(cross(across, along), wide * 0.66) }
-            });
-            out.push(Part::new(Loft::hard(&rings), TUSK).steel().lifted(0.16));
+            let whole = Loft::hard(&tusk(head, side));
+            let left = if self.broken && side == SNAPS { whole.snapped(SNAP).0 } else { whole };
+            out.push(Part::new(left, TUSK).steel().lifted(0.16));
         }
 
         let flare = self.h(FLARE);
@@ -1001,7 +1130,8 @@ impl Body for Sandfin {
         };
         // what is half in the ground casts half of it
         let flat = |(p, r): (V3, f64)| ((p[0] * SIZE, p[1] * SP * SIZE), r * SIZE * ((p[2] + r) / r).clamp(0.0, 1.0));
-        [trunk, head, arm(0), arm(1)].into_iter().map(|line| line.into_iter().map(flat).collect()).collect()
+        let shard = self.shard.iter().map(|s| (here(s.at()), 0.15)).collect();
+        [trunk, head, arm(0), arm(1), shard].into_iter().map(|line| line.into_iter().map(flat).collect()).collect()
     }
 
     fn landed(&self) -> &[(f64, f64)] {
@@ -1071,5 +1201,61 @@ mod tests {
         }
         let across = |d: Dir| bearing(d).sin_cos();
         assert!(across(Dir::Left).0.abs() < 1e-9 && across(Dir::Down).1.abs() < 1e-9);
+    }
+
+    /// As it gets angry one tusk breaks, once: what comes off starts where it was, flies
+    /// without a jump, stands in the sand and is gone; and a boss of a new round is whole.
+    #[test]
+    fn a_tusk_breaks_as_it_gets_angry() {
+        let beat = |what| Beat { what, k: 0.5, left: 0.5 };
+        for dir in [Dir::Up, Dir::Down, Dir::Left, Dir::Right] {
+            let mut d = Drive { at: (6.0, 6.0), v: (0.0, 0.0), dir, beat: beat(What::Roam), angry: false, hit: false, look: None };
+            let mut b = Sandfin::new(&d);
+            (0..60).for_each(|_| b.step(1.0 / 60.0, &d));
+            assert!(!b.broken && b.shard.is_none());
+            let parts = b.parts().len();
+            let head = |f: f64, s: f64, z: f64| b.on_head(f, s, z);
+            let mut last = Loft::hard(&tusk(&head, SNAPS)).snapped(SNAP).1.mid();
+            (d.angry, d.hit) = (true, true);
+            let (mut frames, mut struck, mut highest) = (0, 0, 0.0f64);
+            loop {
+                b.step(1.0 / 60.0, &d);
+                d.hit = false;
+                assert!(b.broken);
+                let Some(s) = &b.shard else { break };
+                let mid = s.loft(s.at()).mid();
+                assert!(len(sub(mid, last)) < 0.35, "{dir:?}, frame {frames}: it leaps {:.2}", len(sub(mid, last)));
+                (last, highest, frames) = (mid, highest.max(mid[2]), frames + 1);
+                struck += b.landed.len();
+                if (s.t - FLIES - STANDS / 2.0).abs() < 0.01 {
+                    let l = s.loft(s.at());
+                    let (tip, cut) = (l.core(BLADE.len() as f64 - 1.0), l.core(SNAP));
+                    assert!(tip[2] < -0.1 && cut[2] > 0.35, "{dir:?}: its point is {:.2} up, its end {:.2}", tip[2], cut[2]);
+                }
+            }
+            let secs = frames as f64 / 60.0;
+            assert!((secs - FLIES - STANDS - SINKS).abs() < 0.1 && struck == 1 && highest > 1.0, "{dir:?}: {secs:.2} s, struck {struck} times, {highest:.2} high");
+            assert!(last[2] < -0.2, "{dir:?}: it is gone from {:.2} up", last[2]);
+            // taken back and said again it does not break twice
+            for angry in [false, true, true] {
+                d.angry = angry;
+                b.step(1.0 / 60.0, &d);
+                assert!(b.broken && b.shard.is_none() && b.parts().len() == parts);
+            }
+            (d.angry, d.beat) = (false, beat(What::Land));
+            b.step(1.0 / 60.0, &d);
+            assert!(!b.broken);
+            d.angry = true;
+            let late = Sandfin::new(&d);
+            assert!(late.broken && late.shard.is_none(), "who comes later sees it break");
+            // and in a corner of the board it stays on it
+            for at in [(1.0, 1.0), (W as f64 - 1.0, H as f64 - 1.0)] {
+                let mut b = Sandfin::new(&Drive { at, angry: false, ..d });
+                b.step(1.0 / 60.0, &Drive { at, beat: beat(What::Roam), ..d });
+                let [x, y, _] = b.shard.unwrap().to;
+                let (x, y) = (x * SIZE, y * SP * SIZE);
+                assert!((0.3..W as f64 - 0.3).contains(&x) && (0.1..H as f64 - 0.6).contains(&y), "{dir:?}: it lands at {x:.1}, {y:.1}");
+            }
+        }
     }
 }
