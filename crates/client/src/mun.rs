@@ -157,7 +157,7 @@ const BUBBLE: Hold = held([
 const POUNCE: Hold = held([
     (RUMP_F, -0.20), (RUMP_Z, 0.52), (BELLY_Z, 0.42), (CHEST_F, 0.15), (CHEST_Z, 0.32), (HEAD_F, 0.21), (HEAD_Z, 0.48), (PUPIL, 1.2), (OPEN, 1.08), (EAR_BACK, 0.35), (TAIL_UP, 1.1),
 ]);
-/// In the air on wings or rockets, legs hanging.
+/// In the air on a plane, legs hanging.
 const FLY: Hold = held([(CHEST_F, 0.14), (HEAD_F, 0.15), (HEAD_Z, 0.66), (TUCK, 0.4), (EAR_BACK, 0.5), (TAIL_UP, 0.2)]);
 
 /// Knocked out: flat on the ground with its eyes shut.

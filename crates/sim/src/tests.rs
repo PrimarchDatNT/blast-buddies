@@ -362,12 +362,11 @@ fn who_is_out_for_good_drops_some_of_its_power_ups() {
 fn each_mode_has_its_own_odds() {
     for odds in [&BATTLE_ODDS[..], &BOSS_ODDS[..]] {
         assert_eq!(odds.iter().map(|o| o.1).sum::<u32>(), 100);
-        assert!(odds.contains(&(Item::Jetpack, 3)), "jetpacks as rare as jumps");
-        assert!(odds.contains(&(Item::Plane, 2)), "planes rarer still");
+        assert!(odds.contains(&(Item::Plane, 2)), "planes the rarest");
         assert!(odds.contains(&(Item::Burrow, 3)), "digs as rare as jumps");
-        assert!(odds.contains(&(Item::RangeUp, 17)));
+        assert!(odds.contains(&(Item::RangeUp, 19)));
     }
-    assert!(BATTLE_ODDS.contains(&(Item::BombUp, 20)) && BOSS_ODDS.contains(&(Item::BombUp, 22)));
+    assert!(BATTLE_ODDS.contains(&(Item::BombUp, 21)) && BOSS_ODDS.contains(&(Item::BombUp, 23)));
     let mut st = arena(&[(2, 2)]);
     for _ in 0..4000 {
         assert_ne!(roll_item_with(&mut st, 100), Some(Item::Skull), "no traps against a boss");
@@ -2051,83 +2050,51 @@ fn a_bot_does_not_climb_out_into_a_blast() {
     }
 }
 
-/// The jetpack's full tank.
-const JET: u16 = MountKind::Jetpack.spec().fuel;
-
-/// A jetpack with `fuel` ticks left.
-fn jet(fuel: u16) -> Option<Mount> {
-    Some(Mount { kind: MountKind::Jetpack, fuel, hits: 1 })
-}
-
-/// A hero with a jetpack of `fuel` at (x, y) on an open board, the other far off.
-fn flier(x: i32, y: i32, fuel: u16) -> State {
-    let mut st = board(&[(x, y, 0), (20, 12, 1)]);
-    st.players[0].mount = jet(fuel);
-    st
-}
-
-/// The jetpack is the first kind of mount: picked up, the hero rides one with
-/// the kind's full tank and the one hit it takes.
-#[test]
-fn a_jetpack_is_a_mount() {
-    assert_eq!(*MountKind::Jetpack.spec(), MountSpec { fuel: 600, hits: 1, speed: 0 });
-    assert_eq!(MountKind::Jetpack.item(), Item::Jetpack);
-    assert_eq!(Mount::new(MountKind::Jetpack), Mount { kind: MountKind::Jetpack, fuel: 600, hits: 1 });
-    let mut st = board(&[(2, 2, 0), (20, 12, 1)]);
-    assert_eq!((st.players[0].mount, st.players[0].fuel()), (None, 0));
-    st.items[idx(3, 2)] = Some(Item::Jetpack);
-    hold(&mut st, 0, go(Dir::Right), 20);
-    let m = st.players[0].mount.expect("riding");
-    assert_eq!((m.kind, m.hits), (MountKind::Jetpack, 1));
-    assert!(m.fuel > 580 && m.fuel == st.players[0].fuel(), "a full tank: {}", m.fuel);
-}
+/// The plane's full tank.
+const TANK: u16 = MountKind::Plane.spec().fuel;
 
 /// A plane with `fuel` ticks left and both its hits still to take.
 fn plane(fuel: u16) -> Option<Mount> {
     Some(Mount { fuel, ..Mount::new(MountKind::Plane) })
 }
 
-/// The plane is the second kind of mount: picked up, the hero rides it with
-/// a full tank and two hits to take.
+/// A hero on a plane with `fuel` ticks left at (x, y) on an open board, the other far off.
+fn flier(x: i32, y: i32, fuel: u16) -> State {
+    let mut st = board(&[(x, y, 0), (20, 12, 1)]);
+    st.players[0].mount = plane(fuel);
+    st
+}
+
+/// Picked up, the hero rides a plane with a full tank and two hits to take.
 #[test]
 fn picking_up_a_plane_mounts_it() {
     assert_eq!(*MountKind::Plane.spec(), MountSpec { fuel: 900, hits: 2, speed: 3 });
     assert_eq!(MountKind::Plane.item(), Item::Plane);
     assert_eq!(Item::Plane.mount(), Some(MountKind::Plane));
-    assert_eq!(Item::Jetpack.mount(), Some(MountKind::Jetpack));
     assert_eq!(Item::Kick.mount(), None);
     let mut st = board(&[(2, 2, 0), (20, 12, 1)]);
+    assert_eq!((st.players[0].mount, st.players[0].fuel()), (None, 0));
     st.items[idx(3, 2)] = Some(Item::Plane);
     hold(&mut st, 0, go(Dir::Right), 20);
     let m = st.players[0].mount.expect("riding");
     assert_eq!((m.kind, m.hits), (MountKind::Plane, 2));
-    assert!(m.fuel > 880, "a full tank: {}", m.fuel);
+    assert!(m.fuel > 880 && m.fuel == st.players[0].fuel(), "a full tank: {}", m.fuel);
 }
 
-/// One ride at a time: another of the same kind fills it up, tank and hits;
-/// one of another kind takes its place. The hero stays up all along, even
-/// over a wall.
+/// Another plane fills up the one ridden, tank and hits. The hero stays up
+/// all along, even over a wall.
 #[test]
-fn another_ride_replaces_the_one_ridden() {
+fn another_plane_fills_it_up() {
     let mut st = flier(2, 2, 100);
+    st.players[0].mount = Some(Mount { kind: MountKind::Plane, fuel: 100, hits: 1 });
     st.tiles[idx(3, 2)] = Tile::Wall;
     st.items[idx(4, 2)] = Some(Item::Plane);
-    let until = |st: &mut State, x: i32| {
-        while tile_of(st.players[0].x) < x {
-            hold(st, 0, go(Dir::Right), 1);
-            assert!(st.players[0].flying(), "still up at {}", tile_of(st.players[0].x));
-        }
-        st.players[0].mount.expect("riding")
-    };
-    let m = until(&mut st, 4);
-    assert!(m.kind == MountKind::Plane && m.fuel > 895 && m.hits == 2, "a fresh plane: {m:?}");
-    st.players[0].mount = Some(Mount { kind: MountKind::Plane, fuel: 100, hits: 1 });
-    st.items[idx(7, 2)] = Some(Item::Plane);
-    let m = until(&mut st, 7);
-    assert!(m.kind == MountKind::Plane && m.fuel > 895 && m.hits == 2, "filled up, tank and hits: {m:?}");
-    st.items[idx(10, 2)] = Some(Item::Jetpack);
-    let m = until(&mut st, 10);
-    assert!(m.kind == MountKind::Jetpack && m.fuel > JET - 5 && m.hits == 1, "a jetpack instead: {m:?}");
+    while tile_of(st.players[0].x) < 4 {
+        hold(&mut st, 0, go(Dir::Right), 1);
+        assert!(st.players[0].flying(), "still up at {}", tile_of(st.players[0].x));
+    }
+    let m = st.players[0].mount.expect("riding");
+    assert!(m.fuel > TANK - 5 && m.hits == 2, "filled up, tank and hits: {m:?}");
 }
 
 /// A plane takes two hits for its rider, before the shield: the first leaves
@@ -2155,14 +2122,11 @@ fn a_plane_takes_two_hits() {
 /// An ice spike costs a ride one of its hits instead of freezing the rider.
 #[test]
 fn an_ice_spike_costs_a_ride_a_hit() {
-    for kind in [MountKind::Jetpack, MountKind::Plane] {
-        let mut st = board(&[(4, 2, 0), (20, 12, 1)]);
-        st.players[0].mount = Some(Mount::new(kind));
-        st.players[0].chill();
-        let p = &st.players[0];
-        assert_eq!(p.frozen, 0, "{kind:?}: not frozen");
-        assert_eq!(p.mount.map(|m| m.hits), Some(kind.spec().hits - 1), "{kind:?}: a hit taken");
-    }
+    let mut st = flier(4, 2, TANK);
+    st.players[0].chill();
+    let p = &st.players[0];
+    assert_eq!(p.frozen, 0, "not frozen");
+    assert_eq!(p.mount.map(|m| m.hits), Some(1), "a hit taken");
 }
 
 /// A plane goes three speed levels faster than its rider walks, past the top
@@ -2201,26 +2165,10 @@ fn a_planes_last_hit_over_a_wall_lands_beside_it() {
     assert_eq!((x - 4).abs() + (y - 4).abs(), 1, "next to where it was");
 }
 
-/// Picking up a jetpack sets the hero flying with a full tank; another one
-/// fills it up again.
-#[test]
-fn picking_up_a_jetpack_fills_it() {
-    let mut st = board(&[(2, 2, 0), (20, 12, 1)]);
-    st.items[idx(3, 2)] = Some(Item::Jetpack);
-    hold(&mut st, 0, go(Dir::Right), 20);
-    assert!(st.players[0].flying() && st.players[0].fuel() > JET - 20, "flying with a full tank");
-    st.players[0].mount = jet(100);
-    st.items[idx(6, 2)] = Some(Item::Jetpack);
-    while tile_of(st.players[0].x) < 6 {
-        hold(&mut st, 0, go(Dir::Right), 1);
-    }
-    assert!(st.players[0].fuel() > JET - 5, "filled up again: {}", st.players[0].fuel());
-}
-
 /// Flying goes through walls, crates and bombs, and not off the board.
 #[test]
-fn a_jetpack_flies_through_walls_crates_and_bombs() {
-    let mut st = flier(2, 2, JET);
+fn a_plane_flies_through_walls_crates_and_bombs() {
+    let mut st = flier(2, 2, TANK);
     st.players[0].kick = true;
     st.tiles[idx(4, 2)] = Tile::Wall;
     st.tiles[idx(6, 2)] = Tile::Crate;
@@ -2235,7 +2183,7 @@ fn a_jetpack_flies_through_walls_crates_and_bombs() {
 /// The tank running dry over a wall, the hero comes down beside it, in the
 /// middle of a cell it can stand in, on its own layer.
 #[test]
-fn a_jetpack_running_out_over_a_wall_lands_beside_it() {
+fn a_plane_running_out_over_a_wall_lands_beside_it() {
     let mut st = flier(4, 4, 2);
     for (x, y) in [(4, 4), (4, 3), (3, 4)] {
         st.tiles[idx(x, y)] = Tile::Wall;
@@ -2250,11 +2198,12 @@ fn a_jetpack_running_out_over_a_wall_lands_beside_it() {
     assert_eq!((x - 4).abs() + (y - 4).abs(), 1, "next to where it was");
 }
 
-/// Fire costs a flying hero its jetpack, as a shield: not the bubble, not
-/// the shield, and a moment to get away.
+/// The hit that takes a plane brings its rider down out of the fire, neither
+/// trapped nor cost the shield, with a moment to get away.
 #[test]
-fn a_hit_costs_the_jetpack_not_the_shield() {
+fn a_planes_last_hit_brings_it_down_out_of_the_fire() {
     let mut st = flier(4, 2, 300);
+    st.players[0].mount = Some(Mount { kind: MountKind::Plane, fuel: 300, hits: 1 });
     st.players[0].shield = 1;
     st.flames[idx(4, 2)] = FLAME_TICKS;
     hold(&mut st, 0, IDLE, 2);
@@ -2262,7 +2211,7 @@ fn a_hit_costs_the_jetpack_not_the_shield() {
     assert!(p.trapped == 0 && p.alive, "not trapped");
     assert_eq!(p.shield, 1, "the shield is still there");
     assert!(p.invuln > 0, "a moment to get away");
-    assert!(!p.flying(), "the jetpack is gone");
+    assert!(!p.flying(), "the plane is gone");
     assert_eq!(st.flames[idx(tile_of(p.x), tile_of(p.y))], 0, "it came down out of the fire");
 }
 
@@ -2283,7 +2232,7 @@ fn no_bomb_from_the_air_over_a_wall() {
 #[test]
 fn flying_over_a_hole_keeps_the_layer() {
     let mut st = layered_board(&[(2, 2, 0, Layer::Ground), (20, 12, 1, Layer::Ground)]);
-    st.players[0].mount = jet(JET);
+    st.players[0].mount = plane(TANK);
     st.tiles[idx(4, 2)] = Tile::Hole;
     st.tiles[lidx(Layer::Under, 4, 2)] = Tile::Hole;
     st.tiles[idx(7, 2)] = Tile::Stairs;
@@ -2297,53 +2246,51 @@ fn flying_over_a_hole_keeps_the_layer() {
 /// foot it would go all the way round.
 #[test]
 fn a_flying_bot_takes_a_short_cut_through_walls() {
-    for kind in [MountKind::Jetpack, MountKind::Plane] {
-        let mut st = flier(2, 6, JET);
-        st.players[0].mount = Some(Mount::new(kind));
-        // a wall from top to bottom but for a gap far below
-        for y in 0..H - 1 {
-            st.tiles[idx(4, y)] = Tile::Wall;
-        }
-        st.items[idx(6, 6)] = Some(Item::Kick);
-        let mut brain = ai::Brain::new(3);
-        for _ in 0..120 {
-            let input = ai::think(&st, 0, &mut brain);
-            step(&mut st, &[input, IDLE]);
-        }
-        let (x, y) = (tile_of(st.players[0].x), tile_of(st.players[0].y));
-        assert!(st.players[0].kick, "{kind:?}: picked up the kick behind the wall, at ({x}, {y})");
+    let mut st = flier(2, 6, TANK);
+    // a wall from top to bottom but for a gap far below
+    for y in 0..H - 1 {
+        st.tiles[idx(4, y)] = Tile::Wall;
     }
+    st.items[idx(6, 6)] = Some(Item::Kick);
+    let mut brain = ai::Brain::new(3);
+    for _ in 0..120 {
+        let input = ai::think(&st, 0, &mut brain);
+        step(&mut st, &[input, IDLE]);
+    }
+    let (x, y) = (tile_of(st.players[0].x), tile_of(st.players[0].y));
+    assert!(st.players[0].kick, "picked up the kick behind the wall, at ({x}, {y})");
 }
 
-/// A bot does not trade its ride for a worse one: on a fresh plane it leaves
-/// a jetpack alone, with the plane nearly dry it takes it.
+/// A bot leaves a plane alone while its own has a full tank and every hit
+/// left, and takes it when its own is nearly dry.
 #[test]
-fn a_bot_keeps_the_better_ride() {
-    for (fuel, wants) in [(900, MountKind::Plane), (100, MountKind::Jetpack)] {
-        let mut st = board(&[(2, 2, 0), (20, 12, 1)]);
-        st.players[0].mount = plane(fuel);
-        st.items[idx(5, 2)] = Some(Item::Jetpack);
+fn a_bot_takes_a_plane_when_it_needs_one() {
+    for (fuel, takes) in [(TANK, false), (100, true)] {
+        let mut st = flier(2, 2, fuel);
+        st.items[idx(5, 2)] = Some(Item::Plane);
         let mut brain = ai::Brain::new(3);
         for _ in 0..90 {
+            if !takes {
+                st.players[0].mount = plane(TANK);
+            }
             let input = ai::think(&st, 0, &mut brain);
             step(&mut st, &[input, IDLE]);
         }
-        assert_eq!(st.players[0].mount.map(|m| m.kind), Some(wants), "with {fuel} fuel on the plane");
+        assert_eq!(st.items[idx(5, 2)].is_none(), takes, "with {fuel} fuel in its own");
     }
 }
 
 /// A flying bot never has its tank run dry over what it cannot stand on.
 #[test]
 fn a_flying_bot_never_lands_in_a_wall() {
-    let runs = [MountKind::Jetpack, MountKind::Plane].into_iter().flat_map(|k| [maps::first(Mode::Battle), four_layers()].map(|m| (k, m)));
-    for (kind, map, seed) in runs.flat_map(|(k, m)| (0..12u64).map(move |s| (k, m, s))) {
+    for (map, seed) in [maps::first(Mode::Battle), four_layers()].into_iter().flat_map(|m| (0..12u64).map(move |s| (m, s))) {
         let specs: Vec<PlayerSpec> = (0..4).map(|i| PlayerSpec { team: i, hero: i, skin: 0 }).collect();
         let mut st = new_game(map, seed, &specs);
         let mut brains: Vec<ai::Brain> = (0..4).map(|i| ai::Brain::new(seed * 10 + i)).collect();
         for _ in 0..2400 {
             if matches!(st.phase, Phase::Playing) {
                 for p in st.players.iter_mut().filter(|p| p.alive && p.fuel() == 0 && p.trapped == 0) {
-                    p.mount = Some(Mount { fuel: kind.spec().fuel / 4, ..Mount::new(kind) });
+                    p.mount = plane(TANK / 4);
                 }
             }
             let landing: Vec<bool> = st.players.iter().map(|p| p.alive && p.fuel() == 1 && p.invuln == 0).collect();
@@ -2351,7 +2298,7 @@ fn a_flying_bot_never_lands_in_a_wall() {
             for (i, p) in st.players.iter().enumerate() {
                 if landing[i] {
                     let (x, y) = (tile_of(p.x), tile_of(p.y));
-                    assert!(walkable(st.tile_at(p.layer, x, y)), "{kind:?} map {map} seed {seed}: bot {i} ran dry over {:?} at ({x}, {y})", st.tile_at(p.layer, x, y));
+                    assert!(walkable(st.tile_at(p.layer, x, y)), "map {map} seed {seed}: bot {i} ran dry over {:?} at ({x}, {y})", st.tile_at(p.layer, x, y));
                 }
             }
             step(&mut st, &inputs);
@@ -2379,7 +2326,7 @@ fn a_flying_bot_takes_a_hole_only_on_foot() {
             st.tiles[lidx(Layer::Under, 4, y)] = Tile::Floor;
         }
         st.items[lidx(Layer::Under, 4, 8)] = Some(Item::Kick);
-        st.players[0].mount = jet(fuel);
+        st.players[0].mount = plane(fuel);
         let mut brain = ai::Brain::new(1);
         for _ in 0..300 + 3 * fuel as u32 {
             let p = &st.players[0];
@@ -2396,7 +2343,7 @@ fn a_flying_bot_takes_a_hole_only_on_foot() {
 /// Running dry almost across a wall, a hero comes down on the far side,
 /// nearest to where it is, not back where it came from.
 #[test]
-fn a_jetpack_running_dry_mid_crossing_lands_ahead() {
+fn a_plane_running_dry_mid_crossing_lands_ahead() {
     for d in [Dir::Right, Dir::Down] {
         let mut st = flier(6, 6, 1);
         for k in 0..W.max(H) {
@@ -2425,7 +2372,7 @@ fn a_hero_does_not_come_down_onto_a_monster() {
     for m in &mut st.monsters {
         m.act = Act::Roam;
     }
-    st.players[0].mount = jet(1);
+    st.players[0].mount = plane(1);
     // nearer the monster's cell than any other
     st.players[0].x = center(6) - 300;
     hold(&mut st, 0, IDLE, 1);
@@ -2544,7 +2491,7 @@ fn digging_in_needs_the_ground_under_free_feet() {
     tried(&|p| p.digs = 0);
     tried(&|p| p.trapped = 100);
     tried(&|p| p.frozen = 100);
-    tried(&|p| p.mount = jet(300));
+    tried(&|p| p.mount = plane(300));
     tried(&|p| p.layer = Layer::Upper);
 }
 

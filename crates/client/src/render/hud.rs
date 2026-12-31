@@ -68,7 +68,7 @@ pub(super) fn draw_hud(ctx: &CanvasRenderingContext2d, v: &View, teams: bool) {
                 (Item::Blink, p.blinks),
                 (Item::Burrow, p.digs.max(p.burrowing() as u8)),
                 // a ride counts the hits it still takes, as shields do
-                (p.mount.map_or(Item::Jetpack, |m| m.kind.item()), p.mount.map_or(0, |m| m.hits.max(1))),
+                (p.mount.map_or(Item::Plane, |m| m.kind.item()), p.mount.map_or(0, |m| m.hits.max(1))),
             ];
             let has: Vec<(Item, u8)> = has.into_iter().filter(|h| h.1 > 0).collect();
             // closer together when there are too many beside the player's dot

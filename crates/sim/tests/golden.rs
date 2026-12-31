@@ -77,7 +77,7 @@ struct PlayerSeen<'a> {
     remote: bool,
     blinks: &'a u8,
     /// The mount's fuel, left out while 0, so that the rounds played before
-    /// there were jetpacks keep their fingerprints.
+    /// there were mounts keep their fingerprints.
     #[serde(skip_serializing_if = "grounded")]
     wings: u16,
     /// What it rides and the hits that has left, left out on foot.

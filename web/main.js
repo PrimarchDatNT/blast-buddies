@@ -12,7 +12,7 @@ const cat = JSON.parse(App.catalog());
 // they are needed, and what hangs on them is drawn as they arrive. Without one the
 // game draws vectors; a round waits for its own (`enter`).
 const BOMB_ART = ['bombs', 'eye', 'storm', 'energy', 'emerald'];
-const PLAY_ART = ['heroes', 'items', 'fin', 'jetpack', 'airdrop', 'planes'];
+const PLAY_ART = ['heroes', 'items', 'fin', 'airdrop', 'planes'];
 const BOSS_ART = ['boss', 'crab', 'leopard', 'mole', 'beetle', 'hippo', 'scorpion'];
 const ART = {
   bombs: BOMB_ART,

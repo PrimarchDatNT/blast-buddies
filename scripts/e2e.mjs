@@ -385,7 +385,7 @@ const newPage = async (init = cuttable) => {
   let s = await state(page);
   check(s.players.length === 1 && !s.boss && s.monsters === 0 && s.crates > 40, `practice: alone with ${s.crates} crates`);
   await hold(page, 'ArrowDown', 200);
-  await page.evaluate(() => window.blastBuddies.app.give(13));
+  await page.evaluate(() => window.blastBuddies.app.give(12));
   await sleep(150);
   const had = (await state(page)).players[0].digs;
   await shot(page, '2c-practice');

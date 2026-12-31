@@ -30,7 +30,6 @@ pub(super) fn item_fill(item: Item) -> &'static str {
         Item::Remote => "#55657f",
         Item::Blink => "#ff4fb0",
         Item::Skull => "#6b6478",
-        Item::Jetpack => "#3aa0e8",
         Item::Plane => "#39c46e",
         Item::Burrow => "#c98a4a",
     }
@@ -124,20 +123,6 @@ pub(super) fn item_glyph(ctx: &CanvasRenderingContext2d, item: Item, x: f64, y: 
             inked(ctx, "#e8413a", 1.2);
             circle(ctx, x - s * 0.05, y + s * 0.25, s * 0.28);
             inked(ctx, GOLD, 1.0);
-        }
-        Item::Jetpack => {
-            // a square machine with a wing on each side and two flames under it
-            for side in [-1.0, 1.0] {
-                let at = |dx: f64, dy: f64| (x + side * s * dx, y + s * dy);
-                poly(ctx, &[at(0.12, 0.35), at(0.44, 0.35), at(0.28, 0.95)]);
-                inked(ctx, "#ffb020", 1.0);
-                poly(ctx, &[at(0.4, -0.35), at(1.0, -0.75), at(0.92, -0.3), at(0.4, 0.1)]);
-                inked(ctx, "#e8413a", 1.1);
-            }
-            rrect(ctx, x - s * 0.52, y - s * 0.7, s * 1.04, s * 1.1, s * 0.14);
-            inked(ctx, "#eef3fa", 1.2);
-            rrect(ctx, x - s * 0.2, y - s * 0.35, s * 0.4, s * 0.4, s * 0.06);
-            inked(ctx, "#35d6f2", 1.1);
         }
         Item::Plane => {
             // a small plane seen from above, nose up: wings, tail, body, cockpit
