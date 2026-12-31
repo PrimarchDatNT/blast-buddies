@@ -1,6 +1,7 @@
 //! Heroes digging under the ground (`bb_sim`'s `burrow`). They are gone from the
 //! map: all there is to see of one, for itself as for everybody, is a
-//! shark's fin that stands out of the floor over the spot it is under.
+//! shark's fin that stands out of the floor over the spot it is under, and the
+//! water it cuts through (`wake`).
 
 use super::*;
 use bb_sim::BURROW_TICKS;
@@ -14,7 +15,9 @@ const HALF: f64 = T / 2.0 - 2.0;
 /// The side of the fin's cell as it is drawn, and how far under the middle of
 /// the hero's cell it stands, in px.
 const FIN_CELL: f64 = 58.0;
-const FIN_FOOT: f64 = 9.0;
+pub(super) const FIN_FOOT: f64 = 9.0;
+/// Turned further than this from its side, the fin is seen edge on (`Swim::side`).
+const EDGE_ON: f64 = 0.36;
 /// How far over the feet of a hero under the ground its name goes.
 pub(super) const FIN_ROOM: f64 = 50.0;
 
@@ -46,6 +49,12 @@ pub(super) fn fin_order((gx, gy): (f64, f64), tiles: &[Tile], open: Option<&[boo
     block.max(board)
 }
 
+/// How deep a hero is, 0 standing to 1 gone, `k` (0..1) of the way in: it hops, then
+/// plunges.
+fn plunge(k: f64) -> f64 {
+    k * (2.0 * k - 1.0)
+}
+
 /// Hero `i`, `k` (0..1) of the way into the ground.
 pub(super) fn draw_sinking(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: usize, k: f64) {
     let (gx, gy) = player_grid(v, i);
@@ -54,48 +63,52 @@ pub(super) fn draw_sinking(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i:
     ctx.begin_path();
     ctx.rect(x - T, y - 2.5 * T, 2.0 * T, 2.5 * T + 2.0);
     ctx.clip();
-    let _ = ctx.translate(0.0, k * DEEP);
+    let _ = ctx.translate(0.0, plunge(k) * DEEP);
     draw_player(ctx, v, fx, i);
     ctx.restore();
 }
 
 /// How far (0..1) the fin of a hero with `dug` ticks left stands out of the
 /// ground: up once the hero is in, down again as its time runs out.
-fn fin_out(dug: u16) -> f64 {
+pub(super) fn fin_out(dug: u16) -> f64 {
     let since = BURROW_TICKS.saturating_sub(dug) as f64 - DIVE_MS / 1000.0 * TICK_HZ as f64;
     (since / 10.0).min(dug as f64 / 24.0).clamp(0.0, 1.0)
 }
 
 /// The shark's fin over hero `i`, cutting through the floor the way it goes.
-pub(super) fn draw_fin(ctx: &CanvasRenderingContext2d, v: &View, i: usize) {
+pub(super) fn draw_fin(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: usize) {
     let p = &v.st.players[i];
     let (gx, gy) = player_grid(v, i);
     let (x, y) = pos(gx, gy);
     let y = y + FIN_FOOT;
-    let (dx, _) = p.facing.delta();
+    let (side, pace) = fx.swims.get(i).and_then(Option::as_ref).map_or((p.facing.delta().0 as f64, 0.0), |s| (s.side, s.pace));
+    let edge_on = side.abs() < EDGE_ON;
     let out = fin_out(p.dug);
-    let sway = if p.moving { (v.time / 85.0).sin() * 0.1 } else { (v.time / 420.0).sin() * 0.05 };
+    // it leans back as it swims
+    let sway = (v.time / 85.0).sin() * 0.07 * pace + (v.time / 420.0).sin() * 0.05 * (1.0 - pace) - side * pace * 0.08;
     ctx.save();
     ctx.begin_path();
     ctx.rect(x - T, y - 2.0 * T, 2.0 * T, 2.0 * T);
     ctx.clip();
     let _ = ctx.translate(x, y + (1.0 - out) * FIN_CELL);
     let _ = ctx.rotate(sway);
-    if dx < 0 {
-        let _ = ctx.scale(-1.0, 1.0);
+    if !edge_on {
+        // narrower as it turns
+        let _ = ctx.scale(side, 1.0);
     }
     if sprites::loaded(Sheet::Fin) {
         // a little deeper than its flat foot, which would show as it sways
-        sprites::draw(ctx, Sheet::Fin, (dx == 0) as usize, false, (-FIN_CELL / 2.0, 4.0 - FIN_CELL, FIN_CELL, FIN_CELL));
+        sprites::draw(ctx, Sheet::Fin, edge_on as usize, false, (-FIN_CELL / 2.0, 4.0 - FIN_CELL, FIN_CELL, FIN_CELL));
     } else {
-        let w = if dx == 0 { 6.0 } else { 17.0 };
+        let w = if edge_on { 6.0 } else { 17.0 };
         ctx.begin_path();
         ctx.move_to(-w, 6.0);
-        ctx.quadratic_curve_to(-w * 0.4, -18.0, if dx == 0 { 0.0 } else { -14.0 }, -40.0);
+        ctx.quadratic_curve_to(-w * 0.4, -18.0, if edge_on { 0.0 } else { -14.0 }, -40.0);
         ctx.quadratic_curve_to(w * 0.7, -26.0, w, 6.0);
         inked(ctx, "#5b84b4", 2.4);
     }
     ctx.restore();
+    wake::draw_foam(ctx, (x, y), side, pace, out, v.time);
 }
 
 #[cfg(test)]
@@ -110,6 +123,14 @@ mod tests {
         assert_eq!(fin_out(BURROW_TICKS / 2), 1.0);
         assert!(fin_out(12) < 1.0 && fin_out(12) > fin_out(6), "it warns that the time runs out");
         assert_eq!(fin_out(0), 0.0);
+    }
+
+    /// Going in, a hero hops first and then goes down faster and faster, out of sight.
+    #[test]
+    fn a_hero_hops_and_plunges() {
+        assert_eq!((plunge(0.0), plunge(1.0)), (0.0, 1.0));
+        assert!((-0.2..-0.1).contains(&plunge(0.25)), "a little hop");
+        assert!((26..=100).all(|k| plunge(k as f64 / 100.0) > plunge((k - 1) as f64 / 100.0)), "then only down");
     }
 
     /// The fin comes over the blocks that would hide it, and under a hero who

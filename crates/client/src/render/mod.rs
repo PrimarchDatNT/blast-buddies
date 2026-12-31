@@ -52,6 +52,7 @@ mod sheets;
 mod layers;
 mod burrow;
 mod muns;
+mod wake;
 
 pub(crate) use fx::*;
 pub(crate) use themes::*;
@@ -440,8 +441,13 @@ enum Obj {
     Bomb(usize),
     Death(usize),
     Player(usize),
-    /// The fin over a hero digging under the ground.
+    /// The fin over a hero digging under the ground, and the wake behind it.
     Fin(usize),
+    Wake(usize),
+    /// The rings of a splash, and its crown.
+    Rings(usize),
+    /// The half of it in front of the hero, or behind.
+    Crown(usize, bool),
     Monster(usize),
 }
 
@@ -627,6 +633,22 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
             objs.push((fin_order((gx, gy), tiles, boards.map(|d| &d.open[..])).max(gy), 5, Obj::Fin(i)));
         }
     }
+    if level != Level::Upper {
+        // on the floor, or on the blocks the fin went under
+        let over = |at: (f64, f64)| fin_order(at, tiles, boards.map(|d| &d.open[..]));
+        for (i, s) in fx.swims.iter().enumerate() {
+            if let Some(s) = s {
+                objs.push((s.places().map(over).fold(0.0, f64::max), 0, Obj::Wake(i)));
+            }
+        }
+        for (k, s) in fx.splashes.iter().enumerate() {
+            objs.push((over(s.at), 0, Obj::Rings(k)));
+            // round the hero, who is drawn at 5
+            for (at, front) in [(4, false), (6, true)] {
+                objs.push((over(s.at).max(s.at.1), at, Obj::Crown(k, front)));
+            }
+        }
+    }
     for (k, m) in st.monsters.iter().enumerate() {
         objs.push((monster_feet(m).1, 5, Obj::Monster(k)));
         if let Act::Frost { t, .. } = m.act {
@@ -695,8 +717,15 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
             },
             Obj::Fin(i) => match fx.dive(i, true, v.time) {
                 Some(k) => draw_sinking(ctx, v, fx, i, k),
-                None => draw_fin(ctx, v, i),
+                None => draw_fin(ctx, v, fx, i),
             },
+            Obj::Wake(i) => {
+                if let (Some(Some(s)), Some(p)) = (fx.swims.get(i), st.players.get(i)) {
+                    wake::draw_wake(ctx, s, if buried(p) { fin_out(p.dug) } else { 0.0 }, v.time);
+                }
+            }
+            Obj::Rings(k) => wake::draw_rings(ctx, &fx.splashes[k], v.time),
+            Obj::Crown(k, front) => wake::draw_crown(ctx, &fx.splashes[k], front, v.time),
             Obj::Monster(k) => {
                 let m = &st.monsters[k];
                 let (x, y) = monster_feet(m);
