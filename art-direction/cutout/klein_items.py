@@ -49,13 +49,13 @@ WHAT = {
     "blink": (GREEN, "A whirlpool like a fat round lollipop: one thick white band and one thick hot pink band wind side by side in a spiral, three turns from the rim into the middle. A small golden star sits on its upper right edge."),
     "skull": (GREEN, "A cute chubby pale lilac cartoon skull with big dark eye sockets, a small glowing red eye in each, and two crossed bones behind it."),
     "plane": (MAGENTA, "A chubby toy propeller plane seen from above, flying to the upper right, with wide teal wings and a teal tail, a cream body, a blue glass cockpit and a round red nose with a propeller."),
-    "burrow": (MAGENTA, "A big shark's dorsal fin cutting up out of a round heap of brown earth: a broad steel blue triangle with a curved front edge, its tip swept back to the right, as wide at its foot as it is tall. The brown earth cracks open round its foot and a few round clods of earth fly off to both sides."),
+    "burrow": (MAGENTA, "One big shark's dorsal fin bursting up out of a round splash of water: a single broad triangle seen exactly from its side, as wide at its foot as it is tall, with a long curved front edge on the left and its one pointed tip swept back to the right, deep ocean blue at the foot melting into bright turquoise at the tip, a glowing cyan rim along its front edge. Round its foot stands a ring of plump light blue water with short rounded splash points and thick white foam bubbles along its bottom edge, and a round water drop flies off on each side."),
     "side": (MAGENTA, "A sleek shark's dorsal fin alone, seen exactly from its side: tall and sharply swept back, its front edge on the left one long elegant curve, its pointed tip leaning far back to the right, its back edge deeply hollow like a crescent. Deep ocean blue at the foot melting into bright turquoise at the tip, a thin glowing cyan rim along the front edge, cut off straight and flat at the bottom. Only the fin, no shark, no body."),
     "front": (MAGENTA, "A shark's dorsal fin alone, seen exactly from the front, edge on: a very slim tall upright blade like a knife, exactly the same on its left and right, one bright cyan ridge line running straight up its middle, a pointed tip at the top, only slightly wider toward the bottom. Deep ocean blue at the foot melting into bright turquoise at the tip, cut off straight and flat at the bottom. Only the fin, no shark, no body."),
 }
-# the seed kept of each. The side view came out the other way round, going right,
-# which is how the game takes it
-PICKS = {name: 2 for name in WHAT} | {"needle": 1, "glove": 1, "blink": 3, "skull": 1, "burrow": 103, "side": 13, "front": 13}
+# the seed kept of each. The side view, and the fin of the burrow icon, came out the
+# other way round, going right, which is how the game takes them
+PICKS = {name: 2 for name in WHAT} | {"needle": 1, "glove": 1, "blink": 3, "skull": 1, "burrow": 32, "side": 13, "front": 13}
 # how much of a view's height is kept from the top: the front came out with a point at
 # its foot
 KEPT = {"side": 1.0, "front": 0.9}
