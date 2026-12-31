@@ -16,22 +16,23 @@ use crate::solid::{self, Loft, Look, Mark, Part, Rgb, Ring, SP, Skin, rgb};
 
 const INK: Rgb = rgb(0x17122a);
 const PLATE: Skin = Skin::plain([rgb(0x211d42), rgb(0x353369), rgb(0x5b5da3)]);
-const LIMB: Skin = Skin::plain([rgb(0x1b1838), rgb(0x2b2958), rgb(0x4b4c8c)]);
 /// Where the arms are jointed, and the tusks held.
 const JOINT: Skin = Skin::plain([rgb(0x0f0c20), rgb(0x1a1634), rgb(0x2e2a58)]);
 const BONE: Skin = Skin::plain([rgb(0x7fb8a8), rgb(0xc2f0de), rgb(0xf1fff8)]);
 const JAW_BONE: Skin = Skin::plain([rgb(0x64998e), rgb(0x9fd6c4), rgb(0xd6f8ea)]);
 const GULLET: Skin = Skin::plain([rgb(0x4a1040), rgb(0x7c1f63), rgb(0xa93a84)]);
 /// Dark at the root, glowing towards the tip.
-const FIN: Skin = Skin { root: [rgb(0x11854a), rgb(0x27bd57), rgb(0x66e077)], tip: [rgb(0x67dc42), rgb(0xaefa58), rgb(0xe8ffa6)] };
-/// Dark horn, paler towards the point.
-const TUSK: Skin = Skin { root: [rgb(0x23264e), rgb(0x3a4078), rgb(0x636cb0)], tip: [rgb(0x6d69b4), rgb(0xa8a2e4), rgb(0xe9e4ff)] };
+const FIN: Skin = Skin { root: [rgb(0x11854a), rgb(0x27bd57), rgb(0x66e077)], tip: [rgb(0x67dc42), rgb(0xaefa58), rgb(0xe8ffa6)], half: 0.5 };
+/// Violet at the cheek, running into cyan towards the point.
+const TUSK: Skin = Skin { root: [rgb(0x3b1a94), rgb(0x6a33da), rgb(0x9c6bff)], tip: [rgb(0x08a6c4), rgb(0x1fe0ee), rgb(0xb4fdff)], half: 0.34 };
 const VEIN: Rgb = rgb(0x12924a);
 const SEAM: Rgb = rgb(0xb04dff);
 /// What runs down its arms.
 const VIOLET: Rgb = rgb(0x7c2ae0);
 const RAGE: Rgb = rgb(0xff3d9a);
 const EYE: Rgb = rgb(0xa32bff);
+/// The lit half of a tooth and the other.
+const TOOTH: (Rgb, Rgb) = (rgb(0xffffff), rgb(0xb9c3e6));
 const GLINT: Rgb = rgb(0xf6dcff);
 
 // ---------------------------------------------------------------- how it holds itself
@@ -129,6 +130,32 @@ const TUSK_WAY: [V3; 4] = [[-0.32, 0.56, 0.30], [0.02, 0.92, -0.42], [0.88, 0.88
 /// Where on the cheek it is held, and how far along it.
 const TUSK_ROOT: V3 = [0.10, 0.34, -0.02];
 const TUSK_HELD: f64 = 0.27;
+/// How thick an arm is on its way from the shoulder (0) by the elbow (0.5) to the wrist (1):
+/// muscle over both bones, thin at the joints.
+const FLESH: [(f64, f64); 10] = [
+    (-0.14, 0.10), (-0.06, 0.25), (0.06, 0.300), (0.18, 0.270), (0.32, 0.205), (0.45, 0.172), (0.55, 0.180), (0.66, 0.228), (0.78, 0.225), (0.90, 0.165),
+];
+/// And on from there: how far from the wrist to the palm, how far beyond, and how thick.
+const HAND: [(f64, f64, f64); 4] = [(0.45, 0.0, 0.150), (1.0, -0.02, 0.180), (1.0, 0.07, 0.165), (1.0, 0.13, 0.070)];
+const NONE: (f64, f64) = (1.0, 0.0);
+/// From where to where on that way it goes round the elbow.
+const BENDS: (f64, f64) = (0.32, 0.68);
+/// How a row of teeth stands: how many on each side, from where to where ahead, how far up
+/// the bone (in parts of its height) they start, how long the longest is, up or down, and
+/// how far they lean out of the mouth.
+#[derive(Clone, Copy)]
+struct Teeth {
+    count: usize,
+    from: f64,
+    to: f64,
+    edge: f64,
+    long: f64,
+    up: f64,
+    out: f64,
+}
+const UPPER: Teeth = Teeth { count: 6, from: 0.10, to: 1.04, edge: -0.40, long: 0.29, up: -1.0, out: 0.55 };
+/// Half a tooth on from those over them, for the two to lock.
+const LOWER: Teeth = Teeth { count: 5, from: 0.16, to: 0.90, edge: 0.45, long: 0.24, up: 1.0, out: -0.50 };
 /// How far the claws reach on from the hand.
 const CLAW: f64 = 0.50;
 /// The stripes along the trunk: how far from the top of its back, as a part of the way
@@ -512,12 +539,13 @@ impl Sandfin {
         let stripes = [1.0, -1.0].iter().flat_map(|side| {
             STRIPES.map(|(turn, from, to)| {
                 let (from, to) = (if from < 0.0 { 2.0 } else { first + from }, first + to);
-                let via = (0..=12).map(|k| (mix(from, to, k as f64 / 12.0), 0.25 + side * turn)).collect();
-                Mark::Vein { via, start: 0.4 }
+                let via = (0..=8).map(|k| (mix(from, to, k as f64 / 8.0), 0.25 + side * turn)).collect();
+                Mark::Vein { via }
             })
         });
-        let mut whole = Part::new(Loft::new(&rings).hollow(), PLATE).with(stripes.collect());
+        let mut whole = Part::new(Loft::new(&rings), PLATE).with(stripes.collect());
         whole.near = Loft::new(&trunk).above().map(|l| solid::near(l.mid()));
+        whole.joined = Some(solid::ALL);
         out.push(whole);
 
         self.fin(&mut out, &body);
@@ -532,6 +560,8 @@ impl Sandfin {
     /// The tall fin on its back.
     fn fin(&self, out: &mut Vec<Part>, body: &Axes) {
         let tall = self.h(FIN_UP);
+        // aslant on its back, level where the sand cuts it as it swims
+        let slant = ((1.42 - tall) / 0.42).clamp(0.0, 1.0);
         let rings: [Ring; 9] = std::array::from_fn(|k| {
             let t = k as f64 / 8.0;
             let lean = self.bend.x * t * t;
@@ -540,7 +570,7 @@ impl Sandfin {
             // under the sand it is all there is to see, so from the front too it is a fin
             let thick = mix(0.12, 0.27, (tall - 1.0) / 0.42) * (1.0 - t).powf(0.85) + 0.016;
             let m = body(f, lean, z);
-            Ring { at: m, a: sub(body(f + long, lean, z + 0.12 * (1.0 - t) - 0.05 * t), m), b: sub(body(f, lean + thick, z), m) }
+            Ring { at: m, a: sub(body(f + long, lean, z + slant * (0.12 - 0.17 * t) * (1.0 - t)), m), b: sub(body(f, lean + thick, z), m) }
         });
         // rays from its root to its back edge, on both sides
         let ray = |t0: f64, t1: f64, side: f64| Mark::Line {
@@ -549,12 +579,12 @@ impl Sandfin {
             color: VEIN,
         };
         let rays = [1.0, -1.0].iter().flat_map(|&s| [ray(0.20, 0.27, s), ray(0.29, 0.35, s)]).collect();
-        out.push(Part::new(Loft::new(&rings).hollow(), FIN).with(rays).lifted(0.12));
+        out.push(Part::new(Loft::new(&rings), FIN).with(rays).lifted(0.12));
     }
 
     /// The mask, the jaw under it and the cheek fins.
     fn skull(&self, out: &mut Vec<Part>, head: &Axes) {
-        let mask = [(-0.26, 0.08, 0.18, 0.13), (-0.10, 0.10, 0.37, 0.25), (0.14, 0.10, 0.45, 0.30), (0.40, 0.07, 0.39, 0.25), (0.64, 0.01, 0.27, 0.18), (0.86, -0.05, 0.15, 0.11), (1.00, -0.08, 0.05, 0.04)];
+        let mask = [(-0.26, 0.08, 0.18, 0.13), (-0.10, 0.10, 0.37, 0.25), (0.14, 0.10, 0.45, 0.30), (0.40, 0.07, 0.39, 0.25), (0.64, 0.01, 0.27, 0.18), (0.86, -0.05, 0.15, 0.11), (1.00, -0.08, 0.06, 0.05), (1.03, -0.085, 0.015, 0.012)];
         let rings: Vec<Ring> = mask.iter().map(|&(f, z, w, h)| ring(head, f, z, w, h)).collect();
         let shut = if self.blink < 0.0 || self.what == What::Dazed { 0.25 } else { 1.0 };
         let mut marks = Vec::new();
@@ -562,10 +592,10 @@ impl Sandfin {
             // turn 0 is its left, a quarter its top
             let at = |row: f64, turn: f64| (row, 0.25 - side * (0.25 - turn));
             let almond = |from: f64, to: f64, mid: f64, tall: f64| -> Vec<(f64, f64)> {
-                (0..12).map(|k| {
-                    let (s, c) = (k as f64 / 12.0 * TAU).sin_cos();
+                (0..24).map(|k| {
+                    let (s, c) = (k as f64 / 24.0 * TAU).sin_cos();
                     let row = mix(from, to, 0.5 - 0.5 * c);
-                    at(row, mid + 0.016 * c + s * tall * (1.0 - 0.45 * c.abs()))
+                    at(row, mid + 0.016 * c + s * s.abs().sqrt() * tall)
                 }).collect()
             };
             marks.push(Mark::Patch { edge: almond(2.30, 3.75, 0.100, 0.040 * shut), color: EYE.mix(RAGE, self.rage.x * 0.6), inked: true });
@@ -582,14 +612,19 @@ impl Sandfin {
         let (s, c) = open.sin_cos();
         // hung from under the cheeks
         let hung = |f: f64, side: f64, z: f64| head(0.02 + (f - 0.02) * c + z * s, side, -0.09 - (f - 0.02) * s + z * c);
-        let jaw = [(0.00, -0.04, 0.28, 0.09), (0.18, -0.05, 0.34, 0.11), (0.42, -0.04, 0.29, 0.09), (0.66, -0.01, 0.18, 0.07), (0.86, 0.01, 0.05, 0.035)];
+        let jaw = [(0.00, -0.04, 0.28, 0.09), (0.18, -0.05, 0.34, 0.11), (0.42, -0.04, 0.29, 0.09), (0.66, -0.01, 0.18, 0.07), (0.86, 0.01, 0.06, 0.04), (0.89, 0.012, 0.015, 0.010)];
         let rings: Vec<Ring> = jaw.iter().map(|&(f, z, w, h)| ring(&hung, f, z, w, h)).collect();
-        out.push(Part::new(Loft::new(&rings), JAW_BONE).lifted(-0.02));
-        if open > 0.06 {
+        let mut under = Part::new(Loft::new(&rings), JAW_BONE).lifted(-0.02);
+        let teeth = vec![self.teeth(&hung, &jaw, LOWER), self.teeth(head, &mask, UPPER)];
+        if open <= 0.06 {
+            under.marks = teeth;
+            out.push(under);
+        } else {
+            out.push(under);
             // the inside of the mouth, between the two
             let gap = |f: f64, side: f64, z: f64| mix3(head(f, side, -0.07 + z), hung(f, side, 0.04 + z), 0.5);
             let maw: Vec<Ring> = [(0.02, 0.24), (0.20, 0.31), (0.44, 0.26), (0.68, 0.14)].iter().map(|&(f, w)| ring(&gap, f, 0.0, w, 0.10 * open + 0.02 + f * s * 0.42)).collect();
-            out.push(Part::new(Loft::new(&maw), GULLET).lifted(-0.01));
+            out.push(Part::new(Loft::new(&maw), GULLET).with(teeth).lifted(0.09));
         }
         for side in [1.0, -1.0] {
             let way = |t: f64| {
@@ -600,7 +635,7 @@ impl Sandfin {
             };
             let held = way(TUSK_HELD);
             let root = head(TUSK_ROOT[0], side * TUSK_ROOT[1], TUSK_ROOT[2]);
-            out.push(Part::new(Loft::limb(&[(root, 0.15), (held, 0.11)], 1.0), JOINT).lifted(0.08));
+            out.push(Part::new(Loft::limb(&[(root, 0.15), (mix3(root, held, 0.45), 0.095), (held, 0.12)], 1.0), JOINT).lifted(0.08));
             let top = unit(sub(head(0.0, 0.0, 1.0), head(0.0, 0.0, 0.0)));
             let rings: [Ring; 11] = std::array::from_fn(|k| {
                 let t = k as f64 / 10.0;
@@ -612,7 +647,7 @@ impl Sandfin {
             // a crack of light down its back
             let crack = [(2.2, 0.22), (3.6, 0.29), (4.6, 0.23), (6.2, 0.30), (7.6, 0.25)].iter().map(|&(row, turn)| (row, if side > 0.0 { turn } else { 0.5 - turn })).collect();
             let crack = Mark::Line { via: crack, wide: 0.038, color: SEAM.mix(RAGE, self.rage.x).mix(GLINT, 0.55) };
-            out.push(Part::new(Loft::new(&rings).hollow(), TUSK).with(vec![crack]).lifted(0.16));
+            out.push(Part::new(Loft::new(&rings), TUSK).with(vec![crack]).lifted(0.16));
         }
 
         let flare = self.h(FLARE);
@@ -624,8 +659,35 @@ impl Sandfin {
                 let long = 0.16 * (1.0 - t).powf(0.8) + 0.010;
                 Ring { at: m, a: sub(head(f + long * 0.6, side * s, z + long), m), b: sub(head(f, side * (s + 0.030 * (1.0 - t) + 0.006), z), m) }
             });
-            out.push(Part::new(Loft::new(&rings), FIN).lifted(0.02));
+            out.push(Part::new(Loft::small(&rings), FIN).lifted(-0.10));
         }
+    }
+
+    /// A row of teeth like a saw's, from one corner of the mouth round the snout to the other.
+    /// `lip` is the bone they stand on: ahead, up, and half as wide and as high as it is.
+    fn teeth(&self, on: &Axes, lip: &[(f64, f64, f64, f64)], t: Teeth) -> Mark {
+        // the edge of the bone, `f` ahead
+        let edge = |f: f64| {
+            let i = lip.partition_point(|l| l.0 <= f).clamp(1, lip.len() - 1);
+            let (a, b) = (lip[i - 1], lip[i]);
+            let k = ((f - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
+            (mix(a.2, b.2, k) * 0.90, mix(a.1, b.1, k) + mix(a.3, b.3, k) * t.edge)
+        };
+        let mut each = Vec::with_capacity(2 * t.count);
+        for side in [1.0, -1.0] {
+            for n in 0..t.count {
+                let f = |n: f64| mix(t.from, t.to, n / t.count as f64);
+                let (a, b) = (f(n as f64), f(n as f64 + 1.0));
+                // the third from the front is the longest, and every other one is short
+                let ahead = (n as f64 + 0.5) / t.count as f64;
+                let long = t.long * (1.0 - 1.1 * (ahead - 0.70).powi(2)) * if n % 2 == 0 { 0.78 } else { 1.0 };
+                let ((sa, za), (sb, zb)) = (edge(a), edge(b));
+                // they lean back into the mouth, as a shark's do
+                let tip = on(mix(a, b, 0.5) - 0.16 * long, side * (mix(sa, sb, 0.5) + t.out * long), mix(za, zb, 0.5) + t.up * long);
+                each.push([on(a, side * sa, za), tip, on(b, side * sb, zb)]);
+            }
+        }
+        Mark::Teeth { each, bright: TOOTH.0, dark: TOOTH.1 }
     }
 
     /// The shoulder and the wrist of arm `i`.
@@ -656,50 +718,77 @@ impl Sandfin {
         [x, y, d[2]]
     }
 
-    /// The arm on side `i`: a round shoulder, two thick bones, the hand and four claws.
+    /// The arm on side `i`, one skin from the shoulder to the hand, and four claws.
     fn arm(&self, out: &mut Vec<Part>, i: usize) {
         let side = SIDES[i];
         let (wrist, tip) = (sub(self.wrists[i].p, self.at), sub(self.tips[i].p, self.at));
         let (shoulder, elbow) = (self.ends(i).0, self.elbow(i));
-        // veins down both bones, dark joints between
         let square = self.square(i);
-        let bone = |path: &[(V3, f64)]| Loft::bone(path, 1.0, |_| square);
-        let veins = |from: f64, to: f64| -> Vec<Mark> {
-            (0..5).map(|k| {
-                let (turn, short) = (0.05 + 0.2 * k as f64, 0.35 * f64::from(k % 2));
-                let via = vec![(from + short, turn), (mix(from, to, 0.5), turn + 0.022), (to - short, turn)];
-                Mark::Line { via, wide: 0.042, color: VIOLET.mix(RAGE, self.rage.x) }
-            }).collect()
+        // round the elbow, not straight up to it and straight on
+        let way = |u: f64| {
+            let (a, b) = (mix3(shoulder, elbow, (u / 0.5).min(1.0)), mix3(elbow, wrist, ((u - 0.5) / 0.5).max(0.0)));
+            match u {
+                u if u < BENDS.0 => a,
+                u if u > BENDS.1 => b,
+                u => {
+                    let t = (u - BENDS.0) / (BENDS.1 - BENDS.0);
+                    let (a, b) = (mix3(shoulder, elbow, BENDS.0 / 0.5), mix3(elbow, wrist, (BENDS.1 - 0.5) / 0.5));
+                    mix3(mix3(a, elbow, t), mix3(elbow, b, t), t)
+                }
+            }
         };
-        out.push(Part::new(bone(&[(shoulder, 0.21), (mix3(shoulder, elbow, 0.55), 0.20), (elbow, 0.17)]), LIMB).with(veins(2.3, 3.8)));
-        out.push(Part::new(Loft::ball(shoulder, 0.31), JOINT).lifted(0.06));
-        out.push(Part::new(Loft::ball(elbow, 0.195), JOINT).lifted(0.03));
-        let fore = bone(&[(elbow, 0.16), (mix3(elbow, wrist, 0.35), 0.235), (mix3(elbow, wrist, 0.75), 0.24), (wrist, 0.18)]);
-        out.push(Part::new(fore, PLATE).with(veins(2.4, 5.0)).lifted(0.04));
-
-        // the hand, and four claws that spread from its knuckles and hook down to the tip
         let along = unit(sub(tip, wrist));
-        let (bx, by) = round(self.chest.x + self.spin, 0.78, side * 0.50);
-        let up = [bx, by, 0.45];
-        let back = unit(sub(up, mul(along, up[0] * along[0] + up[1] * along[1] + up[2] * along[2])));
-        let flank = cross(along, back);
         let palm = sub(tip, mul(along, CLAW));
-        out.push(Part::new(Loft::limb(&[(wrist, 0.17), (mix3(wrist, palm, 0.7), 0.15), (palm, 0.17)], 1.0), JOINT).lifted(0.02));
-        out.push(Part::new(Loft::ball(palm, 0.20), JOINT).lifted(0.05));
+        let mut rings = Vec::with_capacity(FLESH.len() + HAND.len());
+        let mut across = square;
+        let mut ring = |at: V3, d: V3, thick: f64| {
+            across = askew(across, d);
+            rings.push(Ring { at, a: mul(across, thick), b: mul(cross(d, across), thick) });
+        };
+        for (u, thick) in FLESH {
+            ring(way(u), unit(sub(way(u + 0.02), way(u - 0.02))), thick);
+        }
+        // the wrist bends half way to the hand
+        let fore = unit(sub(wrist, elbow));
+        ring(wrist, unit(add(fore, along)), 0.134);
+        for (t, on, thick) in HAND {
+            ring(add(mix3(wrist, palm, t), mul(along, on)), along, thick);
+        }
+        let whole = Loft::new(&rings);
+        // veins all the way down it, and its joints darker
+        let marks = || {
+            let vein = |k: usize| {
+                let (turn, short) = (0.05 + 0.2 * k as f64, 0.5 * f64::from(k as u32 % 2));
+                let via = (0..=6).map(|n| (mix(1.0 + short, 9.4 - short, n as f64 / 6.0), turn + 0.018 * f64::from(n % 2))).collect();
+                Mark::Line { via, wide: 0.052, color: VIOLET.mix(RAGE, self.rage.x) }
+            };
+            let dark = |at: f64, far: f64| Mark::Shade { at, far, color: JOINT.root[1], deep: 0.80 };
+            (0..5).map(vein).chain([dark(0.2, 2.2), dark(5.0, 2.6), dark(16.0, 8.4)]).collect()
+        };
+        // in pieces, for which of them is nearer changes as it bends; no ink where they meet
+        for (from, to, inked, lift) in [(0.0, 3.25, (2.0, 3.0), 0.0), (3.0, 4.75, NONE, 0.0), (4.5, 5.5, NONE, 0.02), (5.25, 7.0, NONE, 0.04), (6.75, 14.0, (7.25, 14.0), 0.04)] {
+            let mut part = Part::new(whole.piece(from, to), PLATE).with(marks()).lifted(lift);
+            part.joined = Some(inked);
+            out.push(part);
+        }
+
+        // four claws that spread from its knuckles and hook down to the tip
+        let (bx, by) = round(self.chest.x + self.spin, 0.78, side * 0.50);
+        let back = askew([bx, by, 0.45], along);
+        let flank = cross(along, back);
         for spread in [-1.20, -0.40, 0.40, 1.20_f64] {
             let (n, c) = spread.sin_cos();
             let way = add(mul(back, c), mul(flank, n));
             let at = |far: f64, down: f64| add(palm, add(mul(way, far), mul(along, down)));
-            let (from, over, to) = (at(0.10, 0.02), at(0.50, 0.02), at(0.36, CLAW));
+            let (from, over, to) = (at(0.03, 0.03), at(0.50, 0.00), at(0.36, CLAW));
             let curve = |t: f64| mix3(mix3(from, over, t), mix3(over, to, t), t);
-            let rings: [Ring; 6] = std::array::from_fn(|k| {
-                let t = k as f64 / 5.0;
+            let rings = [0.0, 0.06, 0.18, 0.36, 0.56, 0.78, 1.0].map(|t: f64| {
                 let d = unit(sub(curve((t + 0.08).min(1.0)), curve((t - 0.08).max(0.0))));
                 let across = unit(cross(d, cross(way, along)));
-                let r = 0.092 * (1.0 - t).powf(0.75) + 0.006;
+                let r = 0.098 * (1.0 - t).powf(0.75) * (0.35 + t * 7.0).min(1.0) + 0.006;
                 Ring { at: curve(t), a: mul(across, r), b: mul(cross(across, d), r) }
             });
-            out.push(Part::new(Loft::new(&rings).hollow(), FIN).lifted(0.09));
+            out.push(Part::new(Loft::small(&rings), FIN).lifted(0.09));
         }
     }
 
@@ -713,7 +802,7 @@ impl Sandfin {
             let d = unit(sub(line[(i + 1).min(last)], line[i - 1]));
             across = askew(across, d);
             let up = cross(across, d);
-            let r = mix(0.225, 0.075, (i as f64 / last as f64).powf(0.8));
+            let r = mix(0.27, 0.075, (i as f64 / last as f64).powf(0.9));
             let ends = [(0.0, 1.0), (0.68, 0.73), (0.97, 0.24)];
             for &(on, k) in &ends[..if i == last { 3 } else { 1 }] {
                 rings.push(Ring { at: add(line[i], mul(d, r * on)), a: mul(across, r * k), b: mul(up, r * k) });
@@ -739,8 +828,8 @@ impl Sandfin {
             let wide = 0.165 * (1.0 - u.abs().powf(1.4)) + 0.012;
             Ring { at: m, a: mul(unit(add(d, mul(up, u * 0.8))), wide), b: mul(flank, 0.028 * (1.0 - u.abs()) + 0.008) }
         });
-        let tips = Skin { root: FIN.tip, tip: FIN.tip };
-        out.push(Part::new(Loft::new(&rings).hollow(), tips).lifted(0.03));
+        let tips = Skin::plain(FIN.tip);
+        out.push(Part::new(Loft::small(&rings), tips).lifted(0.03));
     }
 }
 
