@@ -9,7 +9,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use bb_sim::Dir;
 
 use super::{Beat, Body, Ctx, Drive, What};
-use crate::rig::{Foot, Gait, Point, STEP, Spring, V3, add, but, cross, dice, joint, leash, len, mix, mix3, mul, smooth, sub, unit, wrap};
+use crate::rig::{Foot, Gait, Point, STEP, Spring, V3, add, but, cross, dice, dot, joint, leash, len, mix, mix3, mul, smooth, sub, unit, wrap};
 use crate::solid::{self, Loft, Look, Mark, Part, Rgb, Ring, SP, Skin, rgb};
 
 // ---------------------------------------------------------------- colours
@@ -17,6 +17,8 @@ use crate::solid::{self, Loft, Look, Mark, Part, Rgb, Ring, SP, Skin, rgb};
 const INK: Rgb = rgb(0x17122a);
 const PLATE: Skin = Skin::plain([rgb(0x211d42), rgb(0x353369), rgb(0x5b5da3)]);
 const LIMB: Skin = Skin::plain([rgb(0x1b1838), rgb(0x2b2958), rgb(0x4b4c8c)]);
+/// Where the arms are jointed.
+const JOINT: Skin = Skin::plain([rgb(0x0f0c20), rgb(0x1a1634), rgb(0x2e2a58)]);
 const BONE: Skin = Skin::plain([rgb(0x7fb8a8), rgb(0xc2f0de), rgb(0xf1fff8)]);
 const JAW_BONE: Skin = Skin::plain([rgb(0x64998e), rgb(0x9fd6c4), rgb(0xd6f8ea)]);
 const GULLET: Skin = Skin::plain([rgb(0x4a1040), rgb(0x7c1f63), rgb(0xa93a84)]);
@@ -26,6 +28,8 @@ const FIN: Skin = Skin { root: [rgb(0x11854a), rgb(0x27bd57), rgb(0x66e077)], ti
 const TUSK: Skin = Skin { root: [rgb(0x23264e), rgb(0x3a4078), rgb(0x636cb0)], tip: [rgb(0x6d69b4), rgb(0xa8a2e4), rgb(0xe9e4ff)] };
 const VEIN: Rgb = rgb(0x12924a);
 const SEAM: Rgb = rgb(0xb04dff);
+/// What runs down its arms.
+const VIOLET: Rgb = rgb(0x7c2ae0);
 const RAGE: Rgb = rgb(0xff3d9a);
 const EYE: Rgb = rgb(0xa32bff);
 const GLINT: Rgb = rgb(0xf6dcff);
@@ -178,6 +182,10 @@ pub struct Sandfin {
     /// The wrists and the tips of the claws, on the board.
     wrists: [Point; 2],
     tips: [Point; 2],
+    /// Which way each elbow points, square to the arm and on the axes of the chest. It tips
+    /// over with the arm and only slowly comes back to where it wants to point: an arm swung
+    /// through that would throw it over to the other side.
+    crook: [V3; 2],
     tail: [Point; TAIL],
     rage: Spring,
     blink: f64,
@@ -233,6 +241,7 @@ impl Sandfin {
             feet: [Foot::new(at); 2],
             wrists: [Point::default(); 2],
             tips: [Point::default(); 2],
+            crook: [[0.0; 3]; 2],
             tail: [Point::default(); TAIL],
             rage: slow(f64::from(u8::from(d.angry)), 4.0, 1.0),
             blink: 2.0,
@@ -250,6 +259,7 @@ impl Sandfin {
             self.feet[i].set(home);
             let (w, t) = self.reaches(i);
             (self.wrists[i], self.tips[i]) = (still(w), still(t));
+            self.crook[i] = askew(elbows_to(i), self.arm_way(i));
         }
         self.tail = self.tail_aim().map(still);
     }
@@ -429,6 +439,7 @@ impl Sandfin {
             let k = mix(64.0, air, self.h(REACH).clamp(0.0, 1.0));
             self.wrists[i].step(w, k, 0.85, [0.0; 3], dt);
             self.tips[i].step(t, k * 0.92, 0.80, [0.0; 3], dt);
+            self.crook[i] = askew(add(self.crook[i], mul(elbows_to(i), dt * 10.0)), self.arm_way(i));
         }
         let aim = self.tail_aim();
         self.tail[0].p = aim[0];
@@ -497,7 +508,7 @@ impl Sandfin {
         self.fin(&mut out, &body);
         self.skull(&mut out, &head);
         for i in 0..2 {
-            self.arm(&mut out, i, &body);
+            self.arm(&mut out, i);
         }
         self.stern(&mut out);
         out
@@ -602,17 +613,54 @@ impl Sandfin {
         }
     }
 
+    /// The shoulder and the wrist of arm `i`.
+    fn ends(&self, i: usize) -> (V3, V3) {
+        (sub(self.place(0.26, SIDES[i] * 0.56, 0.78), self.at), sub(self.wrists[i].p, self.at))
+    }
+
+    /// The way from the one to the other, on the axes of the chest.
+    fn arm_way(&self, i: usize) -> V3 {
+        let (shoulder, wrist) = self.ends(i);
+        self.on_chest(unit(sub(wrist, shoulder)), -1.0)
+    }
+
+    /// Its elbow.
+    fn elbow(&self, i: usize) -> V3 {
+        let (shoulder, wrist) = self.ends(i);
+        joint(shoulder, wrist, ARM.0, ARM.1, self.on_chest(self.crook[i], 1.0))
+    }
+
+    /// What is square to both bones of arm `i`, on the board: the veins go by it.
+    fn square(&self, i: usize) -> V3 {
+        self.on_chest(cross(self.arm_way(i), self.crook[i]), 1.0)
+    }
+
+    /// A direction on the axes of the chest as it is on the board, or the other way for -1.
+    fn on_chest(&self, d: V3, way: f64) -> V3 {
+        let (x, y) = round((self.chest.x + self.spin) * way, d[0], d[1]);
+        [x, y, d[2]]
+    }
+
     /// The arm on side `i`: a round shoulder, two thick bones, the hand and four claws.
-    fn arm(&self, out: &mut Vec<Part>, i: usize, body: &Axes) {
+    fn arm(&self, out: &mut Vec<Part>, i: usize) {
         let side = SIDES[i];
         let (wrist, tip) = (sub(self.wrists[i].p, self.at), sub(self.tips[i].p, self.at));
-        let shoulder = body(0.26, side * 0.56, 0.78);
-        let (ox, oy) = round(self.chest.x + self.spin, -0.25, side);
-        let elbow = joint(shoulder, wrist, ARM.0, ARM.1, [ox, oy, 0.75]);
-        out.push(Part::new(Loft::limb(&[(shoulder, 0.21), (mix3(shoulder, elbow, 0.55), 0.20), (elbow, 0.17)], 1.0), LIMB));
-        out.push(Part::new(Loft::ball(shoulder, 0.31), PLATE).with(vec![Mark::Seam { row: 2.6, from: 0.0, to: 1.0 }]).lifted(0.06));
-        let fore = Loft::limb(&[(elbow, 0.16), (mix3(elbow, wrist, 0.35), 0.235), (mix3(elbow, wrist, 0.75), 0.24), (wrist, 0.18)], 1.0);
-        out.push(Part::new(fore, PLATE).with(vec![Mark::Seam { row: 3.4, from: 0.0, to: 1.0 }]).lifted(0.04));
+        let (shoulder, elbow) = (self.ends(i).0, self.elbow(i));
+        // veins down both bones, dark joints between
+        let square = self.square(i);
+        let bone = |path: &[(V3, f64)]| Loft::bone(path, 1.0, |_| square);
+        let veins = |from: f64, to: f64| -> Vec<Mark> {
+            (0..5).map(|k| {
+                let (turn, short) = (0.05 + 0.2 * k as f64, 0.35 * f64::from(k % 2));
+                let via = vec![(from + short, turn), (mix(from, to, 0.5), turn + 0.022), (to - short, turn)];
+                Mark::Line { via, wide: 0.042, color: VIOLET.mix(RAGE, self.rage.x) }
+            }).collect()
+        };
+        out.push(Part::new(bone(&[(shoulder, 0.21), (mix3(shoulder, elbow, 0.55), 0.20), (elbow, 0.17)]), LIMB).with(veins(2.3, 3.8)));
+        out.push(Part::new(Loft::ball(shoulder, 0.31), JOINT).lifted(0.06));
+        out.push(Part::new(Loft::ball(elbow, 0.195), JOINT).lifted(0.03));
+        let fore = bone(&[(elbow, 0.16), (mix3(elbow, wrist, 0.35), 0.235), (mix3(elbow, wrist, 0.75), 0.24), (wrist, 0.18)]);
+        out.push(Part::new(fore, PLATE).with(veins(2.4, 5.0)).lifted(0.04));
 
         // the hand, and four claws that spread from its knuckles and hook down to the tip
         let along = unit(sub(tip, wrist));
@@ -621,8 +669,8 @@ impl Sandfin {
         let back = unit(sub(up, mul(along, up[0] * along[0] + up[1] * along[1] + up[2] * along[2])));
         let flank = cross(along, back);
         let palm = sub(tip, mul(along, CLAW));
-        out.push(Part::new(Loft::limb(&[(wrist, 0.17), (mix3(wrist, palm, 0.7), 0.15), (palm, 0.17)], 1.0), LIMB).lifted(0.02));
-        out.push(Part::new(Loft::ball(palm, 0.20), PLATE).with(vec![Mark::Seam { row: 2.6, from: 0.0, to: 1.0 }]).lifted(0.05));
+        out.push(Part::new(Loft::limb(&[(wrist, 0.17), (mix3(wrist, palm, 0.7), 0.15), (palm, 0.17)], 1.0), JOINT).lifted(0.02));
+        out.push(Part::new(Loft::ball(palm, 0.20), JOINT).lifted(0.05));
         for spread in [-1.20, -0.40, 0.40, 1.20_f64] {
             let (n, c) = spread.sin_cos();
             let way = add(mul(back, c), mul(flank, n));
@@ -683,6 +731,16 @@ fn depth(b: &Beat) -> f64 {
         What::Dying if b.k > 0.45 => GONE * smooth((b.k - 0.45) / 0.55),
         _ => 0.0,
     }
+}
+
+/// Where elbow `i` wants to point, on the axes of the chest: out, up and a little back.
+fn elbows_to(i: usize) -> V3 {
+    [-0.20, SIDES[i] * 0.78, 0.59]
+}
+
+/// What of `q` is square to `d`, one long.
+fn askew(q: V3, d: V3) -> V3 {
+    unit(sub(q, mul(d, dot(q, d))))
 }
 
 fn still(p: V3) -> Point {
@@ -750,6 +808,11 @@ impl Body for Sandfin {
         let mut out = vec![("nose", at(self.on_head(0.9, 0.0, 0.0))), ("rump", at(self.place(-0.6, 0.0, 0.5))), ("fin", at(self.place(-0.54 * self.h(FIN_UP), self.bend.x, 0.98 + 1.22 * self.h(FIN_UP))))];
         for (name, points) in [("wrist", &self.wrists[..]), ("claw", &self.tips), ("tail", &self.tail)] {
             out.extend(points.iter().map(|q| (name, at(q.p))));
+        }
+        // far out, to show how the veins of an arm turn about it
+        for i in 0..2 {
+            out.push(("elbow", mul(self.elbow(i), SIZE)));
+            out.push(("vein", mul(add(self.elbow(i), self.square(i)), SIZE)));
         }
         out
     }
