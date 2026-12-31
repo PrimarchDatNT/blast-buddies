@@ -195,6 +195,11 @@ impl Loft {
     }
 
 
+    /// The middle of the ring at `row`.
+    pub fn core(&self, row: f64) -> V3 {
+        mix3(self.on(row, 0.0).0, self.on(row, 0.5).0, 0.5)
+    }
+
     /// Its middle.
     pub fn mid(&self) -> V3 {
         mul(self.mids.iter().fold([0.0; 3], |a, &b| add(a, b)), 1.0 / self.mids.len() as f64)

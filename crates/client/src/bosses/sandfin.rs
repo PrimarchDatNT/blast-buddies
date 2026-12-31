@@ -9,7 +9,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use bb_sim::Dir;
 
 use super::{Beat, Body, Ctx, Drive, What};
-use crate::rig::{Foot, Gait, Point, STEP, Spring, V3, add, but, cross, dice, dot, joint, leash, len, mix, mix3, mul, smooth, sub, unit, wrap};
+use crate::rig::{Foot, Gait, Point, Turn, STEP, Spring, V3, add, but, cross, dice, dot, joint, leash, len, mix, mix3, mul, smooth, sub, unit, wrap};
 use crate::solid::{self, Bead, Loft, Look, Mark, Part, Rgb, Ring, Run, SP, Skin, rgb};
 
 // ---------------------------------------------------------------- colours
@@ -117,8 +117,11 @@ const TURNS: [f64; 3] = [13.0, 9.5, 7.0];
 
 /// Where the tips of the claws belong on the floor, forward and out.
 const HOME: (f64, f64) = (1.02, 1.04);
+/// How far forward when it is seen from behind: beside it, for ahead of it they would hang
+/// in the air to the eye, like wings.
+const HOME_AWAY: f64 = 0.42;
 const SIDES: [f64; 2] = [-1.0, 1.0];
-const WALK: Gait = Gait { slack: 0.20, most: 0.46, secs: 0.17, high: 0.26, ahead: 0.17 };
+const WALK: Gait = Gait { long: 1.05, down: 0.55, high: 0.52, most: 1.0, secs: 0.20 };
 /// The two bones of an arm.
 const ARM: (f64, f64) = (0.58, 0.58);
 /// The way a tusk takes along the head, as the four points of a curve (forward, out, up):
@@ -142,11 +145,25 @@ const BENDS: (f64, f64) = (0.32, 0.68);
 const BLADE: [(f64, f64); 6] = [(0.0, 0.10), (0.10, 0.17), (0.33, 0.21), (0.37, 0.165), (0.74, 0.155), (1.0, 0.004)];
 /// How far the claws reach on from the hand.
 const CLAW: f64 = 0.50;
-/// A vein on one side of it: how far from the top of the back, as a part of the way round,
-/// from which ring of the tail to which of the trunk, and how far forward of the elbow's
-/// back it runs down the arm, as a part of the way round that.
-type Stream = (f64, f64, f64, f64);
-const STREAMS: [Stream; 3] = [(0.075, 3.8, 2.2, 0.17), (0.150, 5.0, 1.8, 0.02), (0.215, 4.2, 1.3, -0.10)];
+/// A vein on one side of it.
+#[derive(Clone, Copy)]
+struct Stream {
+    /// How far from the top of the back, as a part of the way round.
+    turn: f64,
+    /// From which ring of the tail to which of the trunk.
+    from: f64,
+    to: f64,
+    /// Where it runs down the arm: how far before the back of the elbow, as a part of the way
+    /// round, when the arm is held so that it comes over the shoulder this way (forward, out,
+    /// up).
+    on: f64,
+    over: V3,
+}
+const STREAMS: [Stream; 3] = [
+    Stream { turn: 0.075, from: 3.8, to: 2.2, on: 0.17, over: [0.05, 0.10, 0.99] },
+    Stream { turn: 0.150, from: 5.0, to: 1.8, on: 0.02, over: [-0.70, 0.30, 0.65] },
+    Stream { turn: 0.215, from: 4.2, to: 1.3, on: -0.10, over: [-0.62, 0.74, 0.22] },
+];
 /// Where on an arm the veins come over the shoulder.
 const OVER: f64 = 2.1;
 const TAIL: usize = 8;
@@ -197,6 +214,13 @@ pub struct Sandfin {
     bend: Spring,
     gaze: Spring,
     feet: [Foot; 2],
+    /// How many rounds of its gait it has walked, how much (0..1) it is walking, and its way
+    /// without the jolts of the board's cells.
+    gone: f64,
+    walk: Spring,
+    way: [f64; 2],
+    /// Where its hands have come down in this frame.
+    landed: Vec<(f64, f64)>,
     /// The wrists and the tips of the claws, on the board.
     wrists: [Point; 2],
     tips: [Point; 2],
@@ -204,6 +228,8 @@ pub struct Sandfin {
     /// over with the arm and only slowly comes back to where it wants to point: an arm swung
     /// through that would throw it over to the other side.
     crook: [V3; 2],
+    /// How far round an arm its veins lie from where `Stream::on` has them.
+    lay: [f64; 2],
     tail: [Point; TAIL],
     rage: Spring,
     blink: f64,
@@ -257,9 +283,14 @@ impl Sandfin {
             bend: slow(0.0, 10.0, 0.3),
             gaze: slow(0.0, 9.0, 0.9),
             feet: [Foot::new(at); 2],
+            gone: 0.0,
+            walk: slow(0.0, 9.0, 1.0),
+            way: [0.0; 2],
+            landed: Vec::new(),
             wrists: [Point::default(); 2],
             tips: [Point::default(); 2],
             crook: [[0.0; 3]; 2],
+            lay: [0.0; 2],
             tail: [Point::default(); TAIL],
             rage: slow(f64::from(u8::from(d.angry)), 4.0, 1.0),
             blink: 2.0,
@@ -277,13 +308,27 @@ impl Sandfin {
             self.feet[i].set(home);
             let (w, t) = self.reaches(i);
             (self.wrists[i], self.tips[i]) = (still(w), still(t));
-            self.crook[i] = askew(elbows_to(i), self.arm_way(i));
+            self.crook[i] = askew(self.elbows_to(i), self.arm_way(i));
+            self.lay[i] = self.lies(i).0;
         }
         self.tail = self.tail_aim().map(still);
     }
 
     fn h(&self, i: usize) -> f64 {
         self.hold[i].x
+    }
+
+    // ------------------------------------------------------------ how it walks
+
+    /// How far (0..1) it is seen from behind.
+    fn away(&self) -> f64 {
+        smooth(-(self.chest.x + self.spin).sin())
+    }
+
+    /// A swing of its gait, -1..1, as much as it walks: `n` to a round, highest `at` (0..1) of
+    /// one. The left hand comes down at 0, the right one at 0.5.
+    fn swing(&self, n: f64, at: f64) -> f64 {
+        ((self.gone - at) * n * TAU).cos() * self.walk.x
     }
 
     // ------------------------------------------------------------ where its parts are
@@ -298,16 +343,19 @@ impl Sandfin {
         let (f1, z1) = (f * cp - (z - MID) * sp, f * sp + (z - MID) * cp);
         let (s1, z2) = (s * cr - z1 * sr, s * sr + z1 * cr);
         // the back is still turning while the front is round
-        let yaw = mix(self.rump.x, self.chest.x, smooth((f + 0.55) / 0.9)) + self.spin;
-        let (x, y) = round(yaw, f1, s1);
+        // walking, the shoulder over the hand that reaches goes with it, and the rump against
+        // it; it sinks on every hand that comes down and lunges on over it
+        let twist = self.swing(1.0, 0.94);
+        let yaw = mix(self.rump.x - 0.17 * twist, self.chest.x + 0.15 * twist, smooth((f + 0.55) / 0.9)) + self.spin;
+        let (x, y) = round(yaw, f1 + 0.09 * self.swing(2.0, 0.17), s1);
         let breath = (self.t * 2.1).sin() * 0.012;
-        [self.at[0] + x + self.shove[0].x, self.at[1] + y + self.shove[1].x, MID + z2 + self.h(RISE) + breath - self.deep.x]
+        [self.at[0] + x + self.shove[0].x, self.at[1] + y + self.shove[1].x, MID + z2 + self.h(RISE) + breath - 0.06 * self.swing(2.0, 0.03) - self.deep.x]
     }
 
     /// The same with the head's axes, from where it sits on the neck.
     fn on_head(&self, f: f64, s: f64, z: f64) -> V3 {
         let base = self.place(0.62, 0.0, 0.72 + self.h(HEAD_Z));
-        let (sp, cp) = (self.h(PITCH) * 0.55 + self.h(HEAD_UP)).sin_cos();
+        let (sp, cp) = (self.h(PITCH) * 0.55 + self.h(HEAD_UP) - 0.10 * self.swing(2.0, 0.08)).sin_cos();
         let (f1, z1) = (f * cp - z * sp, f * sp + z * cp);
         let (x, y) = round(self.head.x + self.gaze.x + self.spin, f1, s);
         add(base, [x, y, z1])
@@ -315,7 +363,7 @@ impl Sandfin {
 
     /// Where the tips of the claws of hand `i` belongs on the floor.
     fn home(&self, i: usize) -> V3 {
-        let (x, y) = round(self.chest.x + self.spin, HOME.0, HOME.1 * SIDES[i]);
+        let (x, y) = round(self.chest.x + self.spin, mix(HOME.0, HOME_AWAY, self.away()), HOME.1 * SIDES[i]);
         [self.at[0] + x, self.at[1] + y, 0.0]
     }
 
@@ -336,16 +384,19 @@ impl Sandfin {
     /// Where the tail wants to be: out behind it and curling up.
     fn tail_aim(&self) -> [V3; TAIL] {
         let seg = TAIL_LEN / (TAIL - 1) as f64;
-        let (up, swish) = (self.h(TAIL_UP), self.h(SWISH));
+        // seen from behind it lies on the sand: held up it would hang over it to the eye
+        let lies = self.away() * (1.0 - self.h(REACH).clamp(0.0, 1.0));
+        let (up, swish) = (self.h(TAIL_UP) * mix(1.0, 0.10, lies), self.h(SWISH));
         let (mut back, mut rise) = (-0.74, 0.27);
         std::array::from_fn(|i| {
             let u = i as f64 / (TAIL - 1) as f64;
             if i > 0 {
-                let a = up * 1.6 * smooth((u - 0.15) * 1.2) - 0.18 * (1.0 - u) + (self.t * 1.9 - u * 2.0).sin() * 0.07;
+                let a = up * 1.6 * smooth((u - 0.15) * 1.2) - mix(0.18, 0.34, lies) * (1.0 - u) + (self.t * 1.9 - u * 2.0).sin() * 0.07;
                 back -= a.cos() * seg;
                 rise += a.sin() * seg;
             }
-            let sway = (self.t * mix(2.0, 7.5, (swish - 1.0).clamp(0.0, 1.0)) - u * 2.6).sin() * u * 0.17 * swish;
+            let sway = (self.t * mix(2.0, 7.5, (swish - 1.0).clamp(0.0, 1.0)) - u * 2.6).sin() * u * 0.17 * swish * (1.0 - 0.7 * self.walk.x)
+                + self.swing(1.0, 0.10 + u * 0.45) * u * 0.36;
             self.place(back, sway, rise)
         })
     }
@@ -402,7 +453,6 @@ impl Sandfin {
         self.t += dt * mix(1.0, 1.5, self.rage.x);
         let b = &d.beat;
         let v = (d.v.0 / SIZE, d.v.1 / SP / SIZE);
-        let pace = v.0.hypot(v.1);
         let (hold, quick) = self.hold_for(b);
         for (k, (s, &to)) in self.hold.iter_mut().zip(&hold).enumerate() {
             s.to = to;
@@ -430,25 +480,43 @@ impl Sandfin {
         // it leans into its way and trails its top
         let ahead = if self.what == What::Under { 0.0 } else { 0.05 };
         (self.shove[0].to, self.shove[1].to) = (v.0 * ahead, v.1 * ahead);
-        let up = self.feet.iter().zip(SIDES).filter(|(f, _)| !f.stands()).map(|(_, s)| s).sum::<f64>();
-        self.roll.to = if self.what == What::Roam { up * 0.07 } else if self.what == What::Dazed { (self.t * 2.1).sin() * 0.06 } else { 0.0 };
+        self.roll.to = if self.what == What::Roam { 0.13 * self.swing(1.0, 0.20) } else if self.what == What::Dazed { (self.t * 2.1).sin() * 0.06 } else { 0.0 };
         self.bend.to = -(self.chest.v * 0.05).clamp(-0.3, 0.3) + (self.t * 2.6).sin() * 0.03 - 0.30 * self.whirl.x;
         for s in [&mut self.roll, &mut self.jelly, &mut self.bend, &mut self.gaze].into_iter().chain(&mut self.shove) {
             s.step(dt);
         }
 
-        // one hand after the other
-        let walk = Gait { secs: mix(WALK.secs, 0.14, self.rage.x), ..WALK };
+        // one hand after the other, by the way it goes on the screen
+        let on = d.v.0.hypot(d.v.1);
+        let walks = on > 0.05 && self.h(REACH) < 0.5;
+        self.walk.to = f64::from(u8::from(walks));
+        self.walk.step(dt);
+        for (way, v) in self.way.iter_mut().zip([v.0, v.1]) {
+            *way += (v - *way) * (dt * 14.0).min(1.0);
+        }
+        self.gone += on / WALK.long * dt;
+        let round = WALK.long / on.max(0.05);
         for i in 0..2 {
             let home = self.home(i);
-            if self.h(REACH) > 0.9 || (self.feet[i].at[0] - home[0]).hypot(self.feet[i].at[1] - home[1]) > 1.6 {
+            let off = (self.feet[i].at[0] - home[0]).hypot(self.feet[i].at[1] - home[1]);
+            // in the air they go with it, and as long as it whirls: it would wring its arms
+            if self.h(REACH) > 0.9 || self.spin != 0.0 {
                 self.feet[i].set(home);
                 continue;
             }
-            let may = self.feet[1 - i].stands();
-            // standing, it is tidier
-            let g = if pace < 0.05 { Gait { slack: 0.13, ..walk } } else { walk };
-            self.feet[i].step(home, v, &g, may, dt);
+            let other = self.feet[1 - i].stands();
+            // it comes down as far ahead as it will be left behind
+            let ahead = if walks { round * WALK.down / 2.0 } else { 0.0 };
+            let goal = [home[0] + self.way[0] * ahead, home[1] + self.way[1] * ahead, 0.0];
+            let (go, step) = if walks {
+                (WALK.turn(self.gone, i as f64 / 2.0) == Turn::Step || off > WALK.most, (WALK.high, (round * (1.0 - WALK.down)).clamp(0.14, 0.40)))
+            } else {
+                (other && off > 0.13 || off > WALK.most, (WALK.high * 0.4, WALK.secs))
+            };
+            if self.feet[i].step(goal, self.at, step, go, dt) && walks {
+                self.jelly.v += 1.5;
+                self.landed.push(((goal[0] - self.at[0]) * SIZE, (goal[1] - self.at[1]) * SP * SIZE));
+            }
         }
         for i in 0..2 {
             let (w, t) = self.reaches(i);
@@ -457,7 +525,10 @@ impl Sandfin {
             let k = mix(64.0, air, self.h(REACH).clamp(0.0, 1.0));
             self.wrists[i].step(w, k, 0.85, [0.0; 3], dt);
             self.tips[i].step(t, k * 0.92, 0.80, [0.0; 3], dt);
-            self.crook[i] = askew(add(self.crook[i], mul(elbows_to(i), dt * 10.0)), self.arm_way(i));
+            self.crook[i] = askew(add(self.crook[i], mul(self.elbows_to(i), dt * 10.0)), self.arm_way(i));
+            // slower than a step, or they would crawl about the arm on each
+            let (to, sure) = self.lies(i);
+            self.lay[i] += wrap((to - self.lay[i]) * TAU) / TAU * sure * (dt * 3.0).min(1.0);
         }
         let aim = self.tail_aim();
         self.tail[0].p = aim[0];
@@ -525,9 +596,9 @@ impl Sandfin {
         rings.extend(trunk);
         let skin = Loft::new(&rings);
         // veins from the end of the tail up to the shoulders, where those of the arms take over
-        let place = |i: usize, (turn, _, to, _): Stream, on: f64| skin.on(first + to - on, 0.25 - SIDES[i] * turn);
+        let place = |i: usize, s: Stream, on: f64| skin.on(first + s.to - on, 0.25 - SIDES[i] * s.turn);
         let lines = (0..2).flat_map(|i| STREAMS.map(|s| (i, s))).map(|(i, s)| {
-            let long = first + s.2 - s.1;
+            let long = first + s.to - s.from;
             (0..=24).map(|k| f64::from(k) / 24.0).map(|t| {
                 let (at, face) = place(i, s, long * (1.0 - t));
                 Bead { at, face, wide: solid::point(t) }
@@ -664,6 +735,33 @@ impl Sandfin {
         joint(shoulder, wrist, ARM.0, ARM.1, self.on_chest(self.crook[i], 1.0))
     }
 
+    /// Which way its elbow wants to point, on the axes of the chest: out, and up as it walks,
+    /// for a hand that reaches past it on that side would throw it over.
+    fn elbows_to(&self, i: usize) -> V3 {
+        let [f, s, z] = mix3([-0.20, 0.78, 0.59], [-0.45, 0.15, 0.88], self.walk.x);
+        [f, SIDES[i] * s, z]
+    }
+
+    /// How far round arm `i` its veins should lie to come over the shoulder the way they
+    /// want to, and how sure (0..1) that is: not at all if it points the same way.
+    fn lies(&self, i: usize) -> (f64, f64) {
+        let along = unit(sub(self.elbow(i), self.ends(i).0));
+        let a = askew(self.square(i), along);
+        let b = cross(along, a);
+        let (y, x) = STREAMS.iter().fold((0.0, 0.0), |sum, s| {
+            let d = self.on_chest([s.over[0], SIDES[i] * s.over[1], s.over[2]], 1.0);
+            let ((n, c), x, y) = (((-0.25 + SIDES[i] * s.on) * TAU).sin_cos(), dot(d, a), dot(d, b));
+            (sum.0 + y * c - x * n, sum.1 + x * c + y * n)
+        });
+        (y.atan2(x) / TAU * SIDES[i], x.hypot(y) / STREAMS.len() as f64)
+    }
+
+    /// The turns of its skin the veins run along down arm `i`: about its elbow, that moves
+    /// smoothly whichever way the arm is held.
+    fn veins_at(&self, i: usize) -> [f64; 3] {
+        STREAMS.map(|s| -0.25 + SIDES[i] * (s.on + self.lay[i]))
+    }
+
     /// What is square to both bones of arm `i`, on the board: the veins go by it.
     fn square(&self, i: usize) -> V3 {
         self.on_chest(cross(self.arm_way(i), self.crook[i]), 1.0)
@@ -721,15 +819,19 @@ impl Sandfin {
         let along = unit(sub(tip, wrist));
         let palm = sub(tip, mul(along, CLAW));
         let whole = self.arm_skin(i);
-        let turns = veins_at(i);
+        let turns = self.veins_at(i);
         let lights = LIGHTS.map(|l| l.mix(RAGE, self.rage.x));
         let shoulder = self.ends(i).0;
         // the joints darker, and the veins all the way down over them
         const LONG: usize = 26;
         let down = |k: usize, n: usize| {
             let t = n as f64 / LONG as f64;
-            let (at, face) = whole.on(mix(OVER, 9.9, t), turns[k]);
-            Bead { at, face, wide: solid::point(1.0 - t) }
+            let row = mix(OVER, 9.9, t);
+            let (at, face) = whole.on(row, turns[k]);
+            // where the skin is crushed in the bend of the arm it has no room for them
+            let far = sub(whole.core(row + 0.3), whole.core(row - 0.3));
+            let room = dot(sub(whole.on(row + 0.3, turns[k]).0, whole.on(row - 0.3, turns[k]).0), far) / dot(far, far).max(1e-6);
+            Bead { at, face, wide: solid::point(1.0 - t) * smooth(room / 0.6) }
         };
         let run = Run { from: (shoulder, lights[1]), to: (palm, lights[0]) };
         // what of them is on a piece of the arm, and a little on at both ends, to leave no gap
@@ -843,17 +945,6 @@ fn depth(b: &Beat) -> f64 {
     }
 }
 
-/// The turns of its skin the veins run along down arm `i`: about its elbow, that moves
-/// smoothly whichever way the arm is held.
-fn veins_at(i: usize) -> [f64; 3] {
-    STREAMS.map(|(_, _, _, on)| -0.25 + SIDES[i] * on)
-}
-
-/// Where elbow `i` wants to point, on the axes of the chest: out, up and a little back.
-fn elbows_to(i: usize) -> V3 {
-    [-0.20, SIDES[i] * 0.78, 0.59]
-}
-
 /// What of `q` is square to `d`, one long.
 fn askew(q: V3, d: V3) -> V3 {
     unit(sub(q, mul(d, dot(q, d))))
@@ -882,6 +973,7 @@ impl Body for Sandfin {
         }
         self.feel(d);
         self.k = d.beat.k;
+        self.landed.clear();
         let n = (dt / STEP).ceil().max(1.0);
         let from = self.at;
         for i in 0..n as u32 {
@@ -897,9 +989,23 @@ impl Body for Sandfin {
         solid::draw(c, self.parts(), &look);
     }
 
-    fn shadow(&self) -> (f64, f64) {
-        let up = (-self.deep.x).max(0.0);
-        ((1.0 - self.deep.x.max(0.0) / 0.8).clamp(0.0, 1.0), 1.0 - 0.35 * up)
+    fn cast(&self) -> Vec<Vec<((f64, f64), f64)>> {
+        let here = |p: V3| sub(p, self.at);
+        // the trunk and the tail, the head, and each arm
+        let mut trunk: Vec<(V3, f64)> = [(0.50, 0.44), (0.20, 0.52), (-0.10, 0.49), (-0.42, 0.40)].map(|(f, r)| (here(self.place(f, 0.0, 0.5)), r)).into();
+        trunk.extend(self.tail.iter().enumerate().map(|(k, q)| (here(q.p), mix(0.29, 0.10, k as f64 / (TAIL - 1) as f64))));
+        let head = [(0.10, 0.36), (0.42, 0.29), (0.80, 0.15)].map(|(f, r)| (here(self.on_head(f, 0.0, 0.0)), r)).into();
+        let arm = |i: usize| {
+            let (shoulder, wrist) = self.ends(i);
+            vec![(shoulder, 0.26), (self.elbow(i), 0.20), (wrist, 0.17), (here(self.tips[i].p), 0.25)]
+        };
+        // what is half in the ground casts half of it
+        let flat = |(p, r): (V3, f64)| ((p[0] * SIZE, p[1] * SP * SIZE), r * SIZE * ((p[2] + r) / r).clamp(0.0, 1.0));
+        [trunk, head, arm(0), arm(1)].into_iter().map(|line| line.into_iter().map(flat).collect()).collect()
+    }
+
+    fn landed(&self) -> &[(f64, f64)] {
+        &self.landed
     }
 
     fn deep(&self) -> f64 {
@@ -930,8 +1036,9 @@ impl Body for Sandfin {
         for i in 0..2 {
             out.push(("elbow", mul(self.elbow(i), SIZE)));
             let skin = self.arm_skin(i);
-            for (row, turn) in [OVER, 5.0, 8.0].into_iter().flat_map(|row| veins_at(i).map(|turn| (row, turn))) {
-                let (p, face) = skin.on(row, turn);
+            for (row, turn) in [OVER, 5.0, 8.0].into_iter().flat_map(|row| self.veins_at(i).map(|turn| (row, turn))) {
+                let p = skin.on(row, turn).0;
+                let face = unit(sub(p, skin.core(row)));
                 out.push(("vein", mul(p, SIZE)));
                 out.push(("vein's turn", mul(sub(self.on_chest(face, -1.0), [0.0, 0.0, 2.0]), SIZE)));
             }

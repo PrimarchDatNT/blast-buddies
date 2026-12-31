@@ -149,20 +149,39 @@ pub fn joint(root: V3, end: V3, a: f64, b: f64, out: V3) -> V3 {
 
 // ---------------------------------------------------------------- feet
 
-/// How a kind of body walks: how far a foot may be left behind before it steps (and how
-/// far before it does so whatever the others do), how long a step takes, how high it goes
-/// and how far ahead it reaches, in seconds of the way.
+/// How a kind of body walks: by a clock that its way over the screen winds, so that a step
+/// looks as long down the board as across it.
 #[derive(Clone, Copy)]
 pub struct Gait {
-    pub slack: f64,
-    pub most: f64,
-    pub secs: f64,
+    /// How far it goes while each foot takes one step, in cells of the screen.
+    pub long: f64,
+    /// For how much of that (0..1) a foot stands.
+    pub down: f64,
+    /// How high it lifts one.
     pub high: f64,
-    pub ahead: f64,
+    /// How far a foot may be from where it belongs before it steps whatever the clock says.
+    pub most: f64,
+    /// How long a step takes that no way winds, in seconds.
+    pub secs: f64,
 }
 
-/// A foot that stands still on the board until the body has gone on too far, then steps
-/// to where it belongs.
+/// What the clock of a gait has a foot do.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Turn {
+    Stand,
+    Step,
+}
+
+impl Gait {
+    /// The turn of the foot that comes `after` (0..1) of a round after the first, `gone`
+    /// rounds into the walk: it is to set off early in its step or not at all.
+    pub fn turn(&self, gone: f64, after: f64) -> Turn {
+        let k = (gone + after).rem_euclid(1.0);
+        if k >= self.down && k < mix(self.down, 1.0, 0.4) { Turn::Step } else { Turn::Stand }
+    }
+}
+
+/// A foot that stands still on the board until it is told to step.
 #[derive(Clone, Copy)]
 pub struct Foot {
     /// Where it is on the board.
@@ -186,20 +205,25 @@ impl Foot {
         *self = Foot::new(at);
     }
 
-    /// Moves it on by `dt`: it belongs at `home`, which moves at `v`; `may` it start a
-    /// step now?
-    pub fn step(&mut self, home: V3, v: (f64, f64), g: &Gait, may: bool, dt: f64) {
-        let goal = [home[0] + v.0 * g.ahead, home[1] + v.1 * g.ahead, 0.0];
+    /// Moves it on by `dt`: if it stands and is to `go` it sets off, up slowly and down
+    /// hard, round the body that is over `about`, to come down on `goal` after `secs`.
+    /// Whether it just did.
+    pub fn step(&mut self, goal: V3, about: V3, (high, secs): (f64, f64), go: bool, dt: f64) -> bool {
         if self.stands() {
-            let off = (self.at[0] - home[0]).hypot(self.at[1] - home[1]);
-            if off < g.slack || !may && off < g.most {
-                return;
+            if !go {
+                return false;
             }
             (self.from, self.k) = (self.at, 0.0);
         }
-        self.k = (self.k + dt / g.secs).min(1.0);
-        self.at = mix3(self.from, goal, smooth(self.k));
-        self.at[2] = g.high * (PI * self.k).sin();
+        self.k = (self.k + dt / secs).min(1.0);
+        let e = smooth(self.k);
+        let ((x0, y0), (x1, y1)) = ((self.from[0] - about[0], self.from[1] - about[1]), (goal[0] - about[0], goal[1] - about[1]));
+        let from = y0.atan2(x0);
+        let (n, c) = (from + wrap(y1.atan2(x1) - from) * e).sin_cos();
+        let far = mix(x0.hypot(y0), x1.hypot(y1), e);
+        self.at = [about[0] + c * far, about[1] + n * far, 0.0];
+        self.at[2] = high * (PI * self.k.powf(1.4)).sin();
+        self.stands()
     }
 }
 
@@ -207,27 +231,43 @@ impl Foot {
 mod tests {
     use super::*;
 
-    const G: Gait = Gait { slack: 0.2, most: 0.5, secs: 0.16, high: 0.2, ahead: 0.17 };
+    const G: Gait = Gait { long: 1.0, down: 0.55, high: 0.4, most: 1.0, secs: 0.2 };
 
-    /// A foot that stands does not slide, one that steps goes up and comes down, and none
-    /// is left further behind than it may be.
+    /// A foot that stands does not slide, one that steps goes up and comes down, one steps
+    /// after the other, and none is left behind.
     #[test]
-    fn a_foot_stands_or_steps() {
-        let (mut home, mut foot, dt) = ([0.0; 3], Foot::new([0.0; 3]), 1.0 / 240.0);
-        let (mut steps, mut highest) = (0, 0.0f64);
+    fn feet_take_turns() {
+        let (mut home, mut feet, dt) = (0.0, [Foot::new([0.0; 3]); 2], 1.0 / 240.0);
+        let (v, round) = (2.0, 0.5);
+        let (mut steps, mut highest) = ([0; 2], 0.0f64);
         for n in 0..2400 {
-            // it may not step half of the time
-            let (was, may) = (foot, n / 120 % 2 == 0);
-            home[0] += 2.0 * dt;
-            foot.step(home, (2.0, 0.0), &G, may, dt);
-            highest = highest.max(foot.at[2]);
-            if was.stands() && foot.stands() {
-                assert_eq!(was.at, foot.at, "it slides");
+            home += v * dt;
+            for (i, foot) in feet.iter_mut().enumerate() {
+                let was = *foot;
+                let go = G.turn(n as f64 * dt / round, i as f64 / 2.0) == Turn::Step;
+                let down = foot.step([home + v * round * G.down / 2.0, 0.0, 0.0], [home - 2.0, 0.0, 0.0], (G.high, round * (1.0 - G.down)), go, dt);
+                highest = highest.max(foot.at[2]);
+                if was.stands() && foot.stands() {
+                    assert_eq!(was.at, foot.at, "it slides");
+                }
+                steps[i] += u32::from(down);
+                assert!((foot.at[0] - home).abs() < 0.62, "{:.2} away", foot.at[0] - home);
             }
-            steps += u32::from(was.stands() && !foot.stands());
-            assert!((foot.at[0] - home[0]).abs() < 0.75, "{:.2} away", foot.at[0] - home[0]);
+            assert!(feet.iter().any(Foot::stands), "both in the air");
         }
-        assert!((20..60).contains(&steps) && (0.19..0.21).contains(&highest), "{steps} steps, {highest:.2} high");
+        assert!(steps.iter().all(|n| (19..=20).contains(n)) && (0.39..0.41).contains(&highest), "{steps:?} steps, {highest:.2} high");
+    }
+
+    /// Sent to the other side of the body a foot goes round it and not through.
+    #[test]
+    fn a_foot_goes_round_the_body() {
+        let (goal, mut foot) = ([-1.0, -0.2, 0.0], Foot::new([1.0, 0.0, 0.0]));
+        let (mut n, mut nearest) = (0, f64::MAX);
+        while !foot.step(goal, [0.0; 3], (0.4, 0.2), true, 1.0 / 240.0) {
+            (n, nearest) = (n + 1, nearest.min(foot.at[0].hypot(foot.at[1])));
+        }
+        assert!(nearest > 0.99 && (40..60).contains(&n), "{nearest:.2} from the middle, {n} frames");
+        assert!(len(sub(foot.at, goal)) < 1e-9);
     }
 
     /// The joint of a limb is as far from both ends as its bones are long, on the side

@@ -570,7 +570,11 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
     for m in &st.monsters {
         let (gx, gy) = (units_to_tiles(m.x), units_to_tiles(m.y));
         if m.big() {
-            let k = fx.beast(m.id).map_or(1.0 - monsters::hover(m, v.time) / monsters::LAND_HEIGHT * 0.7, |b| b.shadow());
+            if let Some(b) = fx.beast(m.id) {
+                b.draw_shadow(ctx, m, SHADOW);
+                continue;
+            }
+            let k = 1.0 - monsters::hover(m, v.time) / monsters::LAND_HEIGHT * 0.7;
             let (x, y) = pos(gx, gy + 0.55);
             shadow(ctx, x, y, 54.0 * k, 18.0 * k);
         } else if matches!(m.act, Act::Roam) {

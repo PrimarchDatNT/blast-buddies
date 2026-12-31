@@ -1,7 +1,7 @@
 //! Bosses that are bodies in motion (`crate::bosses`) on the board: what the game does
 //! to one, told to its body frame by frame, and what it does to the sand.
 
-use std::f64::consts::FRAC_PI_4;
+use std::f64::consts::{FRAC_PI_4, PI};
 
 use super::wake::{SAND, Splash, Swim};
 use super::*;
@@ -27,6 +27,8 @@ const GALE: f64 = 8.5;
 /// Frames of a flash after a hit, and how white it starts.
 const FLASH_TICKS: f64 = 11.0;
 const FLASH: f64 = 0.8;
+/// How long the dust under a hand lasts, in ms.
+const DUST_MS: f64 = 380.0;
 
 /// One boss's body, and what it leaves on the sand.
 pub(super) struct Beast {
@@ -41,6 +43,8 @@ pub(super) struct Beast {
     swim: Swim,
     splashes: Vec<Splash>,
     deep: f64,
+    /// Where on the board its hands have come down, when, and whether on the near side of it.
+    dust: Vec<((f64, f64), f64, bool)>,
     /// How far round the sand of its storm has gone.
     gale: f64,
 }
@@ -58,7 +62,7 @@ fn grown((gx, gy): (f64, f64), big: f64) -> (f64, f64) {
 impl Beast {
     fn new(m: &Monster, body: Box<dyn Body>, tick: u32) -> Beast {
         let deep = body.deep();
-        Beast { id: m.id, body, hp: m.hp as i32, at: (m.x, m.y), tick, v: (0.0, 0.0), swim: Swim::new(shrunk(spot(m), WAKE), m.facing, WAKE_LASTS), splashes: Vec::new(), deep, gale: 0.0 }
+        Beast { id: m.id, body, hp: m.hp as i32, at: (m.x, m.y), tick, v: (0.0, 0.0), swim: Swim::new(shrunk(spot(m), WAKE), m.facing, WAKE_LASTS), splashes: Vec::new(), deep, dust: Vec::new(), gale: 0.0 }
     }
 
     /// On by `dt` seconds to what `m` does at `now`.
@@ -80,6 +84,9 @@ impl Beast {
             self.splashes.push(Splash::new(shrunk(spot(m), SPLASH), false, now));
         }
         self.splashes.retain(|s| now - s.start < wake::SPLASH_MS);
+        self.dust.retain(|d| now - d.1 < DUST_MS);
+        let (x, y) = spot(m);
+        self.dust.extend(self.body.landed().iter().map(|p| ((x + p.0, y + p.1), now, p.1 > 0.0)));
         let swims = (d.beat.what == What::Under).then(|| shrunk(spot(m), WAKE));
         self.swim.step(swims, m.facing, self.v != (0.0, 0.0), now, dt);
         self.gale += GALE * self.body.whirl() * dt;
@@ -90,10 +97,30 @@ impl Beast {
         self.swim.places().filter(|_| !self.swim.calm()).map(|at| grown(at, WAKE))
     }
 
-    /// How large its shadow is.
-    pub(super) fn shadow(&self) -> f64 {
-        let (there, large) = self.body.shadow();
-        there * large
+    /// The shadow of all of it, as it stands: `m` is where.
+    pub(super) fn draw_shadow(&self, ctx: &CanvasRenderingContext2d, m: &Monster, color: &str) {
+        let at = spot(m);
+        shade(ctx, &*self.body, pos(at.0, at.1), color);
+    }
+
+    /// The sand its hands throw up as they come down: puffs that run apart along the floor.
+    fn draw_dust(&self, ctx: &CanvasRenderingContext2d, front: bool, now: f64) {
+        if self.dust.iter().all(|d| d.2 != front) {
+            return;
+        }
+        ctx.begin_path();
+        for &((gx, gy), start, _) in self.dust.iter().filter(|d| d.2 == front) {
+            let (k, (x, y)) = (((now - start) / DUST_MS).clamp(0.0, 1.0), pos(gx, gy));
+            for n in 0..5 {
+                let (s, c) = (PI * (n as f64 + 0.5) / 5.0 + 0.3 * (gx * 7.0).sin()).sin_cos();
+                let far = 8.0 + 15.0 * (1.0 - (1.0 - k).powi(3));
+                let r = 5.4 * (1.0 - k).sqrt() * if n % 2 == 0 { 1.0 } else { 0.72 };
+                let (px, py) = (x + c * far, y + s * far * 0.5 - 5.0 * k);
+                ctx.move_to(px + r, py);
+                let _ = ctx.arc(px, py, r, 0.0, TAU);
+            }
+        }
+        wake::foam(ctx, &SAND);
     }
 
     /// The trail of its fin.
@@ -102,6 +129,32 @@ impl Beast {
             larger(ctx, WAKE, || wake::draw_wake(ctx, &SAND, &self.swim, 1.0, now));
         }
     }
+}
+
+/// The shadow of `body` over (x, y).
+pub(super) fn shade(ctx: &CanvasRenderingContext2d, body: &dyn Body, (x, y): (f64, f64), color: &str) {
+    ctx.begin_path();
+    for line in body.cast() {
+        for (k, &((ax, ay), a)) in line.iter().enumerate() {
+            if a > 0.0 {
+                ctx.move_to(x + (ax + a) * T, y + ay * T);
+                let _ = ctx.ellipse(x + ax * T, y + ay * T, a * T, a * SP * T, 0.0, 0.0, TAU);
+            }
+            // and what is between it and the next, turned the way the spots are, for the two
+            // would cut holes in one another
+            let Some(&((bx, by), b)) = line.get(k + 1).filter(|s| s.1 + a > 0.0) else { continue };
+            let (dx, dy) = (bx - ax, (by - ay) / SP);
+            let far = dx.hypot(dy).max(1e-6);
+            let (nx, ny) = (-dy / far, dx / far);
+            let at = |(px, py): (f64, f64), r: f64| (x + (px + nx * r) * T, y + (py + ny * r * SP) * T);
+            for (n, (px, py)) in [at((ax, ay), a), at((ax, ay), -a), at((bx, by), -b), at((bx, by), b)].into_iter().enumerate() {
+                if n == 0 { ctx.move_to(px, py) } else { ctx.line_to(px, py) }
+            }
+            ctx.close_path();
+        }
+    }
+    ctx.set_fill_style_str(color);
+    ctx.fill();
 }
 
 /// Where on the board a boss's body stands.
@@ -113,6 +166,11 @@ fn spot(m: &Monster) -> (f64, f64) {
 fn prey(st: &State, m: &Monster) -> Option<(f64, f64)> {
     let on = st.players.iter().filter(|p| p.alive && p.layer == Level::Ground && !p.burrowing());
     on.map(|p| (units_to_tiles(p.x - m.x), units_to_tiles(p.y - m.y) - SPOT)).min_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)))
+}
+
+/// The spot on the screen a body is over whose feet are along (x, y).
+pub(super) fn over((x, y): (f64, f64)) -> (f64, f64) {
+    (x, y - OVER_FEET * T)
 }
 
 /// Draws on a board whose cells are `big` times as large.
@@ -149,7 +207,7 @@ impl Fx {
 /// Draws boss `m`, its feet along (x, y), if it is one with a body: the one in `fx`, or
 /// for a picture one that holds still.
 pub(super) fn draw(ctx: &CanvasRenderingContext2d, m: &Monster, look: &monsters::Boss, fx: &Fx, (x, y): (f64, f64), time: f64) -> bool {
-    let y = y - OVER_FEET * T;
+    let (x, y) = over((x, y));
     let known = fx.beast(m.id);
     let posed = if known.is_none() { bosses::posed(look.kind, m) } else { None };
     let Some(body) = known.map(|b| &*b.body).or(posed.as_deref()) else { return false };
@@ -163,6 +221,8 @@ pub(super) fn draw(ctx: &CanvasRenderingContext2d, m: &Monster, look: &monsters:
         }
     };
 
+    let dust = |front: bool| known.iter().for_each(|b| b.draw_dust(ctx, front, time));
+
     if matches!(beat.what, What::Rise | What::Land) && beat.left > 0.1 {
         boil(ctx, (x, y), beat.k, time);
     }
@@ -171,11 +231,13 @@ pub(super) fn draw(ctx: &CanvasRenderingContext2d, m: &Monster, look: &monsters:
         storm(ctx, (x, y), whirl, gale, false);
         sweeps(ctx, (x, y), body.tips(), whirl, false);
     }
+    dust(false);
     ctx.save();
     let _ = ctx.translate(x, y);
     let _ = ctx.scale(T, T);
     body.draw(ctx, white(m));
     ctx.restore();
+    dust(true);
     if whirl > 0.02 {
         sweeps(ctx, (x, y), body.tips(), whirl, true);
         storm(ctx, (x, y), whirl, gale, true);
