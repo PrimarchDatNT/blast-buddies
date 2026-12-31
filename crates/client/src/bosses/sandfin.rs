@@ -10,7 +10,7 @@ use bb_sim::Dir;
 
 use super::{Beat, Body, Ctx, Drive, What};
 use crate::rig::{Foot, Gait, Point, STEP, Spring, V3, add, but, cross, dice, dot, joint, leash, len, mix, mix3, mul, smooth, sub, unit, wrap};
-use crate::solid::{self, Loft, Look, Mark, Part, Rgb, Ring, SP, Skin, rgb};
+use crate::solid::{self, Bead, Loft, Look, Mark, Part, Rgb, Ring, Run, SP, Skin, rgb};
 
 // ---------------------------------------------------------------- colours
 
@@ -23,16 +23,13 @@ const JAW_BONE: Skin = Skin::plain([rgb(0x64998e), rgb(0x9fd6c4), rgb(0xd6f8ea)]
 const GULLET: Skin = Skin::plain([rgb(0x4a1040), rgb(0x7c1f63), rgb(0xa93a84)]);
 /// Dark at the root, glowing towards the tip.
 const FIN: Skin = Skin { root: [rgb(0x11854a), rgb(0x27bd57), rgb(0x66e077)], tip: [rgb(0x67dc42), rgb(0xaefa58), rgb(0xe8ffa6)], half: 0.5 };
-/// Violet at the cheek, running into cyan towards the point.
-const TUSK: Skin = Skin { root: [rgb(0x3b1a94), rgb(0x6a33da), rgb(0x9c6bff)], tip: [rgb(0x08a6c4), rgb(0x1fe0ee), rgb(0xb4fdff)], half: 0.34 };
+/// Steel, violet at the cheek and running into cyan towards the point.
+const TUSK: Skin = Skin { root: [rgb(0x1d0d52), rgb(0x5d30d4), rgb(0xb89aff)], tip: [rgb(0x054763), rgb(0x12b2d2), rgb(0x94f4ff)], half: 0.34 };
 const VEIN: Rgb = rgb(0x12924a);
-const SEAM: Rgb = rgb(0xb04dff);
-/// What runs down its arms.
-const VIOLET: Rgb = rgb(0x7c2ae0);
+/// The light in its veins: at the claws, over the shoulders, and at the end of the tail.
+const LIGHTS: [Rgb; 3] = [rgb(0x7df9ff), rgb(0x12dff0), rgb(0x8a48ff)];
 const RAGE: Rgb = rgb(0xff3d9a);
 const EYE: Rgb = rgb(0xa32bff);
-/// The lit half of a tooth and the other.
-const TOOTH: (Rgb, Rgb) = (rgb(0xffffff), rgb(0xb9c3e6));
 const GLINT: Rgb = rgb(0xf6dcff);
 
 // ---------------------------------------------------------------- how it holds itself
@@ -140,27 +137,18 @@ const HAND: [(f64, f64, f64); 4] = [(0.45, 0.0, 0.150), (1.0, -0.02, 0.180), (1.
 const NONE: (f64, f64) = (1.0, 0.0);
 /// From where to where on that way it goes round the elbow.
 const BENDS: (f64, f64) = (0.32, 0.68);
-/// How a row of teeth stands: how many on each side, from where to where ahead, how far up
-/// the bone (in parts of its height) they start, how long the longest is, up or down, and
-/// how far they lean out of the mouth.
-#[derive(Clone, Copy)]
-struct Teeth {
-    count: usize,
-    from: f64,
-    to: f64,
-    edge: f64,
-    long: f64,
-    up: f64,
-    out: f64,
-}
-const UPPER: Teeth = Teeth { count: 6, from: 0.10, to: 1.04, edge: -0.40, long: 0.29, up: -1.0, out: 0.55 };
-/// Half a tooth on from those over them, for the two to lock.
-const LOWER: Teeth = Teeth { count: 5, from: 0.16, to: 0.90, edge: 0.45, long: 0.24, up: 1.0, out: -0.50 };
+/// How wide it is on that way: forged square, a collar where it is held, then straight and
+/// down to the point.
+const BLADE: [(f64, f64); 6] = [(0.0, 0.10), (0.10, 0.17), (0.33, 0.21), (0.37, 0.165), (0.74, 0.155), (1.0, 0.004)];
 /// How far the claws reach on from the hand.
 const CLAW: f64 = 0.50;
-/// The stripes along the trunk: how far from the top of its back, as a part of the way
-/// round, and from which ring to which; those below 0 start at the end of the tail.
-const STRIPES: [(f64, f64, f64); 3] = [(0.09, -1.0, 5.5), (0.165, 0.6, 4.9), (0.24, -1.0, 5.5)];
+/// A vein on one side of it: how far from the top of the back, as a part of the way round,
+/// from which ring of the tail to which of the trunk, and how far forward of the elbow's
+/// back it runs down the arm, as a part of the way round that.
+type Stream = (f64, f64, f64, f64);
+const STREAMS: [Stream; 3] = [(0.075, 3.8, 2.2, 0.17), (0.150, 5.0, 1.8, 0.02), (0.215, 4.2, 1.3, -0.10)];
+/// Where on an arm the veins come over the shoulder.
+const OVER: f64 = 2.1;
 const TAIL: usize = 8;
 const TAIL_LEN: f64 = 1.18;
 
@@ -535,23 +523,29 @@ impl Sandfin {
         let mut rings = self.tail_rings(unit(trunk[0].a));
         let first = rings.len() as f64;
         rings.extend(trunk);
-        // stripes from the tail to the head, either side of the back (a quarter turn is its top)
-        let stripes = [1.0, -1.0].iter().flat_map(|side| {
-            STRIPES.map(|(turn, from, to)| {
-                let (from, to) = (if from < 0.0 { 2.0 } else { first + from }, first + to);
-                let via = (0..=8).map(|k| (mix(from, to, k as f64 / 8.0), 0.25 + side * turn)).collect();
-                Mark::Vein { via }
-            })
+        let skin = Loft::new(&rings);
+        // veins from the end of the tail up to the shoulders, where those of the arms take over
+        let place = |i: usize, (turn, _, to, _): Stream, on: f64| skin.on(first + to - on, 0.25 - SIDES[i] * turn);
+        let lines = (0..2).flat_map(|i| STREAMS.map(|s| (i, s))).map(|(i, s)| {
+            let long = first + s.2 - s.1;
+            (0..=24).map(|k| f64::from(k) / 24.0).map(|t| {
+                let (at, face) = place(i, s, long * (1.0 - t));
+                Bead { at, face, wide: solid::point(t) }
+            }).collect()
         });
-        let mut whole = Part::new(Loft::new(&rings), PLATE).with(stripes.collect());
+        let lights = LIGHTS.map(|l| l.mix(RAGE, self.rage.x));
+        let run = Run { from: (body(-0.20, 0.0, 0.6), lights[1]), to: (sub(self.tail[TAIL - 1].p, self.at), lights[2]) };
+        let veins = Mark::Veins { lines: lines.collect(), run };
+        let from = [0, 1].map(|i| STREAMS.map(|s| [0.7, 0.0].map(|on| place(i, s, on))));
+        let mut whole = Part::new(skin, PLATE).with(vec![veins]);
         whole.near = Loft::new(&trunk).above().map(|l| solid::near(l.mid()));
         whole.joined = Some(solid::ALL);
         out.push(whole);
 
         self.fin(&mut out, &body);
         self.skull(&mut out, &head);
-        for i in 0..2 {
-            self.arm(&mut out, i);
+        for (i, from) in from.into_iter().enumerate() {
+            self.arm(&mut out, i, from);
         }
         self.stern(&mut out);
         out
@@ -614,17 +608,12 @@ impl Sandfin {
         let hung = |f: f64, side: f64, z: f64| head(0.02 + (f - 0.02) * c + z * s, side, -0.09 - (f - 0.02) * s + z * c);
         let jaw = [(0.00, -0.04, 0.28, 0.09), (0.18, -0.05, 0.34, 0.11), (0.42, -0.04, 0.29, 0.09), (0.66, -0.01, 0.18, 0.07), (0.86, 0.01, 0.06, 0.04), (0.89, 0.012, 0.015, 0.010)];
         let rings: Vec<Ring> = jaw.iter().map(|&(f, z, w, h)| ring(&hung, f, z, w, h)).collect();
-        let mut under = Part::new(Loft::new(&rings), JAW_BONE).lifted(-0.02);
-        let teeth = vec![self.teeth(&hung, &jaw, LOWER), self.teeth(head, &mask, UPPER)];
-        if open <= 0.06 {
-            under.marks = teeth;
-            out.push(under);
-        } else {
-            out.push(under);
+        out.push(Part::new(Loft::new(&rings), JAW_BONE).lifted(-0.02));
+        if open > 0.06 {
             // the inside of the mouth, between the two
             let gap = |f: f64, side: f64, z: f64| mix3(head(f, side, -0.07 + z), hung(f, side, 0.04 + z), 0.5);
             let maw: Vec<Ring> = [(0.02, 0.24), (0.20, 0.31), (0.44, 0.26), (0.68, 0.14)].iter().map(|&(f, w)| ring(&gap, f, 0.0, w, 0.10 * open + 0.02 + f * s * 0.42)).collect();
-            out.push(Part::new(Loft::new(&maw), GULLET).with(teeth).lifted(0.09));
+            out.push(Part::new(Loft::new(&maw), GULLET).lifted(0.09));
         }
         for side in [1.0, -1.0] {
             let way = |t: f64| {
@@ -637,17 +626,12 @@ impl Sandfin {
             let root = head(TUSK_ROOT[0], side * TUSK_ROOT[1], TUSK_ROOT[2]);
             out.push(Part::new(Loft::limb(&[(root, 0.15), (mix3(root, held, 0.45), 0.095), (held, 0.12)], 1.0), JOINT).lifted(0.08));
             let top = unit(sub(head(0.0, 0.0, 1.0), head(0.0, 0.0, 0.0)));
-            let rings: [Ring; 11] = std::array::from_fn(|k| {
-                let t = k as f64 / 10.0;
+            let rings = BLADE.map(|(t, wide)| {
                 let along = unit(sub(way((t + 0.05).min(1.0)), way((t - 0.05).max(0.0))));
                 let across = unit(cross(along, top));
-                let wide = 0.20 * (PI * t.powf(0.72)).sin().max(0.0).powf(0.75) + 0.010;
-                Ring { at: way(t), a: mul(across, wide), b: mul(cross(across, along), wide * 0.72) }
+                Ring { at: way(t), a: mul(across, wide), b: mul(cross(across, along), wide * 0.66) }
             });
-            // a crack of light down its back
-            let crack = [(2.2, 0.22), (3.6, 0.29), (4.6, 0.23), (6.2, 0.30), (7.6, 0.25)].iter().map(|&(row, turn)| (row, if side > 0.0 { turn } else { 0.5 - turn })).collect();
-            let crack = Mark::Line { via: crack, wide: 0.038, color: SEAM.mix(RAGE, self.rage.x).mix(GLINT, 0.55) };
-            out.push(Part::new(Loft::new(&rings), TUSK).with(vec![crack]).lifted(0.16));
+            out.push(Part::new(Loft::hard(&rings), TUSK).steel().lifted(0.16));
         }
 
         let flare = self.h(FLARE);
@@ -661,33 +645,6 @@ impl Sandfin {
             });
             out.push(Part::new(Loft::small(&rings), FIN).lifted(-0.10));
         }
-    }
-
-    /// A row of teeth like a saw's, from one corner of the mouth round the snout to the other.
-    /// `lip` is the bone they stand on: ahead, up, and half as wide and as high as it is.
-    fn teeth(&self, on: &Axes, lip: &[(f64, f64, f64, f64)], t: Teeth) -> Mark {
-        // the edge of the bone, `f` ahead
-        let edge = |f: f64| {
-            let i = lip.partition_point(|l| l.0 <= f).clamp(1, lip.len() - 1);
-            let (a, b) = (lip[i - 1], lip[i]);
-            let k = ((f - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
-            (mix(a.2, b.2, k) * 0.90, mix(a.1, b.1, k) + mix(a.3, b.3, k) * t.edge)
-        };
-        let mut each = Vec::with_capacity(2 * t.count);
-        for side in [1.0, -1.0] {
-            for n in 0..t.count {
-                let f = |n: f64| mix(t.from, t.to, n / t.count as f64);
-                let (a, b) = (f(n as f64), f(n as f64 + 1.0));
-                // the third from the front is the longest, and every other one is short
-                let ahead = (n as f64 + 0.5) / t.count as f64;
-                let long = t.long * (1.0 - 1.1 * (ahead - 0.70).powi(2)) * if n % 2 == 0 { 0.78 } else { 1.0 };
-                let ((sa, za), (sb, zb)) = (edge(a), edge(b));
-                // they lean back into the mouth, as a shark's do
-                let tip = on(mix(a, b, 0.5) - 0.16 * long, side * (mix(sa, sb, 0.5) + t.out * long), mix(za, zb, 0.5) + t.up * long);
-                each.push([on(a, side * sa, za), tip, on(b, side * sb, zb)]);
-            }
-        }
-        Mark::Teeth { each, bright: TOOTH.0, dark: TOOTH.1 }
     }
 
     /// The shoulder and the wrist of arm `i`.
@@ -718,9 +675,8 @@ impl Sandfin {
         [x, y, d[2]]
     }
 
-    /// The arm on side `i`, one skin from the shoulder to the hand, and four claws.
-    fn arm(&self, out: &mut Vec<Part>, i: usize) {
-        let side = SIDES[i];
+    /// The skin of arm `i`, one from the shoulder to the hand.
+    fn arm_skin(&self, i: usize) -> Loft {
         let (wrist, tip) = (sub(self.wrists[i].p, self.at), sub(self.tips[i].p, self.at));
         let (shoulder, elbow) = (self.ends(i).0, self.elbow(i));
         let square = self.square(i);
@@ -754,20 +710,53 @@ impl Sandfin {
         for (t, on, thick) in HAND {
             ring(add(mix3(wrist, palm, t), mul(along, on)), along, thick);
         }
-        let whole = Loft::new(&rings);
-        // veins all the way down it, and its joints darker
-        let marks = || {
-            let vein = |k: usize| {
-                let (turn, short) = (0.05 + 0.2 * k as f64, 0.5 * f64::from(k as u32 % 2));
-                let via = (0..=6).map(|n| (mix(1.0 + short, 9.4 - short, n as f64 / 6.0), turn + 0.018 * f64::from(n % 2))).collect();
-                Mark::Line { via, wide: 0.052, color: VIOLET.mix(RAGE, self.rage.x) }
-            };
-            let dark = |at: f64, far: f64| Mark::Shade { at, far, color: JOINT.root[1], deep: 0.80 };
-            (0..5).map(vein).chain([dark(0.2, 2.2), dark(5.0, 2.6), dark(16.0, 8.4)]).collect()
+        Loft::new(&rings)
+    }
+
+    /// The arm on side `i` and its four claws. `from` is where the veins of the trunk come up
+    /// to it: two points of each and the way it faces there.
+    fn arm(&self, out: &mut Vec<Part>, i: usize, from: [[(V3, V3); 2]; 3]) {
+        let side = SIDES[i];
+        let (wrist, tip) = (sub(self.wrists[i].p, self.at), sub(self.tips[i].p, self.at));
+        let along = unit(sub(tip, wrist));
+        let palm = sub(tip, mul(along, CLAW));
+        let whole = self.arm_skin(i);
+        let turns = veins_at(i);
+        let lights = LIGHTS.map(|l| l.mix(RAGE, self.rage.x));
+        let shoulder = self.ends(i).0;
+        // the joints darker, and the veins all the way down over them
+        const LONG: usize = 26;
+        let down = |k: usize, n: usize| {
+            let t = n as f64 / LONG as f64;
+            let (at, face) = whole.on(mix(OVER, 9.9, t), turns[k]);
+            Bead { at, face, wide: solid::point(1.0 - t) }
         };
+        let run = Run { from: (shoulder, lights[1]), to: (palm, lights[0]) };
+        // what of them is on a piece of the arm, and a little on at both ends, to leave no gap
+        let marks = |from: f64, to: f64| {
+            let dark = |at: f64, far: f64| Mark::Shade { at, far, color: JOINT.root[1], deep: 0.80 };
+            let row = |n: &usize| mix(OVER, 9.9, *n as f64 / LONG as f64);
+            let lines = (0..3).map(|k| (0..=LONG).filter(|n| (from - 0.35..=to + 0.35).contains(&row(n))).map(|n| down(k, n)).collect());
+            vec![dark(0.2, 2.2), dark(5.0, 2.6), dark(16.0, 8.4), Mark::Veins { lines: lines.collect(), run }]
+        };
+        // from the trunk over the shoulder, on in the way each of the two goes
+        let over = (0..3).map(|k| {
+            let ([a, b], [c, d]) = (from[k], [0.0, 0.5].map(|on| whole.on(OVER + on, turns[k])));
+            let far = len(sub(c.0, b.0)) * 0.5;
+            let (out, into) = (add(b.0, mul(unit(sub(b.0, a.0)), far)), sub(c.0, mul(unit(sub(d.0, c.0)), far)));
+            // it begins and ends a little way back on the two, to leave no gap
+            let lap = |(p, face): (V3, V3), (q, _): (V3, V3)| Bead { at: mix3(p, q, 0.12), face, wide: 1.0 };
+            let bend = (0..=10).map(|n| f64::from(n) / 10.0).map(|t| {
+                let (p, q, r) = (mix3(b.0, out, t), mix3(out, into, t), mix3(into, c.0, t));
+                Bead { at: mix3(mix3(p, q, t), mix3(q, r, t), t), face: unit(mix3(b.1, c.1, t)), wide: 1.0 }
+            });
+            std::iter::once(lap(b, a)).chain(bend).chain([lap(c, d)]).collect()
+        });
+        let mut over = Some(Mark::Veins { lines: over.collect(), run });
         // in pieces, for which of them is nearer changes as it bends; no ink where they meet
         for (from, to, inked, lift) in [(0.0, 3.25, (2.0, 3.0), 0.0), (3.0, 4.75, NONE, 0.0), (4.5, 5.5, NONE, 0.02), (5.25, 7.0, NONE, 0.04), (6.75, 14.0, (7.25, 14.0), 0.04)] {
-            let mut part = Part::new(whole.piece(from, to), PLATE).with(marks()).lifted(lift);
+            let mut part = Part::new(whole.piece(from, to), PLATE).with(marks(from, to)).lifted(lift);
+            part.marks.extend(over.take());
             part.joined = Some(inked);
             out.push(part);
         }
@@ -854,6 +843,12 @@ fn depth(b: &Beat) -> f64 {
     }
 }
 
+/// The turns of its skin the veins run along down arm `i`: about its elbow, that moves
+/// smoothly whichever way the arm is held.
+fn veins_at(i: usize) -> [f64; 3] {
+    STREAMS.map(|(_, _, _, on)| -0.25 + SIDES[i] * on)
+}
+
 /// Where elbow `i` wants to point, on the axes of the chest: out, up and a little back.
 fn elbows_to(i: usize) -> V3 {
     [-0.20, SIDES[i] * 0.78, 0.59]
@@ -897,7 +892,7 @@ impl Body for Sandfin {
 
     fn draw(&self, c: &Ctx, white: f64) {
         let glow = self.h(GLOW).clamp(0.0, 1.0) * (0.82 + 0.18 * (self.t * 3.0).sin());
-        let look = Look { ink: INK, line: 0.036, seam: SEAM.mix(RAGE, self.rage.x), glow, white };
+        let look = Look { ink: INK, line: 0.036, glow, white };
         let _ = c.scale(SIZE, SIZE);
         solid::draw(c, self.parts(), &look);
     }
@@ -930,10 +925,16 @@ impl Body for Sandfin {
         for (name, points) in [("wrist", &self.wrists[..]), ("claw", &self.tips), ("tail", &self.tail)] {
             out.extend(points.iter().map(|q| (name, at(q.p))));
         }
-        // far out, to show how the veins of an arm turn about it
+        // the veins of an arm where they are, and by the way they face how they turn about it:
+        // that against the trunk, not against the ground, which it whirls over
         for i in 0..2 {
             out.push(("elbow", mul(self.elbow(i), SIZE)));
-            out.push(("vein", mul(add(self.elbow(i), self.square(i)), SIZE)));
+            let skin = self.arm_skin(i);
+            for (row, turn) in [OVER, 5.0, 8.0].into_iter().flat_map(|row| veins_at(i).map(|turn| (row, turn))) {
+                let (p, face) = skin.on(row, turn);
+                out.push(("vein", mul(p, SIZE)));
+                out.push(("vein's turn", mul(sub(self.on_chest(face, -1.0), [0.0, 0.0, 2.0]), SIZE)));
+            }
         }
         out
     }

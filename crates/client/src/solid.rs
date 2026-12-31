@@ -78,6 +78,15 @@ impl Skin {
 pub const ROUND: usize = 24;
 /// Rings drawn for each one given: those between lie on a curve through them.
 const BETWEEN: usize = 4;
+/// The corners of a bar, across and up, from its left side round over its top.
+const BAR: [(f64, f64); 8] = [(1.0, 0.45), (0.72, 1.0), (-0.72, 1.0), (-1.0, 0.45), (-1.0, -0.45), (-0.72, -1.0), (0.72, -1.0), (1.0, -0.45)];
+/// Points of a ring on each of its sides.
+const FLAT: usize = ROUND / BAR.len();
+
+fn circle() -> [(f64, f64); ROUND] {
+    std::array::from_fn(|k| (k as f64 / ROUND as f64 * std::f64::consts::TAU).sin_cos())
+}
+
 
 /// An ellipse in space: its middle and its two half axes.
 #[derive(Clone, Copy)]
@@ -101,15 +110,25 @@ pub struct Loft {
 
 impl Loft {
     pub fn new(rings: &[Ring]) -> Loft {
-        Loft::drawn(rings, BETWEEN)
+        Loft::drawn(rings, BETWEEN, &circle())
     }
 
     /// The same for something small, with fewer rings between.
     pub fn small(rings: &[Ring]) -> Loft {
-        Loft::drawn(rings, BETWEEN / 2)
+        Loft::drawn(rings, BETWEEN / 2, &circle())
     }
 
-    fn drawn(rings: &[Ring], between: usize) -> Loft {
+    /// A bar with flat sides, straight from ring to ring: a square with its corners cut off.
+    pub fn hard(rings: &[Ring]) -> Loft {
+        let section = std::array::from_fn(|k| {
+            let (a, b, t) = (BAR[k / FLAT], BAR[(k / FLAT + 1) % BAR.len()], (k % FLAT) as f64 / FLAT as f64);
+            (mix(a.1, b.1, t), mix(a.0, b.0, t))
+        });
+        Loft::drawn(rings, 1, &section)
+    }
+
+    /// `section` is the shape of a ring of 1 by 1, each point by its height and its width.
+    fn drawn(rings: &[Ring], between: usize, section: &[(f64, f64); ROUND]) -> Loft {
         let given = rings.len() - 1;
         let rows: Vec<f64> = (0..=given * between).map(|i| i as f64 / between as f64).collect();
         let rings: Vec<Ring> = rows
@@ -121,8 +140,7 @@ impl Loft {
                 Ring { at: on(|r| r.at), a: on(|r| r.a), b: on(|r| r.b) }
             })
             .collect();
-        let circle: [(f64, f64); ROUND] = std::array::from_fn(|k| (k as f64 / ROUND as f64 * std::f64::consts::TAU).sin_cos());
-        let pts: Vec<[V3; ROUND]> = rings.iter().map(|r| circle.map(|(s, c)| add(r.at, add(mul(r.a, c), mul(r.b, s))))).collect();
+        let pts: Vec<[V3; ROUND]> = rings.iter().map(|r| section.map(|(s, c)| add(r.at, add(mul(r.a, c), mul(r.b, s))))).collect();
         let last = pts.len() - 1;
         let face = (0..=last)
             .map(|i| {
@@ -361,18 +379,31 @@ fn outline(p: &mut [(f64, f64)]) -> Vec<(f64, f64)> {
 
 /// Something on the surface of a part. Places are (row, turn), as `Loft::on` takes them.
 pub enum Mark {
-    /// A line from place to place with light in it, that runs out to a point at both ends.
-    Vein { via: Vec<(f64, f64)> },
-    /// A line from place to place, the same.
+    /// Lines with light in them, in colours that run from the one point in space to the other.
+    /// They are points in space, as one may go on from part to part.
+    Veins { lines: Vec<Vec<Bead>>, run: Run },
+    /// A line from place to place, that runs out to a point at both ends.
     Line { via: Vec<(f64, f64)>, wide: f64, color: Rgb },
     /// A colour that comes and goes softly, all round it: from nothing `far` rows before
     /// `at` to `deep` there and back.
     Shade { at: f64, far: f64, color: Rgb, deep: f64 },
-    /// Teeth or thorns, each by where it starts, its point and where it ends, in space and
-    /// not on the surface: the bright tone, and the dark one for the half that ends it.
-    Teeth { each: Vec<[V3; 3]>, bright: Rgb, dark: Rgb },
     /// A patch, with an ink line round it if `inked`.
     Patch { edge: Vec<(f64, f64)>, color: Rgb, inked: bool },
+}
+
+/// A point of a vein: where it is, the way the surface faces there, and how wide it is (0..1).
+#[derive(Clone, Copy)]
+pub struct Bead {
+    pub at: V3,
+    pub face: V3,
+    pub wide: f64,
+}
+
+/// The colours of what runs from one point in space to another.
+#[derive(Clone, Copy)]
+pub struct Run {
+    pub from: (V3, Rgb),
+    pub to: (V3, Rgb),
 }
 
 pub struct Part {
@@ -386,15 +417,23 @@ pub struct Part {
     /// It is joined to others that say this too: it has ink of its own along these rows only,
     /// and beyond them goes over into the others without a line, all inked round as one.
     pub joined: Option<(f64, f64)>,
+    /// Of steel: its sides are flat, with edges between them.
+    pub steel: bool,
 }
 
 impl Part {
     pub fn new(loft: Loft, skin: Skin) -> Part {
-        Part { loft, skin, marks: Vec::new(), lift: 0.0, near: None, joined: None }
+        Part { loft, skin, marks: Vec::new(), lift: 0.0, near: None, joined: None, steel: false }
     }
 
     pub fn with(mut self, marks: Vec<Mark>) -> Part {
         self.marks = marks;
+        self
+    }
+
+    /// The same of steel. For a loft made `hard`.
+    pub fn steel(mut self) -> Part {
+        self.steel = true;
         self
     }
 
@@ -410,8 +449,7 @@ pub struct Look {
     pub ink: Rgb,
     /// How wide the ink line is, in cells.
     pub line: f64,
-    /// The colour of the seams, and how brightly (0..1) they glow.
-    pub seam: Rgb,
+    /// How brightly (0..1) the light in its veins glows.
     pub glow: f64,
     /// Turned white by this much (0..1): just hit.
     pub white: f64,
@@ -444,6 +482,10 @@ pub fn draw(c: &Ctx, mut parts: Vec<Part>, look: &Look) {
             for (p, seen) in all().filter(|(p, _)| p.joined.is_some()) {
                 ink(c, &p.loft, seen, Some(ALL), look);
             }
+        }
+        if p.steel {
+            steel(c, p, look);
+            continue;
         }
         ink(c, &p.loft, seen, p.joined, look);
         paint(c, p, seen, look);
@@ -497,6 +539,126 @@ fn paint(c: &Ctx, p: &Part, seen: &[Arc], look: &Look) {
     }
 }
 
+/// What of a flat shape is over the ground.
+fn dug_out(shape: &[V3]) -> Vec<V3> {
+    let mut out = Vec::with_capacity(shape.len() + 2);
+    for (i, &a) in shape.iter().enumerate() {
+        let b = shape[(i + 1) % shape.len()];
+        if a[2] >= 0.0 {
+            out.push(a);
+        }
+        if (a[2] >= 0.0) != (b[2] >= 0.0) {
+            out.push(mix3(a, b, a[2] / (a[2] - b[2])));
+        }
+    }
+    out
+}
+
+/// A part of steel: every flat side in one tone, a glint across the broad ones, and light
+/// on the edges.
+fn steel(c: &Ctx, p: &Part, look: &Look) {
+    let l = &p.loft;
+    let last = l.pts.len() - 1;
+    let corner = |i: usize, j: usize| l.pts[i][j % BAR.len() * FLAT];
+    let whole = l.rows[last].max(1.0);
+    // the way a side of it faces, by its diagonals, away from the middle
+    let faces = |q: &[V3; 4], m: V3| {
+        let n = unit(cross(sub(q[2], q[0]), sub(q[3], q[1])));
+        let out = sub(mul(add(add(q[0], q[1]), add(q[2], q[3])), 0.25), m);
+        if dot(n, out) < 0.0 { mul(n, -1.0) } else { n }
+    };
+    let side = |i: usize, j: usize| {
+        let q = [corner(i, j), corner(i, j + 1), corner(i + 1, j + 1), corner(i + 1, j)];
+        let n = faces(&q, mix3(l.mids[i], l.mids[i + 1], 0.5));
+        (dot(n, TO_EYE) > 0.0).then_some((q, n))
+    };
+    let mut sides: Vec<(usize, usize, [V3; 4], V3)> = (0..last).flat_map(|i| (0..BAR.len()).map(move |j| (i, j))).filter_map(|(i, j)| side(i, j).map(|(q, n)| (i, j, q, n))).collect();
+    sides.sort_by(|a, b| near(add(a.2[0], a.2[2])).total_cmp(&near(add(b.2[0], b.2[2]))));
+    // the blunt end it starts with
+    let back = unit(sub(l.mids[0], l.mids[1]));
+    let end: Vec<V3> = if dot(back, TO_EYE) > 0.0 { (0..BAR.len()).map(|j| corner(0, j)).collect() } else { Vec::new() };
+    let add_shape = |shape: &[V3]| {
+        for (k, q) in dug_out(shape).into_iter().enumerate() {
+            let (x, y) = flat(q);
+            if k == 0 { c.move_to(x, y) } else { c.line_to(x, y) }
+        }
+        c.close_path();
+    };
+    // square corners stay square, sharper ones get no spike of ink
+    c.set_line_join("miter");
+    c.set_miter_limit(1.6);
+    c.begin_path();
+    sides.iter().for_each(|s| add_shape(&s.2));
+    add_shape(&end);
+    c.set_stroke_style_str(&look.tint(look.ink));
+    c.set_line_width(look.line * 2.0);
+    c.stroke();
+    // but for the one at its point, that is as sharp as it comes
+    let tip = l.mids[last];
+    if tip[2] > 0.0 {
+        let end = flat(tip);
+        let mut round: Vec<(f64, f64)> = (0..BAR.len()).map(|j| flat(corner(last - 1, j))).collect();
+        round.push(end);
+        let round = outline(&mut round);
+        // seen end on it has no point to its outline
+        if let Some(k) = round.iter().position(|&p| p == end) {
+            let (a, b) = (round[(k + round.len() - 1) % round.len()], round[(k + 1) % round.len()]);
+            c.set_miter_limit(5.0);
+            c.begin_path();
+            c.move_to(a.0, a.1);
+            c.line_to(end.0, end.1);
+            c.line_to(b.0, b.1);
+            c.stroke();
+        }
+    }
+    let tone = |row: f64, n: V3| {
+        let light = ((dot(n, LIGHT) + 0.32) / 1.60).clamp(0.0, 1.0) * 1.999;
+        let of = |t: &[Rgb; 3]| t[light as usize].mix(t[light as usize + 1], light.fract());
+        let (t, half) = (row / whole, p.skin.half);
+        let t = if t < half { t / half * 0.5 } else { 0.5 + (t - half) / (1.0 - half) * 0.5 };
+        look.tint(of(&p.skin.root).mix(of(&p.skin.tip), t))
+    };
+    let fill = |shape: &[V3], style: &str| {
+        c.begin_path();
+        add_shape(shape);
+        c.set_fill_style_str(style);
+        c.fill();
+    };
+    if !end.is_empty() {
+        fill(&end, &tone(0.0, back));
+    }
+    c.set_line_width(0.014);
+    for (i, j, q, n) in &sides {
+        c.begin_path();
+        add_shape(q);
+        let (a, b) = (flat(mix3(q[0], q[1], 0.5)), flat(mix3(q[3], q[2], 0.5)));
+        let g = c.create_linear_gradient(a.0, a.1, b.0, b.1);
+        let _ = g.add_color_stop(0.0, &tone(l.rows[*i], *n));
+        let _ = g.add_color_stop(1.0, &tone(l.rows[i + 1], *n));
+        c.set_fill_style_canvas_gradient(&g);
+        c.fill();
+        c.set_stroke_style_canvas_gradient(&g);
+        c.stroke();
+        // the broad sides are the second and the sixth
+        if j % 4 == 1 && len(sub(q[3], q[0])) > 0.3 && dot(*n, LIGHT) > 0.0 {
+            let on = |u: f64, v: f64| mix3(mix3(q[0], q[3], u), mix3(q[1], q[2], u), v);
+            for (u, wide) in [(0.26, 0.13), (0.47, 0.045)] {
+                fill(&[on(u, 0.0), on(u + wide, 0.0), on(u + wide + 0.14, 1.0), on(u + 0.14, 1.0)], &WHITE.css(0.42));
+            }
+        }
+        // an edge between two sides that both show
+        if side(*i, j + BAR.len() - 1).is_some() && q[0][2] > 0.0 && q[3][2] > 0.0 {
+            let (a, b) = (flat(q[0]), flat(q[3]));
+            c.begin_path();
+            c.move_to(a.0, a.1);
+            c.line_to(b.0, b.1);
+            c.set_stroke_style_str(&WHITE.css(0.55));
+            c.stroke();
+        }
+    }
+    c.set_line_join("round");
+}
+
 /// What of a line from place to place is on the rows from `from` to `to`, cut off right there.
 fn within(line: &[V3], from: f64, to: f64) -> Vec<V3> {
     let mut out: Vec<V3> = Vec::with_capacity(line.len());
@@ -514,9 +676,9 @@ fn within(line: &[V3], from: f64, to: f64) -> Vec<V3> {
     out
 }
 
-/// Adds a line on the surface to the path, `wide` in its middle and running out to a point
-/// at both ends, and to nothing where the surface turns away.
-fn ribbon(c: &Ctx, l: &Loft, via: &[(f64, f64)], wide: f64) {
+/// The points of a line on the surface as they show, and how wide it is there: 1 all along
+/// but for the ends, that run out to a point, and nothing where the surface turns away.
+fn ribbon(l: &Loft, via: &[(f64, f64)]) -> Vec<((f64, f64), f64)> {
     let last = via.len() - 1;
     // row, turn, and how far along the line
     let places: Vec<V3> = (0..=last * 4)
@@ -527,15 +689,26 @@ fn ribbon(c: &Ctx, l: &Loft, via: &[(f64, f64)], wide: f64) {
             [row, turn, k as f64 / (last * 4) as f64]
         })
         .collect();
-    let on: Vec<((f64, f64), f64)> = within(&places, l.rows[0], l.rows[l.rows.len() - 1])
-        .into_iter()
-        .map(|[row, turn, t]| {
-            let (p, face) = l.on(row, turn);
-            // what is on the floor is where the ground cuts it off
-            let seen = (dot(face, TO_EYE) * 3.0).clamp(0.0, 1.0) * (p[2] * 25.0).clamp(0.0, 1.0);
-            (flat(p), wide / 2.0 * seen * (t.min(1.0 - t) * 4.0).min(1.0).sqrt())
-        })
-        .collect();
+    let on = |[row, turn, t]: V3| {
+        let (p, face) = l.on(row, turn);
+        (flat(p), shows(p, face) * point(t.min(1.0 - t)))
+    };
+    within(&places, l.rows[0], l.rows[l.rows.len() - 1]).into_iter().map(on).collect()
+}
+
+/// How wide a line is so far (0..1) from an end that runs out to a point.
+pub fn point(far: f64) -> f64 {
+    (far * 4.0).clamp(0.0, 1.0).sqrt()
+}
+
+/// How much of what lies on a surface shows, 0..1: nothing where that turns away or goes
+/// into the ground.
+fn shows(p: V3, face: V3) -> f64 {
+    (dot(face, TO_EYE) * 5.0).clamp(0.0, 1.0) * (p[2] * 25.0).clamp(0.0, 1.0)
+}
+
+/// Adds a line to the path, `wide` where it is as wide as it gets.
+fn band(c: &Ctx, on: &[((f64, f64), f64)], wide: f64) {
     if on.len() < 2 {
         return;
     }
@@ -543,8 +716,8 @@ fn ribbon(c: &Ctx, l: &Loft, via: &[(f64, f64)], wide: f64) {
     let edge = |k: usize, side: f64| {
         let ((a, _), (b, _), (p, r)) = (on[k.saturating_sub(1)], on[(k + 1).min(n)], on[k]);
         let (x, y) = (b.0 - a.0, b.1 - a.1);
-        let long = x.hypot(y).max(1e-6);
-        (p.0 - y / long * r * side, p.1 + x / long * r * side)
+        let by = r * wide / 2.0 * side / x.hypot(y).max(1e-6);
+        (p.0 - y * by, p.1 + x * by)
     };
     for k in 0..=n {
         let (x, y) = edge(k, 1.0);
@@ -557,19 +730,34 @@ fn ribbon(c: &Ctx, l: &Loft, via: &[(f64, f64)], wide: f64) {
     c.close_path();
 }
 
+/// Lines with light in them.
+fn glowing(c: &Ctx, lines: &[Vec<((f64, f64), f64)>], run: &Run, look: &Look) {
+    if lines.iter().all(|l| l.len() < 2) {
+        return;
+    }
+    let (a, b) = (flat(run.from.0), flat(run.to.0));
+    for (wide, alpha, white) in [(0.110, 0.30 * look.glow, 0.0), (0.056, 1.0, 0.0), (0.020, look.glow, 0.7)] {
+        let g = c.create_linear_gradient(a.0, a.1, b.0, b.1);
+        for (at, color) in [(0.0, run.from.1), (1.0, run.to.1)] {
+            let _ = g.add_color_stop(at, &color.mix(WHITE, f64::max(white, look.white)).css(alpha));
+        }
+        c.begin_path();
+        lines.iter().for_each(|l| band(c, l, wide));
+        c.set_fill_style_canvas_gradient(&g);
+        c.fill();
+    }
+}
+
 fn mark(c: &Ctx, l: &Loft, seen: &[Arc], m: &Mark, look: &Look) {
     match m {
-        Mark::Vein { via } => {
-            for (wide, a, white) in [(0.110, 0.30 * look.glow, 0.0), (0.056, 1.0, 0.0), (0.020, look.glow, 0.7)] {
-                c.begin_path();
-                ribbon(c, l, via, wide);
-                c.set_fill_style_str(&look.seam.mix(WHITE, f64::max(white, look.white)).css(a));
-                c.fill();
-            }
+        Mark::Veins { lines, run } => {
+            let shown = |b: &Bead| (flat(b.at), b.wide * shows(b.at, b.face));
+            let lines: Vec<Vec<_>> = lines.iter().map(|v| v.iter().map(shown).collect()).collect();
+            glowing(c, &lines, run, look);
         }
         Mark::Line { via, wide, color } => {
             c.begin_path();
-            ribbon(c, l, via, *wide);
+            band(c, &ribbon(l, via), *wide);
             c.set_fill_style_str(&look.tint(*color));
             c.fill();
         }
@@ -582,36 +770,6 @@ fn mark(c: &Ctx, l: &Loft, seen: &[Arc], m: &Mark, look: &Look) {
                 l.trace(c, seen, (at - by, at + by));
                 c.fill();
             }
-        }
-        Mark::Teeth { each, bright, dark } => {
-            let each: Vec<[(f64, f64); 3]> = each.iter().filter(|t| t.iter().all(|p| p[2] > 0.0)).map(|t| t.map(flat)).collect();
-            // hollow sides make a point look sharper than straight ones
-            let mid = |a: (f64, f64), b: (f64, f64), k: f64| (mix(a.0, b.0, k), mix(a.1, b.1, k));
-            let side = |from: (f64, f64), to: (f64, f64), [a, tip, b]: &[(f64, f64); 3]| {
-                let middle = mid(mid(*a, *b, 0.5), *tip, 0.45);
-                let (x, y) = mid(mid(from, to, 0.5), middle, 0.40);
-                c.quadratic_curve_to(x, y, to.0, to.1);
-            };
-            c.begin_path();
-            for t in &each {
-                c.move_to(t[0].0, t[0].1);
-                side(t[0], t[1], t);
-                side(t[1], t[2], t);
-            }
-            c.set_stroke_style_str(&look.tint(look.ink));
-            c.set_line_width(look.line * 1.1);
-            c.stroke();
-            c.set_fill_style_str(&look.tint(*bright));
-            c.fill();
-            c.begin_path();
-            for t in &each {
-                let (x, y) = mid(t[0], t[2], 0.55);
-                c.move_to(x, y);
-                c.line_to(t[1].0, t[1].1);
-                side(t[1], t[2], t);
-            }
-            c.set_fill_style_str(&look.tint(*dark));
-            c.fill();
         }
         Mark::Patch { edge, color, inked } => {
             let on: Vec<(V3, V3)> = edge.iter().map(|&(row, turn)| l.on(row, turn)).collect();
@@ -660,5 +818,22 @@ mod tests {
         let (a, b) = (one[one.len() - 1], next[0]);
         assert!(len(sub(a, b)) < 1e-9 && (a[0] - 2.6).abs() < 1e-9, "{a:?} {b:?}");
         assert!(within(&line, 6.0, 7.0).is_empty());
+    }
+
+    /// A bar comes to its corners and no further, and the ground takes a flat bite of it.
+    #[test]
+    fn a_bar_is_square_and_the_ground_cuts_it_flat() {
+        let ring = |x: f64, z: f64| Ring { at: [x, 0.0, z], a: [0.0, 0.2, 0.0], b: [0.0, 0.0, 0.1] };
+        let l = Loft::hard(&[ring(0.0, 0.0), ring(1.0, 0.0)]);
+        assert_eq!(l.pts.len(), 2, "a ring was put between, that a straight bar has no use for");
+        for (j, (across, up)) in BAR.into_iter().enumerate() {
+            let far = len(sub(l.pts[0][j * FLAT], [0.0, 0.2 * across, 0.1 * up]));
+            assert!(far < 1e-9, "corner {j} is {far} off");
+        }
+        let end: Vec<V3> = (0..BAR.len()).map(|j| l.pts[0][j * FLAT]).collect();
+        let cut = dug_out(&end);
+        assert!(cut.iter().all(|p| p[2] >= -1e-9) && cut.iter().filter(|p| p[2].abs() < 1e-9).count() == 2, "{cut:?}");
+        assert_eq!(dug_out(&end.iter().map(|p| add(*p, [0.0, 0.0, 1.0])).collect::<Vec<_>>()).len(), BAR.len());
+        assert!(dug_out(&end.iter().map(|p| add(*p, [0.0, 0.0, -1.0])).collect::<Vec<_>>()).is_empty());
     }
 }
