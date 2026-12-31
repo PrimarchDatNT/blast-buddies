@@ -244,7 +244,7 @@ fn airborne(p: f64) -> f64 {
 const FEET: [(f64, f64, f64); 4] = [(0.235, -0.165, 0.0), (0.235, 0.165, 0.05), (-0.235, -0.17, 0.14), (-0.235, 0.17, 0.19)];
 
 const TAIL: usize = 9;
-const TAIL_LEN: f64 = 0.74;
+const TAIL_LEN: f64 = 0.36;
 
 /// Where the body points going `d`, as an angle from +x to +y, and how much further the
 /// face turns: going sideways it stays towards the viewer.
@@ -793,36 +793,36 @@ impl Mun {
         [h.x + (c * f - n * s) * k * h.rx, h.y + (n * f + c * s) * k * h.rx, h.z + u * k * h.ry]
     }
 
-    /// Where the tail wants to be: up in an S behind it, streaming out when it runs, or
-    /// round it on the ground.
+    /// Where the tail wants to be: out from the hip and curling up, streaming out when it
+    /// runs, or against its side on the ground.
     fn tail_aim(&self) -> [[f64; 3]; TAIL] {
         let h = |i: usize| self.hold[i].x;
         let (dash, gait, yaw, root) = (self.dash.x, self.gait.x, self.rump.x, self.balls[0]);
         let (c, n) = (-yaw.cos(), -yaw.sin());
         let up = (h(TAIL_UP).clamp(0.0, 1.3) * (1.0 - 0.8 * dash) * (1.0 - 0.30 * gait)).clamp(0.0, 1.0);
         let (round, melt) = (h(TAIL_WRAP).clamp(0.0, 1.0), h(MELT).clamp(0.0, 1.0));
-        // seen from the front or the back it shows on one side
-        let aside = yaw.sin().abs() * self.side.x;
-        let (bx, by, bz) = (root.x + c * root.rx * 0.72, root.y + n * root.rx * 0.72, (root.z - 0.02 * h(THICK)).max(0.08));
+        // seen from the front or the back it is short enough to hide behind the body, so
+        // there it grows from the hip and points to one side
+        let (behind, aside) = (yaw.sin().abs(), yaw.sin().abs() * self.side.x);
+        let (bx, by, bz) = (root.x + c * root.rx * 0.72 + aside * 0.31, root.y + n * root.rx * 0.72, (root.z - 0.02 * h(THICK) - 0.27 * yaw.sin().max(0.0)).max(0.08));
         let seg = TAIL_LEN / (TAIL - 1) as f64;
         let (mut along, mut rise) = (0.0, 0.0);
         std::array::from_fn(|i| {
             let u = i as f64 / (TAIL - 1) as f64;
             let sway = (self.t * mix(2.1, 12.0, dash.max(gait * 0.5)) - u * 2.6).sin() * u * mix(0.075, 0.06, dash) * (1.0 - round);
             if i > 0 {
-                // back, then straight up, then a hook at the tip
+                // out, then up in one bend
                 let v = u - 0.5 / (TAIL - 1) as f64;
-                let tall = 0.15 + 1.62 * smooth(v * 2.1) - 0.95 * smooth((v - 0.62) / 0.38) + (self.t * 2.1 - v * 4.0).sin() * 0.10;
+                let tall = 1.36 * smooth(v * 1.25) + (self.t * 2.1 - v * 2.4).sin() * 0.12;
                 let low = 0.10 + (self.t * 12.0 - v * 5.5).sin() * 0.21 * (gait + dash);
                 let a = mix(low, tall, up);
                 along += a.cos() * seg;
                 rise += a.sin() * seg;
             }
-            let out = aside * 0.52 * smooth(u * 2.4) * (1.0 - 0.6 * dash);
-            let free = [bx + c * along + out - n * sway, by + n * along * 0.8 + c * sway, bz + rise - h(SPLAY) * u * (bz - 0.06).max(0.0)];
-            let w = yaw + PI + self.side.x * (0.25 + 2.0 * u);
+            let free = [bx + c * along + aside * along - n * sway, by + n * along * mix(0.8, 0.3, behind) + c * sway, bz + rise - h(SPLAY) * u * (bz - 0.06).max(0.0)];
+            let w = yaw + PI + self.side.x * (0.25 + 1.0 * u);
             let k = round * smooth(u * 2.5);
-            let p = [mix(free[0], w.cos() * 0.42, k), mix(free[1], w.sin() * 0.39 + 0.03, k), mix(free[2], mix(bz, 0.09, smooth(u * 2.0)), round)];
+            let p = [mix(free[0], w.cos() * 0.49, k), mix(free[1], w.sin() * 0.45 + 0.03, k), mix(free[2], mix(bz, 0.09, smooth(u * 2.0)), round)];
             [mix(p[0], root.x, melt), mix(p[1], root.y, melt), mix(p[2], 0.05, melt)]
         })
     }
@@ -1427,6 +1427,26 @@ mod tests {
         assert!(m.hold[OPEN].x < 0.05 && m.skull.z < 0.5, "asleep, head down");
         run(&mut m, 0.17, &Drive { v: (-3.69, 0.0), dir: Dir::Left, ..RIGHT });
         assert!(m.hold[OPEN].x > 0.6, "eyes open {:.2} at once when it has to go", m.hold[OPEN].x);
+    }
+
+    /// The tail is short, but whichever way it stands it shows beside the body, in one piece.
+    #[test]
+    fn the_short_tail_shows_from_every_side() {
+        for dir in Dir::ALL {
+            let mut m = Mun::new(1.0, dir);
+            for _ in 0..90 {
+                m.step(1.0 / 60.0, &rest(dir));
+            }
+            let line = m.tail_line();
+            let long: f64 = m.tail.windows(2).map(|w| far(w[0].p, w[1].p)).sum();
+            assert!(long < 1.3 * TAIL_LEN, "{dir:?}: stretched to {long:.2}");
+            let (x, y) = line[TAIL - 1];
+            for b in m.balls.iter().chain([&m.skull]) {
+                let (bx, by) = b.at();
+                let out = ((x - bx) / b.rx).hypot((y - by) / b.ry);
+                assert!(out > 1.1, "{dir:?}: its tip is behind the body ({out:.2})");
+            }
+        }
     }
 
     /// It comes out of a puddle and stands again.
