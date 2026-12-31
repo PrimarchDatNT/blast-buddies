@@ -92,8 +92,13 @@ pub trait Body {
     /// Draws it round the spot on the floor it is over, which is the origin; a cell is one
     /// long. `white` (0..1) while it flashes.
     fn draw(&self, c: &Ctx, white: f64);
-    /// How much of a shadow it casts (0 when it is under the ground), and how large.
-    fn shadow(&self) -> (f64, f64);
+    /// What its shadow is made of: lines of spots on the floor that run on from one to the
+    /// next, in cells from the one it is over, and how large each is: 0 under the ground.
+    fn cast(&self) -> Vec<Vec<((f64, f64), f64)>>;
+    /// Where feet have come down hard since the last frame, the same way.
+    fn landed(&self) -> &[(f64, f64)] {
+        &[]
+    }
     /// How deep in the ground it is, in lengths of its body; under 0 over it.
     fn deep(&self) -> f64;
     /// The top of its head, in cells from the spot it is over.
@@ -227,6 +232,30 @@ mod tests {
     fn a_boss_takes_being_cut_short() {
         for boss in WITH_BODIES {
             put_through(boss, |n| ((dice(n as f64 * 1.37 + 0.1) * 8.0) as usize % 8, n % 2 == 0), 0.8, 0.9);
+        }
+    }
+
+    /// It strides: as long down the board as across it, a hand high up on each step; and from
+    /// behind, where what is held up seems to fly, its tail lies on the floor.
+    #[test]
+    fn it_walks_the_same_every_way() {
+        for v in [1.29, 1.76] {
+            for dir in [Dir::Up, Dir::Down, Dir::Left, Dir::Right] {
+                let mut s = Show::new(Boss::Sandfin);
+                s.act(|_| Act::Roam, 90, dir, 0.0);
+                assert!(s.body.landed().is_empty(), "it stamps where it stands");
+                let (mut steps, mut high) = (0, 0.0f64);
+                for _ in 0..240 {
+                    s.tick(Act::Roam, dir, v);
+                    steps += s.body.landed().len();
+                    high = high.max(s.highest("claw"));
+                }
+                let long = 4.0 * v / steps as f64;
+                assert!((0.45..0.65).contains(&long) && high > 0.35, "{dir:?} at {v}: {steps} steps of {long:.2} cells, {high:.2} high");
+                if dir == Dir::Up {
+                    assert!(s.highest("tail") < 0.35, "its tail is {:.2} up", s.highest("tail"));
+                }
+            }
         }
     }
 

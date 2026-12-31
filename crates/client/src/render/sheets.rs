@@ -290,7 +290,10 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
                 (4, 7) => m.hurt = bb_sim::monsters::BOSS_HURT_TICKS - 4,
                 _ => {}
             }
-            blob(ctx, SHADOW, x, y - 18.0, 54.0, 18.0);
+            match crate::bosses::posed(look.kind, &m) {
+                Some(body) => beasts::shade(ctx, &*body, beasts::over((x, y)), SHADOW),
+                None => blob(ctx, SHADOW, x, y - 18.0, 54.0, 18.0),
+            }
             if !beasts::draw(ctx, &m, look, &Fx::default(), (x, y), time) {
                 monsters::draw_monster(ctx, &m, look, x, y, time);
             }
