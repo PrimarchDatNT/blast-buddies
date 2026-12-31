@@ -46,7 +46,7 @@ WHAT = {
     "shield": (MAGENTA, "A plump knight's shield, seen straight from the front, with a thick golden rim, a shiny royal blue face and a big golden star in the middle."),
     "glove": (MAGENTA, "A plump bright orange cartoon glove, an open right hand seen from the front, three fat fingers up and one thumb out to the left, with a thick rolled cream cuff."),
     "remote": (MAGENTA, "A chunky teal remote control box with one huge round red button in a cream ring on its front, and a short silver antenna with a yellow ball on its tip."),
-    "blink": (GREEN, "A whirlpool like a fat round lollipop: one thick white band and one thick hot pink band wind side by side in a spiral, three turns from the rim into the middle. A small golden star sits on its upper right edge."),
+    "blink": (GREEN, "A round magic teleport portal seen from the front: a slim glossy hot pink ring, and its whole wide inside filled with a glowing galaxy whirl, deep violet at the rim, bright magenta arms, shining white in the middle, with tiny white stars. One big fat golden yellow arrow leaps out of the shining middle toward the upper right, its wide triangular arrowhead reaching past the ring."),
     "skull": (GREEN, "A cute chubby pale lilac cartoon skull with big dark eye sockets, a small glowing red eye in each, and two crossed bones behind it."),
     "plane": (MAGENTA, "A chubby toy propeller plane seen from above, flying to the upper right, with wide teal wings and a teal tail, a cream body, a blue glass cockpit and a round red nose with a propeller."),
     "burrow": (MAGENTA, "One big shark's dorsal fin bursting up out of a round splash of water: a single broad triangle seen exactly from its side, as wide at its foot as it is tall, with a long curved front edge on the left and its one pointed tip swept back to the right, deep ocean blue at the foot melting into bright turquoise at the tip, a glowing cyan rim along its front edge. Round its foot stands a ring of plump light blue water with short rounded splash points and thick white foam bubbles along its bottom edge, and a round water drop flies off on each side."),
@@ -55,7 +55,7 @@ WHAT = {
 }
 # the seed kept of each. The side view, and the fin of the burrow icon, came out the
 # other way round, going right, which is how the game takes them
-PICKS = {name: 2 for name in WHAT} | {"needle": 1, "glove": 1, "blink": 3, "skull": 1, "burrow": 32, "side": 13, "front": 13}
+PICKS = {name: 2 for name in WHAT} | {"needle": 1, "glove": 1, "blink": 1, "skull": 1, "burrow": 32, "side": 13, "front": 13}
 # how much of a view's height is kept from the top: the front came out with a point at
 # its foot
 KEPT = {"side": 1.0, "front": 0.9}
