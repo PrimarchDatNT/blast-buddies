@@ -32,8 +32,9 @@ pub enum Boss {
     Beetle,
     /// Blasts a jet of water along a lane, which washes bombs away.
     Hippo,
-    /// Sends out sand twisters that roam a while.
-    Scorpion,
+    /// Swims under the sand with its fin out, comes up under a player and whirls
+    /// about as a sandstorm.
+    Sandfin,
 }
 
 impl Boss {
@@ -45,7 +46,7 @@ impl Boss {
             maps::WORKSHOP => Boss::Beetle,
             maps::JUNGLE => Boss::Leopard,
             maps::LAKE => Boss::Hippo,
-            maps::DESERT => Boss::Scorpion,
+            maps::DESERT => Boss::Sandfin,
             _ => Boss::Turtle,
         }
     }
@@ -55,10 +56,10 @@ impl Boss {
         matches!(self, Boss::Turtle | Boss::Crab)
     }
 
-    /// Lands on players and then sits there dazed, so they get longer to get
-    /// out of their bubble.
+    /// Lands on players and then sits there dazed or whirls about over them, so
+    /// they get longer to get out of their bubble.
     pub fn sits(self) -> bool {
-        matches!(self, Boss::Leopard | Boss::Mole)
+        matches!(self, Boss::Leopard | Boss::Mole | Boss::Sandfin)
     }
 }
 
@@ -75,8 +76,8 @@ pub enum Kind {
     /// The map's `Boss`: 2×2 cells, crushes crates, stomps, calls for help
     /// and has a move of its own.
     Boss,
-    /// The scorpion's: fast, fire does not hurt it, and it blows over after
-    /// `Monster::timer` ticks.
+    /// What is left of an angry sandfin's storm: fast, fire does not hurt it, and
+    /// it blows over after `Monster::timer` ticks.
     Twister,
 }
 
@@ -96,12 +97,12 @@ pub enum Act {
     /// The leopard crouching, then in the air (the last LEAP_TICKS) toward
     /// `to`, the top-left cell it will land on; `left` more pounces follow.
     Pounce { t: u16, to: (u8, u8), left: u8 },
-    /// The mole digging in where it stands; ticks left.
+    /// The mole or the sandfin digging in where it stands; ticks left.
     Dig(u16),
-    /// The mole under the ground, heading for the nearest player through
+    /// The digger under the ground, heading for the nearest player through
     /// anything; ticks left before it has to come up.
     Tunnel(u16),
-    /// The mole coming up at `to`, the top-left cell it will stand on: it
+    /// The digger coming up at `to`, the top-left cell it will stand on: it
     /// gets there in `t` ticks and catches whoever is there.
     Rise { t: u16, to: (u8, u8) },
     /// The beetle's lightning: the rows and columns of the cells in `at`
@@ -110,12 +111,14 @@ pub enum Act {
     /// The hippo filling its cheeks, then from SPRAY_CHARGE blasting water
     /// along `spray_cells` toward `dir`. `t` counts up from the start.
     Spray { t: u16, dir: Dir },
-    /// The scorpion whipping up sand; twisters come out at the end.
-    Swirl(u16),
+    /// The sandfin, just up, whirling as a sandstorm that fire does not hurt:
+    /// faster and faster on the spot for STORM_SPIN ticks, then after the players.
+    /// Ticks left; at 0 it goes on to the next cell corner and is dazed.
+    Storm(u16),
     /// Spinning up in its shell before sliding along `facing`.
     Spin(u16),
     Slide,
-    /// Dazed after sliding into a wall or its last pounce.
+    /// Dazed after sliding into a wall, its last pounce or its storm.
     Dazed(u16),
     /// Roaring for help; monsters appear around it at the end.
     Roar(u16),
@@ -148,10 +151,14 @@ pub const ZAP_CHARGE: u16 = 60;
 pub const ZAP_SHOW: u16 = 18;
 pub const SPRAY_CHARGE: u16 = 50;
 pub const SPRAY_TICKS: u16 = 45;
-pub const SWIRL_TICKS: u16 = 50;
-/// Twisters the scorpion sends out, and once it is down to a third.
+pub const STORM_TICKS: u16 = 210;
+/// Ticks a storm takes to get up to speed, in which it stays where it is.
+pub const STORM_SPIN: u16 = 28;
+/// How fast it goes after the players, all of whom can outrun it.
+const STORM_SPEED: i32 = 46;
+const ANGRY_STORM_SPEED: i32 = 54;
+/// Twisters left of the storm of a sandfin down to a third.
 const TWISTERS: usize = 2;
-const ANGRY_TWISTERS: usize = 3;
 pub const TWISTER_LIFE: u16 = 420;
 pub const ROAR_TICKS: u16 = 60;
 pub const DYING_TICKS: u16 = 36;
@@ -241,14 +248,14 @@ impl Monster {
         matches!(self.act, Act::Pounce { t, .. } if t <= LEAP_TICKS)
     }
 
-    /// The mole between digging in and coming up.
+    /// A digger between digging in and coming up.
     pub fn underground(&self) -> bool {
         matches!(self.act, Act::Tunnel(_) | Act::Rise { .. })
     }
 
     /// Fire can hurt it.
     pub fn hurtable(&self) -> bool {
-        self.kind != Kind::Twister
+        self.kind != Kind::Twister && !matches!(self.act, Act::Storm(_))
     }
 
     fn touches(&self, p: &Player) -> bool {
@@ -296,6 +303,7 @@ impl Monster {
             Kind::Beetle => 28,
             Kind::Twister => 40,
             Kind::Boss if self.act == Act::Slide => SLIDE_SPEED,
+            Kind::Boss if matches!(self.act, Act::Storm(_)) => if self.angry() { ANGRY_STORM_SPEED } else { STORM_SPEED },
             Kind::Boss if self.angry() => 30,
             Kind::Boss => 22,
         }
@@ -464,7 +472,7 @@ fn update(st: &mut State, k: usize, danger: &[u16], targets: &[(i32, i32)]) {
             if t > 1 {
                 m.act = Act::Rise { t: t - 1, to };
             } else {
-                m.act = Act::Dazed(DAZED_TICKS);
+                m.act = if Boss::of(st.theme) == Boss::Sandfin { Act::Storm(STORM_TICKS) } else { Act::Dazed(DAZED_TICKS) };
                 let cells = m.cells();
                 crush(st, &cells);
             }
@@ -488,14 +496,11 @@ fn update(st: &mut State, k: usize, danger: &[u16], targets: &[(i32, i32)]) {
             }
             return;
         }
-        Act::Swirl(t) => {
-            if t > 1 {
-                m.act = Act::Swirl(t - 1);
-            } else {
-                calm(m);
-                twisters(st, k);
+        Act::Storm(t) => {
+            m.act = Act::Storm(t.saturating_sub(1));
+            if t > STORM_TICKS - STORM_SPIN {
+                return;
             }
-            return;
         }
         Act::Pounce { t, to, left } => {
             if t <= LEAP_TICKS {
@@ -547,6 +552,13 @@ fn update(st: &mut State, k: usize, danger: &[u16], targets: &[(i32, i32)]) {
         return;
     }
 
+    if st.monsters[k].step_left == 0 && st.monsters[k].act == Act::Storm(0) {
+        st.monsters[k].act = Act::Dazed(DAZED_TICKS);
+        if st.monsters[k].angry() {
+            twisters(st, k);
+        }
+        return;
+    }
     if st.monsters[k].step_left == 0 {
         let m = &st.monsters[k];
         if m.kind == Kind::Boss && m.act == Act::Roam && m.timer == 0 {
@@ -748,7 +760,7 @@ fn start_attack(st: &mut State, k: usize, targets: &[(i32, i32)]) {
                 }
                 Act::Stomp(STOMP_TICKS)
             }
-            Boss::Mole if !targets.is_empty() => Act::Dig(DIG_TICKS),
+            Boss::Mole | Boss::Sandfin if !targets.is_empty() => Act::Dig(DIG_TICKS),
             Boss::Beetle if !targets.is_empty() => {
                 let mut cells = targets.to_vec();
                 for i in (1..cells.len()).rev() {
@@ -766,8 +778,7 @@ fn start_attack(st: &mut State, k: usize, targets: &[(i32, i32)]) {
                 st.monsters[k].facing = dir;
                 Act::Spray { t: 0, dir }
             }
-            Boss::Scorpion => Act::Swirl(SWIRL_TICKS),
-            Boss::Mole | Boss::Beetle | Boss::Hippo => Act::Stomp(STOMP_TICKS),
+            Boss::Mole | Boss::Beetle | Boss::Hippo | Boss::Sandfin => Act::Stomp(STOMP_TICKS),
         }
     };
     st.monsters[k].act = act;
@@ -824,7 +835,7 @@ fn nearest_spot(st: &State, x: i32, y: i32) -> (i32, i32) {
     best.1
 }
 
-/// The mole under the ground heads straight for the nearest player, and
+/// A digger under the ground heads straight for the nearest player, and
 /// comes up when it is under them or out of time.
 fn tunnel(st: &mut State, k: usize, t: u16, targets: &[(i32, i32)]) {
     let m = &st.monsters[k];
@@ -988,7 +999,7 @@ fn spray(st: &mut State, k: usize, first: bool) {
     }
 }
 
-/// Twisters come out on free cells around the scorpion.
+/// Twisters are left on free cells around the sandfin.
 fn twisters(st: &mut State, k: usize) {
     let m = st.monsters[k].clone();
     let (ax, ay) = m.anchor();
@@ -1002,7 +1013,7 @@ fn twisters(st: &mut State, k: usize) {
             }
         }
     }
-    for _ in 0..if m.angry() { ANGRY_TWISTERS } else { TWISTERS } {
+    for _ in 0..TWISTERS {
         if ring.is_empty() || st.monsters.len() >= MAX_MONSTERS {
             break;
         }
@@ -1250,8 +1261,8 @@ pub(crate) fn take_hits(st: &mut State) {
 }
 
 /// A monster touching a free player traps it; one still touching the
-/// bubble after POP_AFTER ticks pops it. The leopard and the mole sit dazed
-/// on whoever they land on, so they leave them that much longer to get out.
+/// bubble after POP_AFTER ticks pops it. Bosses that land on people and stay there
+/// (`Boss::sits`) leave them that much longer to get out.
 pub(crate) fn touch_players(st: &mut State) {
     let sits = Boss::of(st.theme).sits();
     for m in st.monsters.iter().filter(|m| m.solid()) {

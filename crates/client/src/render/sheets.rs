@@ -112,9 +112,57 @@ pub(super) const BOSS_COLUMNS: [[&str; 8]; 5] = [
     ["trước", "bước", "nghiêng", "sau", "dậm (gồng)", "phun bom", "xoay mai", "gầm"],
     ["đang rơi", "choáng", "trúng đòn", "giận", "chết 25%", "chết 55%", "chết 80%", ""],
     ["gồng băng", "phóng băng", "rình", "rình phải", "lấy đà", "bay", "bay phải", "sắp đáp"],
-    ["đào xuống", "dưới đất", "trồi lên", "vừa trồi", "tích điện", "phồng má", "phun nước", "quẫy cát"],
+    ["đào xuống", "dưới đất", "trồi lên", "vừa trồi", "tích điện", "phồng má", "phun nước", "bão cát"],
     ["bước 1", "bước 2", "sải", "đổi chân", "đi lên 1", "đi lên 2", "dậm chạm đất", "trúng bom"],
 ];
+/// What a boss that is a body in motion (`beasts`) is shown at, in as many cells: its
+/// name for the cell, which way it faces, and what it does.
+const BODY_CELLS: [(&str, Dir, Act); 40] = {
+    use bb_sim::monsters::{BOSS_DYING_TICKS as DEATH, DAZED_TICKS, DIG_TICKS, ROAR_TICKS, STORM_TICKS};
+    use Dir::{Down, Left, Right, Up};
+    [
+        ("trước", Down, Act::Roam),
+        ("trái", Left, Act::Roam),
+        ("phải", Right, Act::Roam),
+        ("sau", Up, Act::Roam),
+        ("dậm (gồng)", Down, Act::Stomp(STOMP_TICKS / 3)),
+        ("dậm chạm đất", Down, Act::Stomp(1)),
+        ("gồng, trái", Left, Act::Stomp(STOMP_TICKS / 3)),
+        ("chạm đất, trái", Left, Act::Stomp(1)),
+        ("lấy hơi", Down, Act::Roar(ROAR_TICKS - 4)),
+        ("gầm", Down, Act::Roar(ROAR_TICKS / 2)),
+        ("gầm, trái", Left, Act::Roar(ROAR_TICKS / 2)),
+        ("gầm, sau", Up, Act::Roar(ROAR_TICKS / 2)),
+        ("thu mình", Down, Act::Dig(DIG_TICKS - 8)),
+        ("cắm đầu", Down, Act::Dig(DIG_TICKS / 2)),
+        ("cắm đầu, trái", Left, Act::Dig(DIG_TICKS / 2)),
+        ("chìm dần", Left, Act::Dig(DIG_TICKS / 3)),
+        ("dưới cát", Down, Act::Tunnel(100)),
+        ("dưới cát, trái", Left, Act::Tunnel(100)),
+        ("dưới cát, phải", Right, Act::Tunnel(100)),
+        ("dưới cát, sau", Up, Act::Tunnel(100)),
+        ("sắp trồi", Down, Act::Rise { t: 30, to: (0, 0) }),
+        ("trồi lên", Down, Act::Rise { t: 4, to: (0, 0) }),
+        ("trồi lên, trái", Left, Act::Rise { t: 4, to: (0, 0) }),
+        ("trồi lên, sau", Up, Act::Rise { t: 4, to: (0, 0) }),
+        ("bão cát", Down, Act::Storm(STORM_TICKS / 2)),
+        ("bão cát", Left, Act::Storm(STORM_TICKS / 2)),
+        ("bão cát", Right, Act::Storm(STORM_TICKS / 2)),
+        ("bão cát", Up, Act::Storm(STORM_TICKS / 2)),
+        ("choáng", Down, Act::Dazed(DAZED_TICKS / 2)),
+        ("choáng, trái", Left, Act::Dazed(DAZED_TICKS / 2)),
+        ("choáng, phải", Right, Act::Dazed(DAZED_TICKS / 2)),
+        ("choáng, sau", Up, Act::Dazed(DAZED_TICKS / 2)),
+        ("chết 25%", Down, Act::Dying(DEATH / 4 * 3)),
+        ("chết 50%", Down, Act::Dying(DEATH / 2)),
+        ("chết 60%", Down, Act::Dying(DEATH / 5 * 2)),
+        ("chết 80%", Down, Act::Dying(DEATH / 5)),
+        ("giận", Down, Act::Roam),
+        ("giận, trái", Left, Act::Roam),
+        ("trúng đòn", Down, Act::Roam),
+        ("trúng đòn, sau", Up, Act::Roam),
+    ]
+};
 pub(super) const BEAST_KINDS: [Kind; 5] = [Kind::Slime, Kind::Shroom, Kind::Bee, Kind::Beetle, Kind::Twister];
 /// Size of the monster sheet in CSS pixels.
 pub const MONSTER_SHEET: (f64, f64) = (
@@ -170,8 +218,11 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
     for n in 0..monsters::BOSSES.len() * BOSS_COLUMNS.len() {
         let (look, row) = (monsters::BOSSES[n / BOSS_COLUMNS.len()], n % BOSS_COLUMNS.len());
         let y0 = top + n as f64 * (BOSS_ROW + 20.0);
+        let moves = look.sheet.is_none();
         for (col, label) in BOSS_COLUMNS[row].iter().enumerate() {
             let x = 20.0 + (col as f64 + 0.5) * cw;
+            let (posed, facing, act) = BODY_CELLS[row * 8 + col];
+            let label = if moves { &posed } else { label };
             if label.is_empty() {
                 ink_text(ctx, look.name, (x, y0 + 20.0 + BOSS_ROW / 2.0), 13.0, 800, INK, "center");
                 continue;
@@ -183,6 +234,14 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
             let y = y0 + 20.0 + BOSS_ROW - 18.0;
             let mut m = sample(Kind::Boss, Dir::Down, Act::Roam);
             match (row, col) {
+                _ if moves => {
+                    (m.facing, m.act) = (facing, act);
+                    match row * 8 + col {
+                        36 | 37 => m.hp = 2,
+                        38 | 39 => m.hurt = bb_sim::monsters::BOSS_HURT_TICKS - 4,
+                        _ => {}
+                    }
+                }
                 (0, 1) => {
                     m.moving = true;
                     m.walk = 6;
@@ -221,7 +280,7 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
                     m.facing = Dir::Left;
                     m.act = Act::Spray { t: SPRAY_CHARGE + 4, dir: Dir::Left };
                 }
-                (3, 7) => m.act = Act::Swirl(30),
+                (3, 7) => m.act = Act::Storm(100),
                 (4, 0..=5) => {
                     m.moving = true;
                     m.walk = [0, 12, 0, 6, 0, 12][col];
@@ -232,7 +291,9 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
                 _ => {}
             }
             blob(ctx, SHADOW, x, y - 18.0, 54.0, 18.0);
-            monsters::draw_monster(ctx, &m, look, x, y, time);
+            if !beasts::draw(ctx, &m, look, &Fx::default(), (x, y), time) {
+                monsters::draw_monster(ctx, &m, look, x, y, time);
+            }
         }
     }
 }

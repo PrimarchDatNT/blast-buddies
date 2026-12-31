@@ -1,6 +1,7 @@
 //! The effects the page keeps between frames: deaths, broken crates, sparkles.
 
 use super::*;
+use super::beasts::Beast;
 use super::muns::Body;
 use super::wake::{SPLASH_MS, Splash, Swim};
 
@@ -68,6 +69,8 @@ pub struct Fx {
     /// The fins under way with the water behind them (`wake`), and the splashes of
     /// those who went in or came out.
     pub(super) swims: Vec<Option<Swim>>,
+    /// The bosses that are bodies in motion.
+    pub(super) beasts: Vec<Beast>,
     pub(super) splashes: Vec<Splash>,
     /// The bodies of those who play Mun (`muns`), and when they last moved.
     pub(super) bodies: Vec<Option<Body>>,

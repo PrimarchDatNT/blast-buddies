@@ -50,6 +50,7 @@ mod players;
 mod hud;
 mod sheets;
 mod layers;
+mod beasts;
 mod burrow;
 mod muns;
 mod wake;
@@ -449,6 +450,8 @@ enum Obj {
     /// The half of it in front of the hero, or behind.
     Crown(usize, bool),
     Monster(usize),
+    /// What a boss under the sand leaves on it.
+    Furrow(usize),
 }
 
 /// Where a hero standing at grid (gx, gy) has its feet on screen.
@@ -567,7 +570,7 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
     for m in &st.monsters {
         let (gx, gy) = (units_to_tiles(m.x), units_to_tiles(m.y));
         if m.big() {
-            let k = 1.0 - monsters::hover(m, v.time) / monsters::LAND_HEIGHT * 0.7;
+            let k = fx.beast(m.id).map_or(1.0 - monsters::hover(m, v.time) / monsters::LAND_HEIGHT * 0.7, |b| b.shadow());
             let (x, y) = pos(gx, gy + 0.55);
             shadow(ctx, x, y, 54.0 * k, 18.0 * k);
         } else if matches!(m.act, Act::Roam) {
@@ -649,8 +652,14 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
             }
         }
     }
+    if level == Level::Ground {
+        let over = |at: (f64, f64)| fin_order(at, tiles, boards.map(|d| &d.open[..]));
+        for (k, b) in fx.beasts.iter().enumerate() {
+            objs.push((b.places().map(over).fold(0.0, f64::max), 0, Obj::Furrow(k)));
+        }
+    }
     for (k, m) in st.monsters.iter().enumerate() {
-        objs.push((monster_feet(m).1, 5, Obj::Monster(k)));
+        objs.push((units_to_tiles(m.y) + if m.big() { 0.9 } else { 0.0 }, 5, Obj::Monster(k)));
         if let Act::Frost { t, .. } = m.act {
             for (c, r) in frost_cells(st, m) {
                 if let Some(age) = t.checked_sub(spike_at(r)).filter(|&age| age < SPIKE_TICKS) {
@@ -721,16 +730,20 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
             },
             Obj::Wake(i) => {
                 if let (Some(Some(s)), Some(p)) = (fx.swims.get(i), st.players.get(i)) {
-                    wake::draw_wake(ctx, s, if buried(p) { fin_out(p.dug) } else { 0.0 }, v.time);
+                    wake::draw_wake(ctx, &wake::WATER, s, if buried(p) { fin_out(p.dug) } else { 0.0 }, v.time);
                 }
             }
-            Obj::Rings(k) => wake::draw_rings(ctx, &fx.splashes[k], v.time),
-            Obj::Crown(k, front) => wake::draw_crown(ctx, &fx.splashes[k], front, v.time),
+            Obj::Rings(k) => wake::draw_rings(ctx, &wake::WATER, &fx.splashes[k], v.time),
+            Obj::Crown(k, front) => wake::draw_crown(ctx, &wake::WATER, &fx.splashes[k], front, v.time),
             Obj::Monster(k) => {
                 let m = &st.monsters[k];
+                let look = monsters::boss_of(st.theme);
                 let (x, y) = monster_feet(m);
-                monsters::draw_monster(ctx, m, monsters::boss_of(st.theme), x, y, v.time);
+                if !(m.big() && beasts::draw(ctx, m, look, fx, (x, y), v.time)) {
+                    monsters::draw_monster(ctx, m, look, x, y, v.time);
+                }
             }
+            Obj::Furrow(k) => fx.beasts[k].draw_furrow(ctx, v.time),
         }
     }
     // kept off the upper floor, when there is something to keep off it

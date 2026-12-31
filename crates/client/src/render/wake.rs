@@ -9,8 +9,8 @@ use web_sys::CanvasGradient;
 
 use super::*;
 
-/// How long the water stays stirred up where a fin went by.
-const WAKE_MS: f64 = 640.0;
+/// How long the water stays stirred up where a hero's fin went by.
+pub(super) const WAKE_MS: f64 = 640.0;
 /// How long a splash takes, and how long after a hero's jump it hits the water.
 pub(super) const SPLASH_MS: f64 = 660.0;
 const HITS_AFTER: f64 = 110.0;
@@ -27,9 +27,38 @@ const PARTS: f64 = 0.45;
 const CREST: f64 = 0.36;
 /// The sea seen from the side: how much lower than wide things on it are.
 const FLAT: f64 = 0.5;
-const FOAM: &str = "#f6fdff";
-const EDGE: &str = "#3c9fee";
-const LINE: f64 = 1.7;
+
+/// The colours of what a fin swims in, and how wide the line round its foam is.
+pub(super) struct Sea {
+    foam: &'static str,
+    edge: &'static str,
+    /// The stirred up trail behind a fin, "r,g,b", and how strong; its edge and its foam.
+    trail: (&'static str, f64),
+    arms: (&'static str, &'static str),
+    /// The crown of a splash, from its points to its foot: the half in front, and behind.
+    crown: [(&'static str, &'static str); 2],
+    line: f64,
+}
+
+/// Round a hero under the ground.
+pub(super) const WATER: Sea = Sea {
+    foam: "#f6fdff",
+    edge: "#3c9fee",
+    trail: ("58,160,255", 0.42),
+    arms: ("60,159,238", "246,253,255"),
+    crown: [("rgba(255,255,255,0.97)", "rgba(150,214,255,0.92)"), ("rgba(214,240,255,0.95)", "rgba(96,184,250,0.92)")],
+    line: 1.7,
+};
+
+/// Round the boss of the desert (`beasts`).
+pub(super) const SAND: Sea = Sea {
+    foam: "#ffeec4",
+    edge: "#a5692a",
+    trail: ("139,84,28", 0.50),
+    arms: ("165,105,42", "255,238,196"),
+    crown: [("rgba(255,241,205,0.98)", "rgba(226,172,92,0.97)"), ("rgba(240,205,140,0.97)", "rgba(188,128,58,0.97)")],
+    line: 1.2,
+};
 
 /// A place a fin went by: where, how many cells it had swum by then, when, and on
 /// which leg: a new one starts where it turns right back.
@@ -90,6 +119,8 @@ impl Reach {
 pub(super) struct Swim {
     head: (f64, f64),
     trail: VecDeque<Spot>,
+    /// How long what it swims in stays stirred up, in ms.
+    lasts: f64,
     /// 1 seen from its side going right, -1 going left, 0 edge on, and how fast
     /// that changes.
     pub(super) side: f64,
@@ -116,12 +147,12 @@ impl Splash {
 }
 
 impl Swim {
-    fn new(at: (f64, f64), d: Dir) -> Swim {
-        Swim { head: at, trail: VecDeque::new(), side: d.delta().0 as f64, turn: 0.0, pace: 0.0 }
+    pub(super) fn new(at: (f64, f64), d: Dir, lasts: f64) -> Swim {
+        Swim { head: at, trail: VecDeque::new(), lasts, side: d.delta().0 as f64, turn: 0.0, pace: 0.0 }
     }
 
     /// On to `now`: the fin is `at` a place and wants to go `d`, or is gone.
-    fn step(&mut self, at: Option<(f64, f64)>, d: Dir, moving: bool, now: f64, dt: f64) {
+    pub(super) fn step(&mut self, at: Option<(f64, f64)>, d: Dir, moving: bool, now: f64, dt: f64) {
         let n = (dt / 0.006).ceil().max(1.0);
         for _ in 0..n as u32 {
             let h = dt / n;
@@ -150,9 +181,14 @@ impl Swim {
                 }
             }
         }
-        while self.trail.front().is_some_and(|s| now - s.t > WAKE_MS) {
+        while self.trail.front().is_some_and(|s| now - s.t > self.lasts) {
             self.trail.pop_front();
         }
+    }
+
+    /// Whether nothing is left of its wake.
+    pub(super) fn calm(&self) -> bool {
+        self.trail.is_empty()
     }
 
     /// Where the fin is and has been, the farthest back first.
@@ -168,7 +204,7 @@ impl Swim {
 
     /// The middle of the wake on `leg` from the fin back.
     fn line(&self, leg: u32, now: f64) -> Vec<Reach> {
-        let mut at: Vec<(f64, f64, f64, f64)> = self.trail.iter().rev().filter(|s| s.leg == leg).map(|s| (s.x, s.y, ((now - s.t) / WAKE_MS).clamp(0.0, 1.0), s.way)).collect();
+        let mut at: Vec<(f64, f64, f64, f64)> = self.trail.iter().rev().filter(|s| s.leg == leg).map(|s| (s.x, s.y, ((now - s.t) / self.lasts).clamp(0.0, 1.0), s.way)).collect();
         let on = self.trail.back().is_some_and(|b| b.leg == leg);
         if let (true, Some(&(x, y, _, way))) = (on, at.first()) {
             let far = (self.head.0 - x).hypot(self.head.1 - y);
@@ -214,7 +250,7 @@ impl Fx {
         for (i, p) in v.st.players.iter().enumerate() {
             let at = buried(p).then(|| player_grid(v, i));
             if let (None, Some(at)) = (&self.swims[i], at) {
-                self.swims[i] = Some(Swim::new(at, p.facing));
+                self.swims[i] = Some(Swim::new(at, p.facing, WAKE_MS));
             }
             if let Some(s) = &mut self.swims[i] {
                 s.step(at, p.facing, p.moving, v.time, dt);
@@ -254,55 +290,55 @@ fn fading(ctx: &CanvasRenderingContext2d, (x, y): (f64, f64), r: f64, rgb: &str,
     Some(g)
 }
 
-/// Fills the path with foam, a blue line round it that shows on any floor.
-fn foam(ctx: &CanvasRenderingContext2d, line: f64) {
-    ctx.set_stroke_style_str(EDGE);
-    ctx.set_line_width(line);
+/// Fills the path with foam, a line round it that shows on any floor.
+pub(super) fn foam(ctx: &CanvasRenderingContext2d, sea: &Sea) {
+    ctx.set_stroke_style_str(sea.edge);
+    ctx.set_line_width(sea.line);
     ctx.stroke();
-    ctx.set_fill_style_str(FOAM);
+    ctx.set_fill_style_str(sea.foam);
     ctx.fill();
 }
 
 /// A ring on the water, `w` px wide.
-fn ripple(ctx: &CanvasRenderingContext2d, (x, y): (f64, f64), r: f64, w: f64) {
+pub(super) fn ripple(ctx: &CanvasRenderingContext2d, sea: &Sea, (x, y): (f64, f64), r: f64, w: f64) {
     if w < 0.15 {
         return;
     }
     oval(ctx, x, y, r, r * FLAT, 0.0);
-    ctx.set_stroke_style_str(EDGE);
-    ctx.set_line_width(w + LINE);
+    ctx.set_stroke_style_str(sea.edge);
+    ctx.set_line_width(w + sea.line);
     ctx.stroke();
-    ctx.set_stroke_style_str(FOAM);
+    ctx.set_stroke_style_str(sea.foam);
     ctx.set_line_width(w);
     ctx.stroke();
 }
 
 /// The wake behind a fin that stands `out` (0..1) of the water, and the ripples
 /// round one that keeps still.
-pub(super) fn draw_wake(ctx: &CanvasRenderingContext2d, s: &Swim, out: f64, now: f64) {
+pub(super) fn draw_wake(ctx: &CanvasRenderingContext2d, sea: &Sea, s: &Swim, out: f64, now: f64) {
     let calm = (1.0 - s.pace) * out;
     if calm > 0.05 {
         let alpha = ctx.global_alpha();
         for k in 0..2 {
             let f = (now / 1300.0 + k as f64 / 2.0).fract();
             ctx.set_global_alpha(alpha * calm * (1.0 - f));
-            ripple(ctx, floor(s.head.0, s.head.1), 13.0 + f * 19.0, 1.9 * (1.0 - f));
+            ripple(ctx, sea, floor(s.head.0, s.head.1), 13.0 + f * 19.0, 1.9 * (1.0 - f));
         }
         ctx.set_global_alpha(alpha);
     }
     for leg in s.legs() {
-        draw_leg(ctx, &s.line(leg, now));
+        draw_leg(ctx, sea, &s.line(leg, now));
     }
 }
 
 /// One leg of a wake.
-fn draw_leg(ctx: &CanvasRenderingContext2d, line: &[Reach]) {
+fn draw_leg(ctx: &CanvasRenderingContext2d, sea: &Sea, line: &[Reach]) {
     if line.len() < 3 {
         return;
     }
     // all of it thins out toward its end
     let far = line.iter().map(|p| (p.at.0 - line[0].at.0).hypot(p.at.1 - line[0].at.1)).fold(24.0, f64::max) + 6.0;
-    let (Some(water), Some(edge), Some(white)) = (fading(ctx, line[0].at, far, "58,160,255", 0.42), fading(ctx, line[0].at, far, "60,159,238", 1.0), fading(ctx, line[0].at, far, "246,253,255", 1.0)) else {
+    let (Some(water), Some(edge), Some(white)) = (fading(ctx, line[0].at, far, sea.trail.0, sea.trail.1), fading(ctx, line[0].at, far, sea.arms.0, 1.0), fading(ctx, line[0].at, far, sea.arms.1, 1.0)) else {
         return;
     };
     // the water between the arms
@@ -337,7 +373,7 @@ fn draw_leg(ctx: &CanvasRenderingContext2d, line: &[Reach]) {
         }
     }
     ctx.set_stroke_style_canvas_gradient(&edge);
-    ctx.set_line_width(LINE);
+    ctx.set_line_width(sea.line);
     ctx.stroke();
     ctx.set_fill_style_canvas_gradient(&white);
     ctx.fill();
@@ -345,7 +381,7 @@ fn draw_leg(ctx: &CanvasRenderingContext2d, line: &[Reach]) {
 
 /// The foam round the foot of a fin at (x, y), in front of it: `side` as in
 /// `Swim`, `big` (0..1) as the fin comes out.
-pub(super) fn draw_foam(ctx: &CanvasRenderingContext2d, (x, y): (f64, f64), side: f64, pace: f64, big: f64, time: f64) {
+pub(super) fn draw_foam(ctx: &CanvasRenderingContext2d, sea: &Sea, (x, y): (f64, f64), side: f64, pace: f64, big: f64, time: f64) {
     if big < 0.05 {
         return;
     }
@@ -367,16 +403,16 @@ pub(super) fn draw_foam(ctx: &CanvasRenderingContext2d, (x, y): (f64, f64), side
             drop(ctx, x + side.signum() * far, y - 26.0 * f * (1.0 - f) * 1.6 - 2.0, r, r);
         }
     }
-    foam(ctx, LINE);
+    foam(ctx, sea);
 }
 
 /// The rings a splash sends out over the water.
-pub(super) fn draw_rings(ctx: &CanvasRenderingContext2d, s: &Splash, now: f64) {
+pub(super) fn draw_rings(ctx: &CanvasRenderingContext2d, sea: &Sea, s: &Splash, now: f64) {
     let t = s.age(now);
     for k in 0..3 {
         let f = (t - k as f64 * 0.13) / 0.74;
         if (0.0..1.0).contains(&f) {
-            ripple(ctx, floor(s.at.0, s.at.1), 9.0 + 36.0 * (1.0 - (1.0 - f).powi(2)), 3.8 * (1.0 - f));
+            ripple(ctx, sea, floor(s.at.0, s.at.1), 9.0 + 36.0 * (1.0 - (1.0 - f).powi(2)), 3.8 * (1.0 - f));
         }
     }
 }
@@ -390,7 +426,7 @@ fn point(a: f64) -> f64 {
 
 /// What a splash throws up: a crown of water, of which the half behind the hero is
 /// drawn before it and the half in `front` after it, and drops that fall back.
-pub(super) fn draw_crown(ctx: &CanvasRenderingContext2d, s: &Splash, front: bool, now: f64) {
+pub(super) fn draw_crown(ctx: &CanvasRenderingContext2d, sea: &Sea, s: &Splash, front: bool, now: f64) {
     let t = s.age(now);
     if !(0.0..1.0).contains(&t) {
         return;
@@ -411,11 +447,11 @@ pub(super) fn draw_crown(ctx: &CanvasRenderingContext2d, s: &Splash, front: bool
         });
         let foot = (0..=N).rev().map(angle).map(|a| (x + a.cos() * r, y + a.sin() * r * FLAT + if front { 2.0 } else { 0.0 }));
         poly(ctx, &rim.chain(foot).collect::<Vec<_>>());
-        ctx.set_stroke_style_str(EDGE);
-        ctx.set_line_width(LINE);
+        ctx.set_stroke_style_str(sea.edge);
+        ctx.set_line_width(sea.line);
         ctx.stroke();
         let g = ctx.create_linear_gradient(0.0, y - tall, 0.0, y + r * FLAT);
-        let (top, low) = if front { ("rgba(255,255,255,0.97)", "rgba(150,214,255,0.92)") } else { ("rgba(214,240,255,0.95)", "rgba(96,184,250,0.92)") };
+        let (top, low) = sea.crown[usize::from(!front)];
         let _ = g.add_color_stop(0.0, top);
         let _ = g.add_color_stop(1.0, low);
         ctx.set_fill_style_canvas_gradient(&g);
@@ -428,7 +464,7 @@ pub(super) fn draw_crown(ctx: &CanvasRenderingContext2d, s: &Splash, front: bool
                 let b = (2.2 + 1.2 * (k as f64 * 2.1).sin().abs()) * (1.0 - f * f);
                 drop(ctx, x + a.cos() * r, y + a.sin() * r * FLAT + 1.0, b * 1.3, b);
             }
-            foam(ctx, LINE);
+            foam(ctx, sea);
         }
     }
     // drops off its points
@@ -445,7 +481,7 @@ pub(super) fn draw_crown(ctx: &CanvasRenderingContext2d, s: &Splash, front: bool
             drop(ctx, x + a.cos() * (15.0 + out * t), y + a.sin() * (15.0 + out * t) * FLAT - high, r, r * 1.2);
         }
     }
-    foam(ctx, LINE);
+    foam(ctx, sea);
 }
 
 #[cfg(test)]
@@ -457,7 +493,7 @@ mod tests {
     /// A fin that swims `(d, frames)` one after another, a cell in 12 frames.
     fn swum(legs: &[(Dir, u32)]) -> (Swim, f64) {
         let (mut at, mut now) = ((5.5, 5.5), 0.0);
-        let mut s = Swim::new(at, legs[0].0);
+        let mut s = Swim::new(at, legs[0].0, WAKE_MS);
         for &(d, frames) in legs {
             for _ in 0..frames {
                 let (dx, dy) = d.delta();

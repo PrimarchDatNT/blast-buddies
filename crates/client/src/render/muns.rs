@@ -30,6 +30,7 @@ impl Fx {
         let dt = ((v.time - self.animated) / 1000.0).clamp(0.0, 0.1);
         self.animated = v.time;
         self.swim(v, dt);
+        self.stir(v, dt);
         let st = v.st;
         let fresh = self.bodies.len() != st.players.len();
         if fresh {

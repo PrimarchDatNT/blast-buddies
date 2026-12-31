@@ -15,6 +15,7 @@ use bb_sim::Dir;
 use web_sys::CanvasRenderingContext2d;
 
 use crate::heroes::{Arms, Eyes, Moment, Pose};
+use crate::rig::{Point, STEP, Spring, but, dice, leash, mix, smooth, wrap};
 use crate::style::{GOLD, INK, star};
 
 type Ctx = CanvasRenderingContext2d;
@@ -31,52 +32,9 @@ const TONGUE: &str = "#ff7f73";
 const SP: f64 = 0.406_736_643_075_8;
 const CP: f64 = 0.913_545_457_642_6;
 
-/// Seconds of motion worked out at a time: small, or the springs would burst.
-const STEP: f64 = 1.0 / 240.0;
-
-fn mix(a: f64, b: f64, t: f64) -> f64 {
-    a + (b - a) * t
-}
-
-fn smooth(t: f64) -> f64 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-/// `a` as an angle in -π..π.
-fn wrap(a: f64) -> f64 {
-    (a + PI).rem_euclid(TAU) - PI
-}
-
 /// How high (up) a point of the body shows on screen, y down.
 fn flat_y(y: f64, z: f64) -> f64 {
     y * SP - z * CP
-}
-
-/// A number that follows `to`: `w` is how fast, `z` how little it swings past.
-#[derive(Clone, Copy)]
-struct Spring {
-    x: f64,
-    v: f64,
-    to: f64,
-    w: f64,
-    z: f64,
-}
-
-impl Spring {
-    fn new(x: f64, w: f64, z: f64) -> Spring {
-        Spring { x, v: 0.0, to: x, w, z }
-    }
-
-    fn step(&mut self, dt: f64) {
-        self.v += (self.w * self.w * (self.to - self.x) - 2.0 * self.z * self.w * self.v) * dt;
-        self.x += self.v * dt;
-    }
-
-    /// Puts it at `x`, at rest.
-    fn set(&mut self, x: f64) {
-        (self.x, self.to, self.v) = (x, x, 0.0);
-    }
 }
 
 // ---------------------------------------------------------------- how it holds itself
@@ -121,13 +79,7 @@ const STAND: Hold = [
 
 /// `STAND` with some of it changed.
 const fn held<const N: usize>(changes: [(usize, f64); N]) -> Hold {
-    let mut h = STAND;
-    let mut i = 0;
-    while i < N {
-        h[changes[i].0] = changes[i].1;
-        i += 1;
-    }
-    h
+    but(STAND, changes)
 }
 
 const SIT: Hold = held([(RUMP_F, -0.12), (RUMP_Z, 0.305), (BELLY_Z, 0.345), (CHEST_F, 0.05), (CHEST_Z, 0.43), (HEAD_F, 0.07), (HEAD_Z, 0.76), (TUCK, 0.6), (TAIL_UP, 0.8)]);
@@ -299,23 +251,6 @@ struct Foot {
     toes: f64,
 }
 
-/// A point on a spring in space: the tips of the ears, the tail.
-#[derive(Clone, Copy, Default)]
-struct Point {
-    p: [f64; 3],
-    v: [f64; 3],
-}
-
-impl Point {
-    /// Follows `to` like a `Spring`; `drag` pulls it back.
-    fn step(&mut self, to: [f64; 3], w: f64, z: f64, drag: [f64; 3], dt: f64) {
-        for k in 0..3 {
-            self.v[k] += (w * w * (to[k] - self.p[k]) - 2.0 * z * w * self.v[k] - drag[k]) * dt;
-            self.p[k] += self.v[k] * dt;
-        }
-    }
-}
-
 #[derive(Clone)]
 pub struct Mun {
     /// Seconds it has lived, for idle motion.
@@ -364,11 +299,6 @@ pub struct Mun {
     feet: [Foot; 4],
     ears: [Point; 2],
     tail: [Point; TAIL],
-}
-
-/// A number 0..1 that is the same for the same `x`.
-fn dice(x: f64) -> f64 {
-    ((x * 91.7).sin() * 4375.5).rem_euclid(1.0)
 }
 
 impl Mun {
@@ -840,17 +770,7 @@ impl Mun {
 
     /// Keeps the tail in one piece and off the ground.
     fn leash(&mut self) {
-        let longest = TAIL_LEN / (TAIL - 1) as f64 * 1.5;
-        for i in 1..TAIL {
-            let base = self.tail[i - 1].p;
-            let q = &mut self.tail[i];
-            let d: [f64; 3] = std::array::from_fn(|k| q.p[k] - base[k]);
-            let len = d.iter().map(|v| v * v).sum::<f64>().sqrt();
-            if len > longest {
-                q.p = std::array::from_fn(|k| base[k] + d[k] * longest / len);
-            }
-            q.p[2] = q.p[2].max(0.055);
-        }
+        leash(&mut self.tail, TAIL_LEN / (TAIL - 1) as f64 * 1.5, 0.055);
     }
 }
 

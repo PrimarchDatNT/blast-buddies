@@ -1,0 +1,759 @@
+//! The boss of the desert: a beast from another world that swims under the sand. A mask of
+//! pale bone, plates of dark indigo with light in the joints, a tall green fin, two arms
+//! that end in blades, on which it walks, two fangs, and a shark's tail it drags behind it.
+//!
+//! Its own axes: forward, sideways (to its left, seen from above with y down), up.
+
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+use bb_sim::Dir;
+
+use super::{Beat, Body, Ctx, Drive, What};
+use crate::rig::{Foot, Gait, Point, STEP, Spring, V3, add, but, cross, dice, joint, leash, len, mix, mix3, mul, smooth, sub, unit, wrap};
+use crate::solid::{self, Loft, Look, Mark, Part, Rgb, Ring, SP, Skin, rgb};
+
+// ---------------------------------------------------------------- colours
+
+const INK: Rgb = rgb(0x17122a);
+const PLATE: Skin = Skin::plain([rgb(0x211d42), rgb(0x353369), rgb(0x5b5da3)]);
+const LIMB: Skin = Skin::plain([rgb(0x1b1838), rgb(0x2b2958), rgb(0x4b4c8c)]);
+const BONE: Skin = Skin::plain([rgb(0x7fb8a8), rgb(0xc2f0de), rgb(0xf1fff8)]);
+const JAW_BONE: Skin = Skin::plain([rgb(0x64998e), rgb(0x9fd6c4), rgb(0xd6f8ea)]);
+const GULLET: Skin = Skin::plain([rgb(0x4a1040), rgb(0x7c1f63), rgb(0xa93a84)]);
+/// Dark at the root, glowing towards the tip.
+const FIN: Skin = Skin { root: [rgb(0x11854a), rgb(0x27bd57), rgb(0x66e077)], tip: [rgb(0x67dc42), rgb(0xaefa58), rgb(0xe8ffa6)] };
+const IVORY: Rgb = rgb(0xfffdf2);
+const VEIN: Rgb = rgb(0x12924a);
+const SEAM: Rgb = rgb(0xb04dff);
+const RAGE: Rgb = rgb(0xff3d9a);
+const EYE: Rgb = rgb(0xa32bff);
+const GLINT: Rgb = rgb(0xf6dcff);
+
+// ---------------------------------------------------------------- how it holds itself
+
+/// How the body is held, by the names below.
+type Hold = [f64; 17];
+/// The body over (or under) where it stands, and its nose up.
+const RISE: usize = 0;
+const PITCH: usize = 1;
+/// The head against the body: up, and nose up; and the mouth open.
+const HEAD_Z: usize = 2;
+const HEAD_UP: usize = 3;
+const JAW: usize = 4;
+const TAIL_UP: usize = 5;
+/// How far the tail swings.
+const SWISH: usize = 6;
+/// The cheek fins spread.
+const FLARE: usize = 7;
+const GLOW: usize = 8;
+/// 0 walking on its blades, 1 holding them as the next six say: the wrists and the tips,
+/// forward, out and up.
+const REACH: usize = 9;
+const WRIST: usize = 10;
+const TIP: usize = 13;
+/// How tall the fin stands.
+const FIN_UP: usize = 16;
+
+const STAND: Hold = [0.0, 0.0, 0.05, 0.32, 0.72, 0.52, 1.0, 0.0, 0.55, 0.0, 0.62, 0.92, 0.66, 1.0, 0.78, 0.0, 1.0];
+/// Low, blades drawn in, before it dives.
+const COIL: Hold = but(STAND, [(RISE, -0.16), (PITCH, 0.16), (HEAD_Z, -0.02), (HEAD_UP, 0.05), (JAW, 0.15), (TAIL_UP, 1.15), (FLARE, 0.5), (GLOW, 0.9)]);
+/// Nose first into the sand, the blades together ahead of it.
+const DIVE: Hold = but(STAND, [
+    (RISE, 0.10), (PITCH, -1.05), (HEAD_UP, 0.15), (TAIL_UP, 0.2), (REACH, 1.0), (WRIST, 1.05), (WRIST + 1, 0.42), (WRIST + 2, 0.75),
+    (TIP, 1.75), (TIP + 1, 0.16), (TIP + 2, 0.72), (GLOW, 0.9),
+]);
+/// Under the sand: long and level, only the fin over it.
+const SWIM: Hold = but(STAND, [
+    (TAIL_UP, -0.10), (HEAD_Z, -0.25), (HEAD_UP, 0.0), (JAW, 0.0), (FIN_UP, 1.42), (SWISH, 2.2), (REACH, 1.0), (WRIST, 0.35), (WRIST + 1, 0.70), (WRIST + 2, 0.45), (TIP, -0.35), (TIP + 1, 0.82), (TIP + 2, 0.40),
+    (GLOW, 0.8),
+]);
+/// Down under it, about to come up.
+const LURK: Hold = but(SWIM, [(FIN_UP, 0.75), (PITCH, 0.55), (TAIL_UP, 0.2)]);
+/// Out of the sand with its mouth and its blades open.
+const BURST: Hold = but(STAND, [
+    (PITCH, 0.62), (HEAD_UP, 0.25), (JAW, 1.0), (TAIL_UP, 0.2), (FLARE, 1.0), (GLOW, 1.0), (REACH, 1.0), (WRIST, 0.62), (WRIST + 1, 1.02), (WRIST + 2, 1.30),
+    (TIP, 0.95), (TIP + 1, 1.10), (TIP + 2, 2.05),
+]);
+/// Whirling: blades and tail flung out level.
+const WHIRL: Hold = but(STAND, [
+    (RISE, 0.10), (HEAD_Z, -0.08), (JAW, 0.35), (TAIL_UP, 0.30), (SWISH, 0.0), (FLARE, 1.0), (GLOW, 1.0), (REACH, 1.0), (WRIST, 0.35), (WRIST + 1, 1.12),
+    (WRIST + 2, 0.86), (TIP, 0.45), (TIP + 1, 1.92), (TIP + 2, 0.98),
+]);
+/// Reared up, both blades high.
+const REAR: Hold = but(STAND, [
+    (RISE, 0.20), (PITCH, 0.62), (HEAD_UP, -0.18), (JAW, 0.55), (TAIL_UP, 0.35), (FLARE, 0.8), (GLOW, 1.0), (REACH, 1.0), (WRIST, 0.55), (WRIST + 1, 0.80),
+    (WRIST + 2, 1.55), (TIP, 0.95), (TIP + 1, 0.70), (TIP + 2, 2.35),
+]);
+/// The blades driven into the floor.
+const SLAM: Hold = but(STAND, [
+    (RISE, -0.14), (PITCH, -0.22), (HEAD_Z, 0.06), (HEAD_UP, 0.30), (JAW, 0.8), (TAIL_UP, 1.2), (FLARE, 1.0), (GLOW, 1.0), (REACH, 1.0), (WRIST, 0.95),
+    (WRIST + 1, 0.55), (WRIST + 2, 0.72), (TIP, 1.42), (TIP + 1, 0.42), (TIP + 2, 0.10),
+]);
+/// Head up and all fins spread.
+const ROAR: Hold = but(STAND, [
+    (RISE, 0.06), (PITCH, 0.30), (HEAD_Z, 0.10), (HEAD_UP, 0.30), (JAW, 1.0), (TAIL_UP, 1.1), (FLARE, 1.0), (GLOW, 1.0), (REACH, 1.0), (WRIST, 0.35),
+    (WRIST + 1, 1.18), (WRIST + 2, 0.95), (TIP, 0.75), (TIP + 1, 1.72), (TIP + 2, 1.35),
+]);
+/// Flat on the floor, blades anyhow.
+const DAZED: Hold = but(STAND, [
+    (RISE, -0.26), (PITCH, -0.02), (HEAD_Z, 0.0), (HEAD_UP, 0.16), (JAW, 0.62), (TAIL_UP, 0.10), (SWISH, 0.3), (GLOW, 0.15), (REACH, 1.0), (WRIST, 0.62),
+    (WRIST + 1, 1.02), (WRIST + 2, 0.50), (TIP, 1.15), (TIP + 1, 1.35), (TIP + 2, 0.36),
+]);
+
+/// Cells of the board that are one of its own lengths.
+const SIZE: f64 = 0.84;
+/// How deep it swims: its back is under, its fin stands out. And how deep nothing shows.
+const SWIMS: f64 = 1.24;
+const GONE: f64 = 2.35;
+/// How fast it whirls at the most, in radians a second.
+const FASTEST: f64 = 17.0;
+/// How hard it comes to a stop: the pace of a spring.
+const STOPS: f64 = 9.0;
+/// How quickly its head, its chest and its rump turn: the pace of their springs.
+const TURNS: [f64; 3] = [13.0, 9.5, 7.0];
+
+/// Where the tips of the blades belong on the floor, forward and out.
+const HOME: (f64, f64) = (1.02, 1.04);
+const SIDES: [f64; 2] = [-1.0, 1.0];
+const WALK: Gait = Gait { slack: 0.20, most: 0.46, secs: 0.17, high: 0.26, ahead: 0.17 };
+/// The two bones of an arm.
+const ARM: (f64, f64) = (0.58, 0.58);
+/// Where a fang grows, forward and out on the head, and how long it is.
+const FANG: (f64, f64) = (0.60, 0.20);
+const FANG_LEN: f64 = 0.40;
+const TAIL: usize = 8;
+const TAIL_LEN: f64 = 1.18;
+
+/// Where the body points going `d`, as an angle from +x to +y.
+fn bearing(d: Dir) -> f64 {
+    match d {
+        Dir::Right => 0.0,
+        Dir::Left => PI,
+        Dir::Down => FRAC_PI_2,
+        Dir::Up => -FRAC_PI_2,
+    }
+}
+
+/// How far to turn from `goal` to go `d`. Right about, it shows its face on the way from
+/// one side to the other, and the side (1 right, -1 left) it last went between up and down.
+fn turning(goal: f64, d: Dir, side: f64) -> f64 {
+    let by = wrap(bearing(d) - goal);
+    let (y, x) = (goal + by / 2.0).sin_cos();
+    let wrong = if matches!(d, Dir::Left | Dir::Right) { y < 0.0 } else { x * side < 0.0 };
+    if by.abs() > PI - 0.01 && wrong { by - by.signum() * TAU } else { by }
+}
+
+pub struct Sandfin {
+    t: f64,
+    /// Where it is, as the feet see it: the floor drawn out so that a cell down the board
+    /// looks a cell long.
+    at: V3,
+    hold: [Spring; 17],
+    /// The way it is to turn, not wrapped, and its parts on their way there.
+    goal: f64,
+    head: Spring,
+    chest: Spring,
+    rump: Spring,
+    side: f64,
+    /// How far it has whirled round, how fast it does, and where it is to stop.
+    spin: f64,
+    spin_v: f64,
+    spin_end: f64,
+    whirl: Spring,
+    deep: Spring,
+    /// The body thrown back by a hit, and leaning into its way; squeezed down by a blow.
+    shove: [Spring; 2],
+    roll: Spring,
+    jelly: Spring,
+    /// The fin bent over by the wind of its own way.
+    bend: Spring,
+    gaze: Spring,
+    feet: [Foot; 2],
+    /// The wrists and the tips of the blades, on the board.
+    wrists: [Point; 2],
+    tips: [Point; 2],
+    tail: [Point; TAIL],
+    rage: Spring,
+    blink: f64,
+    what: What,
+    k: f64,
+}
+
+/// Where on the board it is, as the feet see it.
+fn on_board(d: &Drive) -> V3 {
+    [d.at.0 / SIZE, d.at.1 / SP / SIZE, 0.0]
+}
+
+/// The place (forward, sideways, up) on a part of the body has on the board.
+type Axes<'a> = dyn Fn(f64, f64, f64) -> V3 + 'a;
+
+/// A ring across the body, or the head, `w` to each side and `h` up.
+fn ring(at: &Axes, f: f64, z: f64, w: f64, h: f64) -> Ring {
+    let m = at(f, 0.0, z);
+    Ring { at: m, a: sub(at(f, w, z), m), b: sub(at(f, 0.0, z + h), m) }
+}
+
+/// `(f, s)` turned by `yaw`.
+fn round(yaw: f64, f: f64, s: f64) -> (f64, f64) {
+    let (n, c) = yaw.sin_cos();
+    (c * f - n * s, n * f + c * s)
+}
+
+impl Sandfin {
+    pub fn new(d: &Drive) -> Sandfin {
+        let side = if d.dir == Dir::Left { -1.0 } else { 1.0 };
+        let yaw = bearing(d.dir);
+        let at = on_board(d);
+        let slow = |x: f64, w: f64, z: f64| Spring::new(x, w, z);
+        let mut b = Sandfin {
+            t: dice(d.at.0 + d.at.1) * 9.0,
+            at,
+            hold: STAND.map(|x| slow(x, 13.0, 0.78)),
+            goal: yaw,
+            head: slow(yaw, TURNS[0], 0.72),
+            chest: slow(yaw, TURNS[1], 0.78),
+            rump: slow(yaw, TURNS[2], 0.74),
+            side,
+            spin: 0.0,
+            spin_v: 0.0,
+            spin_end: 0.0,
+            whirl: slow(0.0, 9.0, 1.0),
+            deep: slow(depth(&d.beat), 30.0, 1.0),
+            shove: [slow(0.0, 12.0, 0.5); 2],
+            roll: slow(0.0, 9.0, 0.5),
+            jelly: slow(0.0, 17.0, 0.32),
+            bend: slow(0.0, 10.0, 0.3),
+            gaze: slow(0.0, 9.0, 0.9),
+            feet: [Foot::new(at); 2],
+            wrists: [Point::default(); 2],
+            tips: [Point::default(); 2],
+            tail: [Point::default(); TAIL],
+            rage: slow(f64::from(u8::from(d.angry)), 4.0, 1.0),
+            blink: 2.0,
+            what: d.beat.what,
+            k: d.beat.k,
+        };
+        b.settle();
+        b
+    }
+
+    /// Puts all that trails where it belongs.
+    fn settle(&mut self) {
+        for i in 0..2 {
+            let home = self.home(i);
+            self.feet[i].set(home);
+            let (w, t) = self.reaches(i);
+            (self.wrists[i], self.tips[i]) = (still(w), still(t));
+        }
+        self.tail = self.tail_aim().map(still);
+    }
+
+    fn h(&self, i: usize) -> f64 {
+        self.hold[i].x
+    }
+
+    // ------------------------------------------------------------ where its parts are
+
+    /// The point (f, s, z) of the body, on the board: tilted, turned and moved as it is.
+    fn place(&self, f: f64, s: f64, z: f64) -> V3 {
+        const MID: f64 = 0.55;
+        let squeeze = self.jelly.x.clamp(-0.4, 0.4);
+        let z = z * (1.0 - squeeze * 0.6);
+        let s = s * (1.0 + squeeze * 0.35);
+        let ((sp, cp), (sr, cr)) = (self.h(PITCH).sin_cos(), self.roll.x.sin_cos());
+        let (f1, z1) = (f * cp - (z - MID) * sp, f * sp + (z - MID) * cp);
+        let (s1, z2) = (s * cr - z1 * sr, s * sr + z1 * cr);
+        // the back is still turning while the front is round
+        let yaw = mix(self.rump.x, self.chest.x, smooth((f + 0.55) / 0.9)) + self.spin;
+        let (x, y) = round(yaw, f1, s1);
+        let breath = (self.t * 2.1).sin() * 0.012;
+        [self.at[0] + x + self.shove[0].x, self.at[1] + y + self.shove[1].x, MID + z2 + self.h(RISE) + breath - self.deep.x]
+    }
+
+    /// The same with the head's axes, from where it sits on the neck.
+    fn on_head(&self, f: f64, s: f64, z: f64) -> V3 {
+        let base = self.place(0.62, 0.0, 0.72 + self.h(HEAD_Z));
+        let (sp, cp) = (self.h(PITCH) * 0.55 + self.h(HEAD_UP)).sin_cos();
+        let (f1, z1) = (f * cp - z * sp, f * sp + z * cp);
+        let (x, y) = round(self.head.x + self.gaze.x + self.spin, f1, s);
+        add(base, [x, y, z1])
+    }
+
+    /// Where the tip of blade `i` belongs on the floor.
+    fn home(&self, i: usize) -> V3 {
+        let (x, y) = round(self.chest.x + self.spin, HOME.0, HOME.1 * SIDES[i]);
+        [self.at[0] + x, self.at[1] + y, 0.0]
+    }
+
+    /// Where the wrist and the tip of the blade on side `i` want to be.
+    fn reaches(&self, i: usize) -> (V3, V3) {
+        let side = SIDES[i];
+        let h = |k: usize| self.h(k);
+        let on = h(REACH).clamp(0.0, 1.0);
+        // what stands on the floor goes under it with the rest
+        let down = [0.0, 0.0, -self.deep.x.max(0.0)];
+        let tip = add(self.feet[i].at, down);
+        let (x, y) = round(self.chest.x + self.spin, -0.26, side * 0.16);
+        let wrist = add(tip, [x, y, 0.78 + h(RISE) * 0.5 - self.jelly.x * 0.2]);
+        let (free_w, free_t) = (self.place(h(WRIST), side * h(WRIST + 1), h(WRIST + 2)), self.place(h(TIP), side * h(TIP + 1), h(TIP + 2)));
+        (mix3(wrist, free_w, on), mix3(tip, free_t, on))
+    }
+
+    /// Where the tail wants to be: out behind it and curling up.
+    fn tail_aim(&self) -> [V3; TAIL] {
+        let seg = TAIL_LEN / (TAIL - 1) as f64;
+        let (up, swish) = (self.h(TAIL_UP), self.h(SWISH));
+        let (mut back, mut rise) = (-0.74, 0.27);
+        std::array::from_fn(|i| {
+            let u = i as f64 / (TAIL - 1) as f64;
+            if i > 0 {
+                let a = up * 1.6 * smooth((u - 0.15) * 1.2) - 0.18 * (1.0 - u) + (self.t * 1.9 - u * 2.0).sin() * 0.07;
+                back -= a.cos() * seg;
+                rise += a.sin() * seg;
+            }
+            let sway = (self.t * mix(2.0, 7.5, (swish - 1.0).clamp(0.0, 1.0)) - u * 2.6).sin() * u * 0.17 * swish;
+            self.place(back, sway, rise)
+        })
+    }
+
+    // ------------------------------------------------------------ moving
+
+    /// What starts all at once.
+    fn feel(&mut self, d: &Drive) {
+        let what = d.beat.what;
+        if d.hit {
+            // thrown back, flat, fins up
+            let (x, y) = round(self.chest.x, -1.0, 0.0);
+            self.shove[0].v += x * 2.6;
+            self.shove[1].v += y * 2.6;
+            self.jelly.v += 5.0;
+            self.hold[HEAD_UP].v += 7.0;
+            self.hold[JAW].v += 9.0;
+            self.bend.v += 4.0;
+        }
+        if what != self.what {
+            match (self.what, what) {
+                // the blades have struck
+                (What::Stomp, What::Roam) => self.jelly.v += 4.0,
+                // down on the floor, and off
+                (What::Rise, What::Storm) => self.jelly.v += 3.2,
+                (_, What::Dazed) => self.jelly.v += 5.5,
+                (What::Dazed, _) => self.jelly.v -= 3.0,
+                _ => {}
+            }
+            self.what = what;
+        }
+    }
+
+    /// The hold for a beat, and how fast it is taken.
+    fn hold_for(&self, b: &Beat) -> (Hold, f64) {
+        match b.what {
+            What::Roam | What::Other => (STAND, 13.0),
+            What::Land | What::Rise => match b.left {
+                l if l > OUT => (LURK, 14.0),
+                _ => (BURST, 24.0),
+            },
+            // the blades come down on the tick the floor burns
+            What::Stomp => if b.left > STRIKE { (REAR, 9.0) } else { (SLAM, 48.0) },
+            What::Roar => if b.k < 0.22 { (COIL, 14.0) } else { (ROAR, 17.0) },
+            What::Dig => if b.k < 0.36 { (COIL, 17.0) } else { (DIVE, 17.0) },
+            What::Under => (SWIM, 14.0),
+            What::Storm => (WHIRL, 13.0),
+            What::Dazed => if b.left > 0.28 { (DAZED, 10.0) } else { (STAND, 11.0) },
+            What::Dying => if b.k < 0.34 { (ROAR, 15.0) } else { (DAZED, 6.0) },
+        }
+    }
+
+    fn sub(&mut self, dt: f64, d: &Drive) {
+        self.t += dt * mix(1.0, 1.5, self.rage.x);
+        let b = &d.beat;
+        let v = (d.v.0 / SIZE, d.v.1 / SP / SIZE);
+        let pace = v.0.hypot(v.1);
+        let (hold, quick) = self.hold_for(b);
+        for (k, (s, &to)) in self.hold.iter_mut().zip(&hold).enumerate() {
+            s.to = to;
+            s.w += (quick - s.w) * (dt * 18.0).min(1.0);
+            // it lands on its blades, and the arms swing less than the rest
+            s.z = if k >= REACH { 0.86 } else { 0.72 };
+            s.step(dt);
+        }
+        // a head too heavy for it, and one that shakes with rage
+        match b.what {
+            What::Dazed => self.hold[HEAD_UP].v += (self.t * 4.2).sin() * 6.0 * dt,
+            What::Stomp if b.left > STRIKE => self.hold[WRIST + 2].v += (self.t * 46.0).sin() * 26.0 * b.k * dt,
+            What::Roar => self.hold[HEAD_UP].v += (self.t * 38.0).sin() * 40.0 * dt,
+            What::Dying => self.hold[PITCH].v += (self.t * 21.0).sin() * 24.0 * (1.0 - b.k) * dt,
+            _ => {}
+        }
+        self.deep.to = depth(b);
+        self.deep.w = if matches!(b.what, What::Rise | What::Land) && b.left <= OUT { 34.0 } else { 16.0 };
+        self.deep.step(dt);
+        self.rage.to = f64::from(u8::from(d.angry));
+        self.rage.step(dt);
+
+        self.turn(dt, d);
+
+        // it leans into its way and trails its top
+        let ahead = if self.what == What::Under { 0.0 } else { 0.05 };
+        (self.shove[0].to, self.shove[1].to) = (v.0 * ahead, v.1 * ahead);
+        let up = self.feet.iter().zip(SIDES).filter(|(f, _)| !f.stands()).map(|(_, s)| s).sum::<f64>();
+        self.roll.to = if self.what == What::Roam { up * 0.07 } else if self.what == What::Dazed { (self.t * 2.1).sin() * 0.06 } else { 0.0 };
+        self.bend.to = -(self.chest.v * 0.05).clamp(-0.3, 0.3) + (self.t * 2.6).sin() * 0.03 - 0.30 * self.whirl.x;
+        for s in [&mut self.roll, &mut self.jelly, &mut self.bend, &mut self.gaze].into_iter().chain(&mut self.shove) {
+            s.step(dt);
+        }
+
+        // one blade after the other
+        let walk = Gait { secs: mix(WALK.secs, 0.14, self.rage.x), ..WALK };
+        for i in 0..2 {
+            let home = self.home(i);
+            if self.h(REACH) > 0.9 || (self.feet[i].at[0] - home[0]).hypot(self.feet[i].at[1] - home[1]) > 1.6 {
+                self.feet[i].set(home);
+                continue;
+            }
+            let may = self.feet[1 - i].stands();
+            // standing, it is tidier
+            let g = if pace < 0.05 { Gait { slack: 0.13, ..walk } } else { walk };
+            self.feet[i].step(home, v, &g, may, dt);
+        }
+        for i in 0..2 {
+            let (w, t) = self.reaches(i);
+            // tight on what stands on the floor, looser in the air
+            let air = if self.what == What::Stomp { 74.0 } else { 38.0 };
+            let k = mix(64.0, air, self.h(REACH).clamp(0.0, 1.0));
+            self.wrists[i].step(w, k, 0.85, [0.0; 3], dt);
+            self.tips[i].step(t, k * 0.92, 0.80, [0.0; 3], dt);
+        }
+        let aim = self.tail_aim();
+        self.tail[0].p = aim[0];
+        for i in 1..TAIL {
+            let u = i as f64 / (TAIL - 1) as f64;
+            self.tail[i].step(aim[i], mix(52.0, 15.0, u.sqrt()), mix(0.9, 0.5, u), [0.0; 3], dt);
+        }
+        leash(&mut self.tail, TAIL_LEN / (TAIL - 1) as f64 * 1.35, 0.07 - 1.3 * self.deep.x.max(0.0));
+
+        self.blink -= dt;
+        if self.blink < -0.13 {
+            self.blink = 1.8 + dice(self.t) * 3.5;
+        }
+    }
+
+    /// Turning: the head gets there first, the rump last. Whirling, all of it goes round
+    /// together and comes out of it facing its way.
+    fn turn(&mut self, dt: f64, d: &Drive) {
+        match d.dir {
+            Dir::Left => self.side = -1.0,
+            Dir::Right => self.side = 1.0,
+            _ => {}
+        }
+        self.goal += turning(self.goal, d.dir, self.side);
+        // it has no haste to turn while it goes round anyway
+        let haste = if self.spin == 0.0 { 1.0 } else { 0.5 };
+        for (s, w) in [&mut self.head, &mut self.chest, &mut self.rump].into_iter().zip(TURNS) {
+            (s.to, s.w) = (self.goal, w * haste);
+            s.step(dt);
+        }
+        let eyes = d.look.filter(|_| matches!(self.what, What::Roam | What::Stomp)).map_or(0.0, |(x, y)| wrap((y / SP).atan2(x) - self.head.x));
+        self.gaze.to = if eyes.abs() < 1.9 { eyes.clamp(-0.30, 0.30) } else { 0.0 };
+
+        let whirling = self.what == What::Storm;
+        self.whirl.to = f64::from(u8::from(whirling));
+        self.whirl.w = if whirling { 6.5 } else { 9.0 };
+        self.whirl.step(dt);
+        if whirling {
+            self.spin_v += (FASTEST * self.whirl.x - self.spin_v) * (dt * 14.0).min(1.0);
+            // where it faces its way again and no sooner than it can stop
+            self.spin_end = ((self.spin + self.spin_v / STOPS * 1.1) / TAU).ceil() * TAU;
+        } else if self.spin != 0.0 {
+            self.spin_v += (STOPS * STOPS * (self.spin_end - self.spin) - 2.0 * STOPS * self.spin_v) * dt;
+            if (self.spin_end - self.spin).abs() < 1e-3 && self.spin_v.abs() < 1e-2 {
+                (self.spin, self.spin_v) = (0.0, 0.0);
+            }
+        }
+        self.spin += self.spin_v * dt;
+    }
+
+    // ------------------------------------------------------------ drawing
+
+    /// The parts, each a tube in space round the spot it is over.
+    fn parts(&self) -> Vec<Part> {
+        let here = |p: V3| sub(p, self.at);
+        let body = |f: f64, s: f64, z: f64| here(self.place(f, s, z));
+        let head = |f: f64, s: f64, z: f64| here(self.on_head(f, s, z));
+        let mut out = Vec::with_capacity(40);
+
+        // the trunk, in plates that lie over one another from the front back
+        let hull = [(-0.86, 0.24, 0.18, 0.17), (-0.66, 0.31, 0.29, 0.26), (-0.38, 0.45, 0.41, 0.37), (-0.08, 0.60, 0.51, 0.45), (0.20, 0.68, 0.55, 0.48), (0.42, 0.68, 0.50, 0.44), (0.58, 0.67, 0.38, 0.34), (0.70, 0.66, 0.24, 0.22)];
+        let rings: Vec<Ring> = hull.iter().map(|&(f, z, w, h)| ring(&body, f, z, w, h)).collect();
+        let belts = [1.35, 2.45, 3.60, 4.80].map(|row| Mark::Seam { row, from: -0.06, to: 0.56 });
+        out.push(Part::new(Loft::new(&rings), PLATE).with(belts.into()));
+
+        self.fin(&mut out, &body);
+        self.skull(&mut out, &head);
+        for i in 0..2 {
+            self.arm(&mut out, i, &body);
+        }
+        self.stern(&mut out);
+        out
+    }
+
+    /// The tall fin on its back.
+    fn fin(&self, out: &mut Vec<Part>, body: &Axes) {
+        let tall = self.h(FIN_UP);
+        let rings: [Ring; 9] = std::array::from_fn(|k| {
+            let t = k as f64 / 8.0;
+            let lean = self.bend.x * t * t;
+            let (f, z) = (0.04 - 0.58 * tall * t.powf(1.5), 0.98 + 1.22 * tall * t);
+            let long = 0.50 * (0.4 + 0.6 * tall) * (1.0 - t).powf(0.80) + 0.014;
+            // under the sand it is all there is to see, so from the front too it is a fin
+            let thick = mix(0.12, 0.27, (tall - 1.0) / 0.42) * (1.0 - t).powf(0.85) + 0.016;
+            let m = body(f, lean, z);
+            Ring { at: m, a: sub(body(f + long, lean, z + 0.12 * (1.0 - t) - 0.05 * t), m), b: sub(body(f, lean + thick, z), m) }
+        });
+        // rays from its root to its back edge, on both sides
+        let ray = |t0: f64, t1: f64, side: f64| Mark::Line {
+            via: [0.15, 2.0, 4.0, 5.8].iter().enumerate().map(|(k, &row)| (row, side * mix(t0, t1, k as f64 / 3.0))).collect(),
+            wide: 0.030,
+            color: VEIN,
+        };
+        let rays = [1.0, -1.0].iter().flat_map(|&s| [ray(0.20, 0.27, s), ray(0.29, 0.35, s)]).collect();
+        out.push(Part::new(Loft::new(&rings).hollow(), FIN).with(rays).lifted(0.12));
+    }
+
+    /// The mask, the jaw under it and the cheek fins.
+    fn skull(&self, out: &mut Vec<Part>, head: &Axes) {
+        let mask = [(-0.26, 0.08, 0.18, 0.13), (-0.10, 0.10, 0.37, 0.25), (0.14, 0.10, 0.45, 0.30), (0.40, 0.07, 0.39, 0.25), (0.64, 0.01, 0.27, 0.18), (0.86, -0.05, 0.15, 0.11), (1.00, -0.08, 0.05, 0.04)];
+        let rings: Vec<Ring> = mask.iter().map(|&(f, z, w, h)| ring(head, f, z, w, h)).collect();
+        let shut = if self.blink < 0.0 || self.what == What::Dazed { 0.25 } else { 1.0 };
+        let mut marks = Vec::new();
+        for side in [1.0, -1.0] {
+            // turn 0 is its left, a quarter its top
+            let at = |row: f64, turn: f64| (row, 0.25 - side * (0.25 - turn));
+            let almond = |from: f64, to: f64, mid: f64, tall: f64| -> Vec<(f64, f64)> {
+                (0..12).map(|k| {
+                    let (s, c) = (k as f64 / 12.0 * TAU).sin_cos();
+                    let row = mix(from, to, 0.5 - 0.5 * c);
+                    at(row, mid + 0.016 * c + s * tall * (1.0 - 0.45 * c.abs()))
+                }).collect()
+            };
+            marks.push(Mark::Patch { edge: almond(2.30, 3.75, 0.100, 0.040 * shut), color: EYE.mix(RAGE, self.rage.x * 0.6), inked: true });
+            if shut > 0.5 {
+                marks.push(Mark::Patch { edge: almond(2.75, 3.40, 0.103, 0.016), color: GLINT, inked: false });
+                marks.push(Mark::Patch { edge: almond(1.55, 2.05, 0.125, 0.018), color: EYE.mix(RAGE, self.rage.x * 0.6), inked: true });
+            }
+            // the edges of the plates of the mask
+            marks.push(Mark::Line { via: vec![at(1.2, 0.20), at(2.4, 0.185), at(3.9, 0.19), at(4.9, 0.23)], wide: 0.022, color: rgb(0x86bfae) });
+        }
+        out.push(Part::new(Loft::new(&rings), BONE).with(marks).lifted(0.16));
+
+        let open = self.h(JAW).clamp(0.0, 1.15) * 0.62;
+        let (s, c) = open.sin_cos();
+        // hung from under the cheeks
+        let hung = |f: f64, side: f64, z: f64| head(0.02 + (f - 0.02) * c + z * s, side, -0.09 - (f - 0.02) * s + z * c);
+        let jaw = [(0.00, -0.04, 0.28, 0.09), (0.18, -0.05, 0.34, 0.11), (0.42, -0.04, 0.29, 0.09), (0.66, -0.01, 0.18, 0.07), (0.86, 0.01, 0.05, 0.035)];
+        let rings: Vec<Ring> = jaw.iter().map(|&(f, z, w, h)| ring(&hung, f, z, w, h)).collect();
+        out.push(Part::new(Loft::new(&rings), JAW_BONE).lifted(-0.02));
+        if open > 0.06 {
+            // the inside of the mouth, between the two
+            let gap = |f: f64, side: f64, z: f64| mix3(head(f, side, -0.07 + z), hung(f, side, 0.04 + z), 0.5);
+            let maw: Vec<Ring> = [(0.02, 0.24), (0.20, 0.31), (0.44, 0.26), (0.68, 0.14)].iter().map(|&(f, w)| ring(&gap, f, 0.0, w, 0.10 * open + 0.02 + f * s * 0.42)).collect();
+            out.push(Part::new(Loft::new(&maw), GULLET).lifted(-0.01));
+        }
+        // the two fangs, over the lower jaw, bent back
+        for side in [1.0, -1.0] {
+            let at = |t: f64| head(FANG.0 - 0.13 * t * t, side * (FANG.1 + 0.03 * t), -0.03 - FANG_LEN * t);
+            let rings: [Ring; 5] = std::array::from_fn(|k| {
+                let t = k as f64 / 4.0;
+                let (m, r) = (at(t), 0.082 * (1.0 - t).powf(0.7) + 0.008);
+                let o = head(0.0, 0.0, 0.0);
+                Ring { at: m, a: sub(head(r, 0.0, 0.0), o), b: sub(head(0.0, r, 0.0), o) }
+            });
+            out.push(Part::new(Loft::new(&rings), Skin::plain([IVORY; 3])).lifted(0.20));
+        }
+
+        let flare = self.h(FLARE);
+        for side in [1.0, -1.0] {
+            let rings: [Ring; 5] = std::array::from_fn(|k| {
+                let t = k as f64 / 4.0;
+                let (f, s, z) = (0.02 - (0.50 - 0.18 * flare) * t, 0.38 + (0.18 + 0.34 * flare) * t, 0.14 + (0.16 + 0.24 * flare) * t);
+                let m = head(f, side * s, z);
+                let long = 0.16 * (1.0 - t).powf(0.8) + 0.010;
+                Ring { at: m, a: sub(head(f + long * 0.6, side * s, z + long), m), b: sub(head(f, side * (s + 0.030 * (1.0 - t) + 0.006), z), m) }
+            });
+            out.push(Part::new(Loft::new(&rings), FIN).lifted(0.02));
+        }
+    }
+
+    /// The arm on side `i`: a round shoulder, two thick bones and the blade.
+    fn arm(&self, out: &mut Vec<Part>, i: usize, body: &Axes) {
+        let side = SIDES[i];
+        let (wrist, tip) = (sub(self.wrists[i].p, self.at), sub(self.tips[i].p, self.at));
+        let shoulder = body(0.26, side * 0.56, 0.78);
+        let (ox, oy) = round(self.chest.x + self.spin, -0.25, side);
+        let elbow = joint(shoulder, wrist, ARM.0, ARM.1, [ox, oy, 0.75]);
+        out.push(Part::new(Loft::limb(&[(shoulder, 0.21), (mix3(shoulder, elbow, 0.55), 0.20), (elbow, 0.17)], 1.0), LIMB));
+        out.push(Part::new(Loft::ball(shoulder, 0.31), PLATE).with(vec![Mark::Seam { row: 2.6, from: 0.0, to: 1.0 }]).lifted(0.06));
+        let fore = Loft::limb(&[(elbow, 0.16), (mix3(elbow, wrist, 0.35), 0.235), (mix3(elbow, wrist, 0.75), 0.24), (wrist, 0.18)], 1.0);
+        out.push(Part::new(fore, PLATE).with(vec![Mark::Seam { row: 3.4, from: 0.0, to: 1.0 }]).lifted(0.04));
+
+        // the blade, bent like a sickle, its back up and out
+        let reach = sub(tip, wrist);
+        let far = len(reach).max(0.05);
+        let (bx, by) = round(self.chest.x + self.spin, 0.50, side * 0.72);
+        let along = unit(reach);
+        let up = [bx, by, 0.55];
+        let back = unit(sub(up, mul(along, up[0] * along[0] + up[1] * along[1] + up[2] * along[2])));
+        let flank = cross(along, back);
+        let curve = |t: f64| add(add(wrist, mul(reach, t)), mul(back, far * 0.30 * (4.0 * t * (1.0 - t)).powf(0.9)));
+        let rings: [Ring; 9] = std::array::from_fn(|k| {
+            let t = -0.10 + 1.10 * k as f64 / 8.0;
+            let u = t.max(0.0);
+            let m = if t < 0.0 { add(wrist, mul(along, t * far)) } else { curve(t) };
+            let d = unit(sub(curve((u + 0.06).min(1.0)), curve((u - 0.06).max(0.0))));
+            let wide = 0.215 * (1.0 - u).powf(0.62) * (0.76 + 0.9 * u * (1.0 - u)) + 0.010;
+            Ring { at: m, a: mul(unit(cross(flank, d)), wide), b: mul(flank, 0.135 * (1.0 - u).powf(0.7) + 0.012) }
+        });
+        out.push(Part::new(Loft::new(&rings).hollow(), FIN).lifted(0.05));
+    }
+
+    /// The tail and the fin at its end.
+    fn stern(&self, out: &mut Vec<Part>) {
+        let line = self.tail.map(|q| sub(q.p, self.at));
+        let path: Vec<(V3, f64)> = line.iter().enumerate().map(|(i, &p)| (p, mix(0.225, 0.075, (i as f64 / (TAIL - 1) as f64).powf(0.8)))).collect();
+        let belts = (0..6).map(|k| Mark::Seam { row: 2.6 + k as f64, from: 0.0, to: 1.0 }).collect();
+        out.push(Part::new(Loft::limb(&path, 1.0).hollow(), PLATE).with(belts));
+        let end = line[TAIL - 1];
+        let d = unit(sub(end, line[TAIL - 3]));
+        // it stands upright, as a shark's does
+        let (sx, sy) = round(self.rump.x + self.spin, 0.0, 1.0);
+        let up = unit(cross(d, [sx, sy, 0.0]));
+        let up = if up[2] < 0.0 { mul(up, -1.0) } else { up };
+        let flank = cross(d, up);
+        let rings: [Ring; 11] = std::array::from_fn(|k| {
+            let u = -1.0 + 0.2 * k as f64;
+            let m = add(end, add(mul(up, u * 0.48), mul(d, 0.02 + 0.36 * u.abs().powf(1.6))));
+            let wide = 0.165 * (1.0 - u.abs().powf(1.4)) + 0.012;
+            Ring { at: m, a: mul(unit(add(d, mul(up, u * 0.8))), wide), b: mul(flank, 0.028 * (1.0 - u.abs()) + 0.008) }
+        });
+        let tips = Skin { root: FIN.tip, tip: FIN.tip };
+        out.push(Part::new(Loft::new(&rings).hollow(), tips).lifted(0.03));
+    }
+}
+
+/// How long the blades take to come down, in seconds.
+const STRIKE: f64 = 0.16;
+/// How long before it is up it breaks through the sand, in seconds.
+const OUT: f64 = 0.16;
+
+/// How deep in the ground it is to be in a beat.
+fn depth(b: &Beat) -> f64 {
+    match b.what {
+        What::Dig if b.k < 0.42 => 0.0,
+        What::Dig => mix(0.0, 1.9, ((b.k - 0.42) / 0.58).powf(1.3)),
+        What::Under => SWIMS,
+        What::Land | What::Rise => match b.left {
+            l if l > OUT => GONE,
+            // up over the floor, to come down on it
+            _ => -0.42,
+        },
+        What::Dying if b.k > 0.45 => GONE * smooth((b.k - 0.45) / 0.55),
+        _ => 0.0,
+    }
+}
+
+fn still(p: V3) -> Point {
+    Point { p, v: [0.0; 3] }
+}
+
+impl Body for Sandfin {
+    fn step(&mut self, dt: f64, d: &Drive) {
+        if dt <= 0.0 {
+            return;
+        }
+        let at = on_board(d);
+        // put elsewhere all at once: all of it is there
+        let by = sub(at, self.at);
+        if len(by) > 1.5 {
+            self.at = at;
+            for f in &mut self.feet {
+                f.set(add(f.at, by));
+            }
+            for p in self.wrists.iter_mut().chain(&mut self.tips).chain(&mut self.tail) {
+                p.p = add(p.p, by);
+            }
+        }
+        self.feel(d);
+        self.k = d.beat.k;
+        let n = (dt / STEP).ceil().max(1.0);
+        let from = self.at;
+        for i in 0..n as u32 {
+            self.at = mix3(from, at, (i + 1) as f64 / n);
+            self.sub(dt / n, d);
+        }
+    }
+
+    fn draw(&self, c: &Ctx, white: f64) {
+        let glow = self.h(GLOW).clamp(0.0, 1.0) * (0.82 + 0.18 * (self.t * 3.0).sin());
+        let look = Look { ink: INK, line: 0.036, seam: SEAM.mix(RAGE, self.rage.x), glow, white };
+        let _ = c.scale(SIZE, SIZE);
+        solid::draw(c, self.parts(), &look);
+    }
+
+    fn shadow(&self) -> (f64, f64) {
+        let up = (-self.deep.x).max(0.0);
+        ((1.0 - self.deep.x.max(0.0) / 0.8).clamp(0.0, 1.0), 1.0 - 0.35 * up)
+    }
+
+    fn deep(&self) -> f64 {
+        self.deep.x
+    }
+
+    fn head(&self) -> V3 {
+        mul(sub(self.on_head(0.15, 0.0, 0.30), self.at), SIZE)
+    }
+
+    fn whirl(&self) -> f64 {
+        self.whirl.x.clamp(0.0, 1.0)
+    }
+
+    fn tips(&self) -> Vec<V3> {
+        self.tips.iter().chain([&self.tail[TAIL - 1]]).map(|q| mul(sub(q.p, self.at), SIZE)).collect()
+    }
+
+    #[cfg(test)]
+    fn points(&self) -> Vec<(&'static str, V3)> {
+        let at = |p: V3| mul(sub(p, self.at), SIZE);
+        let mut out = vec![("nose", at(self.on_head(0.9, 0.0, 0.0))), ("rump", at(self.place(-0.6, 0.0, 0.5))), ("fin", at(self.place(-0.54 * self.h(FIN_UP), self.bend.x, 0.98 + 1.22 * self.h(FIN_UP))))];
+        for (name, points) in [("wrist", &self.wrists[..]), ("blade", &self.tips), ("tail", &self.tail)] {
+            out.extend(points.iter().map(|q| (name, at(q.p))));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Up, down and sideways are straight, and right about it goes the short way, by its
+    /// face or by the side it last showed.
+    #[test]
+    fn it_faces_the_four_ways_straight() {
+        let ways = [Dir::Right, Dir::Down, Dir::Left, Dir::Up];
+        for side in [1.0, -1.0] {
+            for from in ways {
+                for to in ways {
+                    let goal = bearing(from) + 2.0 * TAU;
+                    let by = turning(goal, to, side);
+                    assert!(by.abs() < PI + 1e-9, "{from:?} to {to:?} turns by {by}");
+                    assert!(wrap(goal + by - bearing(to)).abs() < 1e-9, "{from:?} to {to:?} ends elsewhere");
+                }
+            }
+            let mid = |from: Dir, to: Dir| (bearing(from) + turning(bearing(from), to, side) / 2.0).sin_cos();
+            assert!(mid(Dir::Left, Dir::Right).0 > 0.99 && mid(Dir::Right, Dir::Left).0 > 0.99, "turns its back on the viewer");
+            assert!(mid(Dir::Up, Dir::Down).1 * side > 0.99 && mid(Dir::Down, Dir::Up).1 * side > 0.99, "turns by the other side");
+        }
+        let across = |d: Dir| bearing(d).sin_cos();
+        assert!(across(Dir::Left).0.abs() < 1e-9 && across(Dir::Down).1.abs() < 1e-9);
+    }
+}

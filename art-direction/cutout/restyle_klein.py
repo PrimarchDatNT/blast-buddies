@@ -198,7 +198,7 @@ SCENES = {
                               "along the edges, one wooden crate of springs"), "a plain warm grey-beige floor"),
     "12-dam-ha-ma": (("muddy banks with clumps of reeds in the corners, a few groups of lily pads with pink water lilies, "
                       "a few rounded grey stones"), "calm muddy green water"),
-    "13-thung-lung-bo-cap": ("tall rounded orange canyon rocks along the edges, a few small cacti, small sand dunes",
+    "13-thung-lung-sa-ngu": ("tall rounded orange canyon rocks along the edges, a few small cacti, small sand dunes",
                              "pale smooth sand"),
 }
 

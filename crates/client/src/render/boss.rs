@@ -288,7 +288,9 @@ pub(super) fn draw_boss_status(ctx: &CanvasRenderingContext2d, v: &View) {
         ctx.save();
         circle(ctx, x + 18.0, cy, 14.0);
         ctx.clip();
-        monsters::icon(ctx, Kind::Boss, look, x + 18.0, cy + 3.0, 34.0, v.time);
+        if !beasts::icon(ctx, look, (x + 18.0, cy), 28.0) {
+            monsters::icon(ctx, Kind::Boss, look, x + 18.0, cy + 3.0, 34.0, v.time);
+        }
         ctx.restore();
         circle(ctx, x + 18.0, cy, 15.0);
         ctx.set_stroke_style_str(INK);

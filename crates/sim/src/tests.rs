@@ -1019,7 +1019,7 @@ fn each_boss_has_its_own_move() {
         (maps::MEADOW, Boss::Mole),
         (maps::WORKSHOP, Boss::Beetle),
         (maps::LAKE, Boss::Hippo),
-        (maps::DESERT, Boss::Scorpion),
+        (maps::DESERT, Boss::Sandfin),
     ];
     for (theme, boss) in bosses {
         let mut seen = std::collections::BTreeSet::new();
@@ -1040,7 +1040,6 @@ fn each_boss_has_its_own_move() {
                 Act::Dig(_) => "dig",
                 Act::Zap { .. } => "zap",
                 Act::Spray { .. } => "spray",
-                Act::Swirl(_) => "swirl",
                 act => panic!("{act:?}"),
             });
         }
@@ -1051,7 +1050,7 @@ fn each_boss_has_its_own_move() {
             Boss::Mole => &["dig", "stomp"],
             Boss::Beetle => &["stomp", "zap"],
             Boss::Hippo => &["spray", "stomp"],
-            Boss::Scorpion => &["stomp", "swirl"],
+            Boss::Sandfin => &["dig", "stomp"],
         };
         assert_eq!(Boss::of(theme), boss);
         assert_eq!(seen.into_iter().collect::<Vec<_>>(), want, "{boss:?}");
@@ -1482,23 +1481,104 @@ fn the_hippo_aims_down_a_lane_a_player_is_in() {
     }
 }
 
-#[test]
-fn twisters_shrug_off_fire_catch_players_and_blow_over() {
-    let mut st = arena(&[(2, 12)]);
+/// A desert arena with a sandfin in it and players on `at`.
+fn desert(at: &[(i32, i32)], boss: (i32, i32)) -> State {
+    let mut st = arena(at);
     st.theme = maps::DESERT;
-    boss_at(&mut st, 10, 6);
-    st.monsters[0].act = Act::Swirl(1);
+    boss_at(&mut st, boss.0, boss.1);
+    st
+}
+
+#[test]
+fn the_sandfin_comes_up_as_a_sandstorm() {
+    let mut st = desert(&[(14, 10), (2, 2)], (8, 6));
+    st.monsters[0].act = Act::Dig(monsters::DIG_TICKS);
+    let mut ticks = 0;
+    while !matches!(st.monsters[0].act, Act::Storm(_)) {
+        hold(&mut st, 0, IDLE, 1);
+        ticks += 1;
+        assert!(ticks < 600, "never came up: {:?}", st.monsters[0].act);
+    }
+    assert!(st.monsters[0].cells().contains(&(14, 10)) && st.players[0].trapped > 0, "over the player, who is caught");
+    // it whirls faster and faster on the spot first, so whoever stands beside it can run
+    let up = (st.monsters[0].x, st.monsters[0].y);
+    hold(&mut st, 0, IDLE, monsters::STORM_SPIN as u32);
+    assert_eq!((st.monsters[0].x, st.monsters[0].y), up);
+    // then it goes after the one it has not caught, slower than anyone runs
+    let far = |st: &State| (st.monsters[0].x - st.players[1].x).abs() + (st.monsters[0].y - st.players[1].y).abs();
+    let was = far(&st);
+    hold(&mut st, 0, IDLE, 60);
+    let went = was - far(&st);
+    assert!(went > TILE && went < 60 * speed_units(0), "it went {went}");
+    // and comes to rest on the grid, dazed
+    ticks = 0;
+    while matches!(st.monsters[0].act, Act::Storm(_)) {
+        hold(&mut st, 0, IDLE, 1);
+        ticks += 1;
+        assert!(ticks < 400, "the storm never blows over");
+    }
+    let m = &st.monsters[0];
+    assert!(matches!(m.act, Act::Dazed(_)) && m.x % TILE == 0 && m.y % TILE == 0, "{:?} at {}, {}", m.act, m.x, m.y);
+}
+
+#[test]
+fn fire_hurts_a_sandfin_but_not_its_storm() {
+    for (act, hurt) in [(Act::Storm(100), false), (Act::Dazed(100), true)] {
+        let mut st = desert(&[(1, 1)], (10, 6));
+        st.monsters[0].act = act;
+        st.players[0].invuln = 9;
+        st.flames.iter_mut().for_each(|f| *f = FLAME_TICKS);
+        hold(&mut st, 0, IDLE, 1);
+        assert_eq!(st.monsters[0].hp < st.monsters[0].max_hp, hurt, "{act:?}");
+    }
+}
+
+#[test]
+fn a_storm_breaks_crates_and_stops_at_walls() {
+    let mut st = desert(&[(16, 6)], (8, 6));
+    st.tiles[idx(11, 6)] = Tile::Crate;
+    for y in 0..H {
+        st.tiles[idx(14, y)] = Tile::Wall;
+    }
+    st.monsters[0].act = Act::Storm(monsters::STORM_TICKS);
+    for _ in 0..monsters::STORM_TICKS {
+        hold(&mut st, 0, IDLE, 1);
+        assert!(st.monsters[0].cells().iter().all(|&(x, y)| st.tile(x, y) == Tile::Floor), "in a block");
+    }
+    assert_eq!(st.players[0].trapped, 0, "safe behind the wall");
+}
+
+#[test]
+fn whoever_a_sandfin_comes_up_under_has_time_to_get_out() {
+    for seed in 0..40 {
+        let mut st = desert(&[(14, 10)], (8, 6));
+        st.rng = splitmix(seed);
+        st.monsters[0].act = Act::Rise { t: 1, to: (14, 10) };
+        hold(&mut st, 0, IDLE, monsters::STORM_TICKS as u32 / 2);
+        assert!(st.players[0].alive && st.players[0].trapped > 0, "seed {seed}: alone with it, and still in the bubble");
+    }
+}
+
+#[test]
+fn an_angry_storm_leaves_twisters_that_shrug_off_fire_catch_players_and_blow_over() {
+    let twisters = |st: &State| st.monsters.iter().filter(|m| m.kind == Kind::Twister && m.alive()).count();
+    let mut st = desert(&[(2, 12)], (10, 6));
+    st.monsters[0].act = Act::Storm(1);
     hold(&mut st, 0, IDLE, 1);
-    let twisters = || st.monsters.iter().filter(|m| m.kind == Kind::Twister);
-    assert_eq!(twisters().count(), 2);
-    let (x, y) = (tile_of(twisters().next().unwrap().x), tile_of(twisters().next().unwrap().y));
-    let id = twisters().next().unwrap().id;
+    assert_eq!(twisters(&st), 0, "not while it is well");
+    st.monsters[0].hp = 1;
+    st.monsters[0].act = Act::Storm(1);
+    hold(&mut st, 0, IDLE, 1);
+    assert_eq!(twisters(&st), 2);
+    let t = st.monsters.iter().find(|m| m.kind == Kind::Twister).unwrap();
+    let (x, y, id) = (tile_of(t.x), tile_of(t.y), t.id);
     assert_eq!(st.tile(x, y), Tile::Floor);
     // fire everywhere
+    st.monsters[0].hurt = 5;
     st.flames.iter_mut().for_each(|f| *f = FLAME_TICKS);
     st.players[0].invuln = 5;
     hold(&mut st, 0, IDLE, 1);
-    assert_eq!(st.monsters.iter().filter(|m| m.kind == Kind::Twister && m.alive()).count(), 2, "fire does not hurt them");
+    assert_eq!(twisters(&st), 2, "fire does not hurt them");
     // one put right on the player catches them
     st.flames.iter_mut().for_each(|f| *f = 0);
     st.players[0].invuln = 0;
@@ -1509,6 +1589,13 @@ fn twisters_shrug_off_fire_catch_players_and_blow_over() {
     st.monsters[0].act = Act::Dazed(u16::MAX);
     hold(&mut st, 0, IDLE, (monsters::TWISTER_LIFE + monsters::DYING_TICKS) as u32);
     assert_eq!(st.monsters.iter().filter(|m| m.kind == Kind::Twister).count(), 0, "they blow over");
+}
+
+#[test]
+fn bots_run_from_a_storm() {
+    for at in [(11, 6), (6, 7), (9, 9), (12, 9)] {
+        bots_dodge(maps::DESERT, at, Act::Storm(monsters::STORM_TICKS), monsters::STORM_TICKS);
+    }
 }
 
 #[test]
