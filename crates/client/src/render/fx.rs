@@ -2,6 +2,7 @@
 
 use super::*;
 use super::muns::Body;
+use super::wake::{SPLASH_MS, Splash, Swim};
 
 // ---------------------------------------------------------------- effects
 
@@ -64,6 +65,10 @@ pub struct Fx {
     /// came out.
     pub(super) dug: Vec<bool>,
     pub(super) dives: Vec<Dive>,
+    /// The fins under way with the water behind them (`wake`), and the splashes of
+    /// those who went in or came out.
+    pub(super) swims: Vec<Option<Swim>>,
+    pub(super) splashes: Vec<Splash>,
     /// The bodies of those who play Mun (`muns`), and when they last moved.
     pub(super) bodies: Vec<Option<Body>>,
     pub(super) animated: f64,
@@ -86,6 +91,8 @@ impl Fx {
             self.drops.clear();
             self.blinks.clear();
             self.dives.clear();
+            self.swims.clear();
+            self.splashes.clear();
             self.bodies.clear();
             self.placed = vec![f64::MIN; st.players.len()];
             self.kicked = vec![f64::MIN; st.players.len()];
@@ -110,6 +117,7 @@ impl Fx {
                 if p.alive && p.trapped == 0 && p.burrowing() != self.dug[i] {
                     self.dives.retain(|d| d.player != i);
                     self.dives.push(Dive { player: i, down: p.burrowing(), start: now });
+                    self.splashes.push(Splash::new((units_to_tiles(p.x), units_to_tiles(p.y)), p.burrowing(), now));
                 }
                 if self.alive[i] && !p.alive {
                     let (gx, gy) = (units_to_tiles(p.x), units_to_tiles(p.y));
@@ -165,6 +173,7 @@ impl Fx {
         self.sparkles.retain(|s| now - s.2 < SPARKLE_MS);
         self.drops.retain(|d| now - d.1 < DROP_MS);
         self.dives.retain(|d| now - d.start < DIVE_MS);
+        self.splashes.retain(|s| now - s.start < SPLASH_MS);
     }
 
     /// How far (0..1) hero `i` is on its way into the ground, or out of it, if
@@ -227,11 +236,15 @@ mod tests {
         (st.players[1].dug, st.players[1].layer) = (100, Level::Under);
         next(&mut st, &mut fx, 10.0);
         assert_eq!((fx.dive(1, true, 10.0 + DIVE_MS / 2.0), fx.dive(1, false, 10.0), fx.dive(0, true, 10.0)), (Some(0.5), None, None));
+        assert_eq!(fx.splashes.len(), 1, "with a splash");
         (st.players[1].dug, st.players[1].layer) = (0, Level::Ground);
         next(&mut st, &mut fx, 300.0);
         assert!(fx.dive(1, false, 301.0).is_some() && fx.dive(1, true, 301.0).is_none());
+        assert_eq!(fx.splashes.len(), 2, "and another");
         next(&mut st, &mut fx, 300.0 + DIVE_MS);
         assert!(fx.dive(1, false, 300.0 + DIVE_MS).is_none(), "and then it just stands there");
+        next(&mut st, &mut fx, 301.0 + SPLASH_MS + DIVE_MS);
+        assert!(fx.splashes.is_empty(), "on dry ground");
     }
 
     #[test]

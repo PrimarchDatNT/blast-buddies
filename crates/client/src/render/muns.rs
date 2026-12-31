@@ -25,10 +25,11 @@ pub(super) struct Body {
 }
 
 impl Fx {
-    /// Moves every Mun on to `v.time`. To be called once a frame, after `update`.
+    /// Moves every Mun and every fin on to `v.time`. To be called once a frame, after `update`.
     pub fn animate(&mut self, v: &View) {
         let dt = ((v.time - self.animated) / 1000.0).clamp(0.0, 0.1);
         self.animated = v.time;
+        self.swim(v, dt);
         let st = v.st;
         let fresh = self.bodies.len() != st.players.len();
         if fresh {

@@ -31,6 +31,10 @@ STYLE = ("{what} Premium 3D mobile game power-up icon, a chunky glossy vinyl toy
          "colours, smooth gradients, bright key light from the upper left, one crisp white highlight, a clean thick dark outline all "
          "round it. One single object, centred, filling most of the picture, floating on a plain flat solid {back} background. No shadow "
          "on the background, no white border, no frame, no text, no letters.")
+# the fin on the board is sleeker than the toys, and lit along its edge
+FIN_STYLE = ("{what} Premium 3D mobile game asset, a glossy stylised toy render: real volume, rich saturated colours, smooth deep gradients, bright key light "
+             "from the upper left, a crisp white highlight, a clean thick dark navy outline all round it. One single object, centred, filling most of the picture, "
+             "floating on a plain flat solid {back} background. No shadow on the background, no white border, no frame, no text, no water.")
 # in the order of bb_sim::Item, then VIEWS
 WHAT = {
     "bomb": (MAGENTA, "A round navy blue cartoon bomb with a short lit fuse ending in a bright golden star-shaped spark, and a big chunky bright green plus sign in front of its lower right."),
@@ -46,12 +50,15 @@ WHAT = {
     "skull": (GREEN, "A cute chubby pale lilac cartoon skull with big dark eye sockets, a small glowing red eye in each, and two crossed bones behind it."),
     "plane": (MAGENTA, "A chubby toy propeller plane seen from above, flying to the upper right, with wide teal wings and a teal tail, a cream body, a blue glass cockpit and a round red nose with a propeller."),
     "burrow": (MAGENTA, "A big shark's dorsal fin cutting up out of a round heap of brown earth: a broad steel blue triangle with a curved front edge, its tip swept back to the right, as wide at its foot as it is tall. The brown earth cracks open round its foot and a few round clods of earth fly off to both sides."),
-    "side": (MAGENTA, "A shark's dorsal fin alone, seen exactly from its side: a broad steel blue triangle, lighter at the top and darker at the bottom, its front edge on the left a long bulging curve, its tip swept back to the right, its back edge hollow, cut off straight and flat at the bottom. Only the fin, no shark, no body."),
-    "front": (MAGENTA, "A shark's dorsal fin alone, seen exactly from the front, edge on: a slim tall steel blue blade, the same on its left and right, lighter at the top and darker at the bottom, a rounded point at the top, getting wider toward the bottom, cut off straight and flat at the bottom. Only the fin, no shark, no body."),
+    "side": (MAGENTA, "A sleek shark's dorsal fin alone, seen exactly from its side: tall and sharply swept back, its front edge on the left one long elegant curve, its pointed tip leaning far back to the right, its back edge deeply hollow like a crescent. Deep ocean blue at the foot melting into bright turquoise at the tip, a thin glowing cyan rim along the front edge, cut off straight and flat at the bottom. Only the fin, no shark, no body."),
+    "front": (MAGENTA, "A shark's dorsal fin alone, seen exactly from the front, edge on: a very slim tall upright blade like a knife, exactly the same on its left and right, one bright cyan ridge line running straight up its middle, a pointed tip at the top, only slightly wider toward the bottom. Deep ocean blue at the foot melting into bright turquoise at the tip, cut off straight and flat at the bottom. Only the fin, no shark, no body."),
 }
 # the seed kept of each. The side view came out the other way round, going right,
 # which is how the game takes it
-PICKS = {name: 2 for name in WHAT} | {"needle": 1, "glove": 1, "blink": 3, "skull": 1, "burrow": 103, "side": 105}
+PICKS = {name: 2 for name in WHAT} | {"needle": 1, "glove": 1, "blink": 3, "skull": 1, "burrow": 103, "side": 13, "front": 13}
+# how much of a view's height is kept from the top: the front came out with a point at
+# its foot
+KEPT = {"side": 1.0, "front": 0.9}
 
 
 def gen(only: list[str], seeds: list[int], model_path: str) -> None:
@@ -69,7 +76,7 @@ def gen(only: list[str], seeds: list[int], model_path: str) -> None:
     for name, seed in jobs:
         t = time.time()
         back, what = WHAT[name]
-        image = model.generate_image(seed=seed, prompt=STYLE.format(what=what, back=back), width=SIDE, height=SIDE, guidance=1.0,
+        image = model.generate_image(seed=seed, prompt=(FIN_STYLE if name in VIEWS else STYLE).format(what=what, back=back), width=SIDE, height=SIDE, guidance=1.0,
                                      num_inference_steps=4)
         image.save(path=GEN / f"{name}_s{seed}.png")
         print(f"{name}_s{seed}.png {time.time() - t:.0f}s", flush=True)
@@ -150,7 +157,7 @@ def pack() -> None:
         it = inked(image, width)
         return Image.fromarray(np.dstack([it.im.clip(0, 255).astype(np.uint8), np.asarray(it.mask)])).crop(it.mask.getbbox())
 
-    fins = [outlined(pictures[view], 17) for view in ("side", "front")]
+    fins = [outlined(pictures[v].crop((0, 0, pictures[v].width, round(pictures[v].height * KEPT[v]))), 11) for v in VIEWS]
     gemini_atlas.pack("fin", [gemini_atlas.place(f, FIN_CELL, FIN_TALL / f.height, True) for f in fins], None)
 
 
