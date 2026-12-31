@@ -240,6 +240,8 @@ const newPage = async (init = cuttable) => {
   await page.click('#skins button:nth-child(3)');
   check(await page.evaluate(() => JSON.parse(localStorage.getItem('blast-buddies')).skin === 2), 'menu: the picked bomb is remembered');
   check(await page.evaluate(async () => (await fetch('assets/heroes.webp')).headers.get('cache-control') === 'no-cache'), 'menu: the browser asks for new pictures after an update');
+  // Mun, whom the game draws without any picture
+  await page.click('#heroes button:nth-child(18)');
   await page.click('#play-offline');
   await waitPlaying(page);
   const before = (await state(page)).players[0];
@@ -247,6 +249,14 @@ const newPage = async (init = cuttable) => {
   await hold(page, 'ArrowDown', 300);
   const after = (await state(page)).players[0];
   check(after.y > before.y, `offline: holding ↓ moves the player (${before.y} → ${after.y})`);
+  const seen = await page.evaluate(() => {
+    const c = document.querySelector('#game'), me = JSON.parse(window.blastBuddies.app.debug_json()).players[0];
+    const cell = (c.width / (60 + 23 * 48)) * 48, [x, y] = [me.x, me.y].map((v) => v / 1024);
+    const { data } = c.getContext('2d').getImageData((30 / 48 + x - 0.6) * cell, (102 / 48 + y - 1.1) * cell, 1.2 * cell, 1.2 * cell);
+    const like = (r, g, b) => { let n = 0; for (let i = 0; i < data.length; i += 4) n += Math.abs(data[i] - r) + Math.abs(data[i + 1] - g) + Math.abs(data[i + 2] - b) < 24; return n / (data.length / 4); };
+    return { coat: like(6, 5, 7), eyes: like(255, 254, 208) };
+  });
+  check(seen.coat > 0.25 && seen.eyes > 0.005, `offline: Mun stands there, black with two eyes (${(seen.coat * 100).toFixed(0)}% coat, ${(seen.eyes * 100).toFixed(1)}% eyes)`);
   const bombsBefore = (await state(page)).bombs;
   await page.keyboard.press('Space');
   await sleep(50);

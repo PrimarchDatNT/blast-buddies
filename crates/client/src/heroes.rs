@@ -19,6 +19,7 @@ use bb_sim::HEROES;
 use web_sys::{CanvasRenderingContext2d, HtmlImageElement};
 
 use crate::hero_art::{self, Art};
+use crate::mun::{self, MUN};
 use crate::style::{GOLD, INK, circle, inked, oval, poly, rrect, star};
 
 type Ctx = CanvasRenderingContext2d;
@@ -122,12 +123,14 @@ impl Default for Pose {
 /// Main outfit colour of each hero, for the menus and the HUD.
 pub const HERO_COLORS: [&str; HEROES.len()] = [
     "#f6c433", "#ec7726", "#3a4670", "#5f8fd6", "#b89cf0", "#6c9fe8", "#7fd0aa", "#bf8a4c", "#ff9d2e", "#e6b32e", "#e0473a", "#3f7fc9", "#4b8a5a", "#e84a26", "#7d8ea3", "#0b9e6a", "#8f5630",
+    "#128c96",
 ];
 
 /// Who each hero is, under its name on its card.
 pub const HERO_LINES: [&str; HEROES.len()] = [
     "Ếch áo mưa", "Cáo khăn len", "Cánh cụt mê nhạc", "Robot ăng-ten", "Mèo ngôi sao", "Chuột chũi thợ mỏ", "Thỏ áo nỉ", "Capybara đội cam",
     "Hổ áo gi-lê", "Báo băng đô", "Bò đeo chuông", "Gấu mũ len", "Chuột thợ máy", "Rồng sừng vàng", "Hải mã thuyền trưởng", "Vịt đeo giỏ", "Chồn cao bồi",
+    "Mèo đen chất lỏng",
 ];
 
 /// A teardrop: a circle drawn out to a point (flames, sweat).
@@ -144,6 +147,8 @@ pub fn teardrop(ctx: &CanvasRenderingContext2d, (cx, cy): (f64, f64), r: f64, (a
 
 /// Outline width in screen pixels.
 const LW: f64 = 2.4;
+/// The side of a cell of the board at scale 1, which Mun is measured in.
+const CELL: f64 = crate::render::T;
 const BLUSH: &str = "rgba(240,110,100,0.4)";
 /// Cheeks on green skin, where a see-through red turns brown.
 const FROG_BLUSH: &str = "#f4a3a0";
@@ -500,6 +505,9 @@ fn arm_angles(f: Facing, arms: Arms, m: &Motion) -> (f64, f64) {
 /// Draws hero `hero` with its feet at (x, y), `k` times its usual size.
 pub fn draw_hero(ctx: &Ctx, hero: usize, x: f64, y: f64, k: f64, pose: &Pose) {
     let hero = hero % HERO_COLORS.len();
+    if hero == MUN {
+        return mun::draw_still(ctx, x, y, CELL * k, pose);
+    }
     let facing = if pose.back {
         Facing::Back
     } else if pose.side {
@@ -1694,6 +1702,9 @@ pub fn draw_ghost(ctx: &CanvasRenderingContext2d, hero: usize, x: f64, y: f64, p
 /// A hero's head and shoulders filling a `size` square centred on (cx, cy).
 pub fn portrait(ctx: &CanvasRenderingContext2d, hero: usize, cx: f64, cy: f64, size: f64) {
     let hero = hero % HERO_COLORS.len();
+    if hero == MUN {
+        return mun::portrait(ctx, cx, cy, size);
+    }
     if let Some((img, a)) = picture(hero, hero_art::FRONT) {
         // a square from just above the head down through the shoulders
         let side = ((a.ay - a.top) * 0.62).min(a.w).min(a.h);

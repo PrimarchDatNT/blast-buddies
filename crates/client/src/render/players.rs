@@ -153,7 +153,19 @@ pub(super) fn player_pose(v: &View, fx: &Fx, i: usize) -> Pose {
     } else if p.moving {
         pose.walk = Some((p.walk % 28) as f64 / 28.0);
     }
+    if p.trapped == 0 && fx.mun(i).is_some() {
+        // it jumps for joy by itself
+        pose.lift = 0.0;
+    }
     pose
+}
+
+/// Hero `i` itself with its feet at (x, y): Mun as it moves, the others in `pose`.
+fn draw_body(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: usize, (x, y): (f64, f64), pose: &Pose) {
+    match fx.mun(i) {
+        Some(m) => m.draw(ctx, x, y - pose.lift, T),
+        None => heroes::draw_hero(ctx, v.st.players[i].hero as usize, x, y, 1.0, pose),
+    }
 }
 
 /// The lake mirrors the players walking by: one standing just above a hole
@@ -185,7 +197,7 @@ pub(super) fn mirror_players(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx) 
         let _ = ctx.scale(1.0, -1.0);
         let _ = ctx.translate(-x, -y);
         ctx.set_global_alpha(0.5);
-        heroes::draw_hero(ctx, p.hero as usize, x, y, 1.0, &player_pose(v, fx, i));
+        draw_body(ctx, v, fx, i, (x, y), &player_pose(v, fx, i));
         ctx.restore();
     }
 }
@@ -271,11 +283,12 @@ pub(super) fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: 
             smoke(ctx, x, y, heading(p.facing), m, v.time);
         }
     } else {
-        // on its back: behind it, but when it shows its back
+        // on its back: behind it, but when it shows its back; Mun's reaches further out
+        let behind = if fx.mun(i).is_some() && pose.side { if pose.flip { -11.0 } else { 11.0 } } else { 0.0 };
         if ride == Some(MountKind::Jetpack) && !pose.back {
-            jetpack(ctx, x, y - pose.lift, &pose, p.fuel(), v.time);
+            jetpack(ctx, x + behind, y - pose.lift, &pose, p.fuel(), v.time);
         }
-        heroes::draw_hero(ctx, p.hero as usize, x, y, 1.0, &pose);
+        draw_body(ctx, v, fx, i, (x, y), &pose);
         if ride == Some(MountKind::Jetpack) && pose.back {
             jetpack(ctx, x, y - pose.lift, &pose, p.fuel(), v.time);
         }
@@ -462,14 +475,24 @@ fn jetpack(ctx: &CanvasRenderingContext2d, x: f64, y: f64, pose: &Pose, wings: u
     ctx.restore();
 }
 
-pub(super) fn draw_death(ctx: &CanvasRenderingContext2d, d: &Death, now: f64) {
+pub(super) fn draw_death(ctx: &CanvasRenderingContext2d, fx: &Fx, d: &Death, now: f64) {
     let t = now - d.start;
     let (x, y) = feet(d.gx, d.gy);
+    let fade = ((DEATH_MS - t) / (DEATH_MS - 1150.0)).clamp(0.0, 1.0);
+    if let Some(m) = fx.mun(d.player) {
+        ctx.set_global_alpha(fade);
+        m.draw(ctx, x, y, T);
+        if t < 650.0 {
+            m.dizzy(ctx, x, y, T, now);
+        }
+        ctx.set_global_alpha(1.0);
+        return;
+    }
     let pose = Pose { eyes: Eyes::Dizzy, blink: false, time: now, ..Pose::default() };
     if t < 650.0 {
         heroes::draw_hero(ctx, d.hero, x, y, 1.0, &Pose { tilt: (t / 90.0).sin() * 0.18, ..pose });
     } else {
-        ctx.set_global_alpha(((DEATH_MS - t) / (DEATH_MS - 1150.0)).clamp(0.0, 1.0));
+        ctx.set_global_alpha(fade);
         heroes::draw_hero(ctx, d.hero, x, y, 1.0, &Pose { squash: 0.32, eyes: Eyes::Shut, ..pose });
         ctx.set_global_alpha(1.0);
     }
