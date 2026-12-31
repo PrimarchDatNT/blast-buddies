@@ -137,12 +137,12 @@ const SLEEP: Hold = held([
 ]);
 const SCARED: Hold = held([
     (RUMP_F, -0.16), (RUMP_Z, 0.47), (BELLY_Z, 0.66), (CHEST_F, 0.12), (CHEST_Z, 0.48), (HEAD_F, 0.17), (HEAD_Z, 0.73), (WIDE, 0.84), (THICK, 0.84),
-    (OPEN, 1.16), (PUPIL, 0.5), (EAR_BACK, 0.8), (EAR_DOWN, 0.3), (TAIL_UP, 1.1), (FUR, 1.0),
+    (OPEN, 1.16), (PUPIL, 0.4), (EAR_BACK, 0.8), (EAR_DOWN, 0.3), (TAIL_UP, 1.1), (FUR, 1.0),
 ]);
 const WIN: Hold = held([(OPEN, 0.0), (JOY, 1.0), (MOUTH, 1.0), (TAIL_UP, 1.1)]);
 const LOSE: Hold = held([
     (RUMP_F, -0.24), (RUMP_Z, 0.20), (BELLY_Z, 0.215), (CHEST_F, 0.16), (CHEST_Z, 0.19), (HEAD_F, 0.33), (HEAD_Z, 0.285), (WIDE, 1.16), (THICK, 0.58),
-    (SPLAY, 1.0), (TILT, 0.30), (OPEN, 0.62), (SAD, 1.0), (EAR_DOWN, 1.0), (TAIL_UP, 0.0),
+    (SPLAY, 1.0), (TILT, 0.30), (OPEN, 0.62), (PUPIL, 0.62), (SAD, 1.0), (EAR_DOWN, 1.0), (TAIL_UP, 0.0),
 ]);
 const PUDDLE: Hold = held([
     (RUMP_F, -0.05), (RUMP_Z, 0.06), (BELLY_Z, 0.06), (CHEST_F, 0.04), (CHEST_Z, 0.06), (HEAD_F, 0.0), (HEAD_Z, 0.09), (WIDE, 1.12), (THICK, 0.26),
@@ -151,11 +151,11 @@ const PUDDLE: Hold = held([
 /// A liquid ball that takes the shape of the bubble it is in.
 const BUBBLE: Hold = held([
     (RUMP_F, -0.09), (RUMP_Z, 0.40), (BELLY_Z, 0.40), (CHEST_F, 0.07), (CHEST_Z, 0.41), (HEAD_F, 0.03), (HEAD_Z, 0.60), (WIDE, 1.20), (THICK, 1.10),
-    (TUCK, 1.0), (CROSS, 0.85), (EAR_DOWN, 0.35), (TAIL_UP, 0.0), (TAIL_WRAP, 1.0),
+    (TUCK, 1.0), (PUPIL, 0.68), (CROSS, 0.85), (EAR_DOWN, 0.35), (TAIL_UP, 0.0), (TAIL_WRAP, 1.0),
 ]);
 /// Low in front, the rump up and wiggling: about to throw.
 const POUNCE: Hold = held([
-    (RUMP_F, -0.20), (RUMP_Z, 0.52), (BELLY_Z, 0.42), (CHEST_F, 0.15), (CHEST_Z, 0.32), (HEAD_F, 0.21), (HEAD_Z, 0.48), (PUPIL, 1.35), (OPEN, 1.08), (EAR_BACK, 0.35), (TAIL_UP, 1.1),
+    (RUMP_F, -0.20), (RUMP_Z, 0.52), (BELLY_Z, 0.42), (CHEST_F, 0.15), (CHEST_Z, 0.32), (HEAD_F, 0.21), (HEAD_Z, 0.48), (PUPIL, 1.2), (OPEN, 1.08), (EAR_BACK, 0.35), (TAIL_UP, 1.1),
 ]);
 /// In the air on wings or rockets, legs hanging.
 const FLY: Hold = held([(CHEST_F, 0.14), (HEAD_F, 0.15), (HEAD_Z, 0.66), (TUCK, 0.4), (EAR_BACK, 0.5), (TAIL_UP, 0.2)]);
@@ -1147,7 +1147,7 @@ impl Mun {
     /// The eye on `side`, `open` 0..1.25; `across` is how the face's side axis runs on
     /// screen.
     fn eye(&self, c: &Ctx, side: f64, open: f64, across: f64) {
-        const R: f64 = 0.232;
+        const R: f64 = 0.244;
         let h = |i: usize| self.hold[i].x;
         if open > 0.1 {
             c.save();
@@ -1173,7 +1173,7 @@ impl Mun {
             let big = h(PUPIL) * (1.0 + 0.05 * (self.t * 1.7).sin());
             let x = self.gaze[0].x * 0.072 * across.signum() * (across.abs() * 1.4).min(1.0);
             c.begin_path();
-            dot(c, x, self.gaze[1].x * 0.055, 0.080 * big, 0.138 * big);
+            dot(c, x, self.gaze[1].x * 0.045, 0.148 * big, 0.180 * big);
             c.set_fill_style_str(COAT);
             c.fill();
             c.restore();
