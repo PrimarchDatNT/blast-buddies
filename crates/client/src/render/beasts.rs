@@ -426,27 +426,30 @@ fn sweeps(ctx: &CanvasRenderingContext2d, (x, y): (f64, f64), tips: Vec<V3>, k: 
 // ---------------------------------------------------------------- its picture
 
 thread_local! {
-    /// The face of the last boss asked for, drawn once.
-    static FACE: RefCell<Option<(bb_sim::Boss, HtmlCanvasElement)>> = const { RefCell::new(None) };
+    /// The face of the last boss asked for, calm or angry, drawn once.
+    static FACE: RefCell<Option<((bb_sim::Boss, bool), HtmlCanvasElement)>> = const { RefCell::new(None) };
 }
 
 /// The face of boss `look` in a box of `size` px round (x, y), if it is one with a body.
-pub(super) fn icon(ctx: &CanvasRenderingContext2d, look: &monsters::Boss, (x, y): (f64, f64), size: f64) -> bool {
+pub(super) fn icon(ctx: &CanvasRenderingContext2d, look: &monsters::Boss, angry: bool, (x, y): (f64, f64), size: f64) -> bool {
     FACE.with(|face| {
         let mut face = face.borrow_mut();
-        if face.as_ref().is_none_or(|f| f.0 != look.kind) {
-            *face = picture(look).map(|p| (look.kind, p));
+        if face.as_ref().is_none_or(|f| f.0 != (look.kind, angry)) {
+            *face = picture(look, angry).map(|p| ((look.kind, angry), p));
         }
         let Some((_, picture)) = face.as_ref() else { return false };
         ctx.draw_image_with_html_canvas_element_and_dw_and_dh(picture, x - size / 2.0, y - size / 2.0, size, size).is_ok()
     })
 }
 
-fn picture(look: &monsters::Boss) -> Option<HtmlCanvasElement> {
+fn picture(look: &monsters::Boss, angry: bool) -> Option<HtmlCanvasElement> {
     const SIDE: f64 = 112.0;
     // cells across it
     const SHOWS: f64 = 1.25;
-    let m = sheets::sample(Kind::Boss, Dir::Down, Act::Roam);
+    let mut m = sheets::sample(Kind::Boss, Dir::Down, Act::Roam);
+    if angry {
+        m.hp = 1;
+    }
     let body = bosses::posed(look.kind, &m)?;
     let canvas: HtmlCanvasElement = web_sys::window()?.document()?.create_element("canvas").ok()?.dyn_into().ok()?;
     canvas.set_width(SIDE as u32);

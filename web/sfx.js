@@ -318,6 +318,9 @@ export const SOUNDS = {
   })()).noise({ dur: 0.95, f0: 500, f1: 900, vol: 0.35, a: 0.08, d: 0.4 }).done(0.2),
   // stars round its head
   dizzy: () => clip(1.15, 55).tone({ dur: 1.1, f0: 900, f1: 620, vol: 0.7, a: 0.03, d: 0.6, vib: 0.16, rate: 6.5 }).bell(0.1, note('E6'), 0.3, 0.1).bell(0.42, note('G6'), 0.3, 0.1).bell(0.74, note('E6'), 0.25, 0.1).done(0.1),
+  // a tusk of steel snaps: a dry crack, and it rings
+  crack: () => clip(0.7, 56).noise({ dur: 0.05, f0: 4200, f1: 1300, q: 1, vol: 1.2, a: 0.001, d: 0.014 }).tone({ dur: 0.12, f0: 880, f1: 150, bend: 0.5, wave: 'tri', vol: 1, a: 0.001, d: 0.04 })
+    .noise({ at: 0.045, dur: 0.06, f0: 2600, f1: 1000, q: 1.4, vol: 0.7, a: 0.001, d: 0.016 }).bell(0.012, 2310, 0.45, 0.16).bell(0.02, 3170, 0.25, 0.12).done(0.24),
 
   // ---- the page's own
   // two round pops, the second a mere touch
