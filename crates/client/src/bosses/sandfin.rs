@@ -1,6 +1,6 @@
 //! The boss of the desert: a beast from another world that swims under the sand. A mask of
 //! pale bone, plates of dark indigo with light in the joints, a tall green fin, two arms
-//! that end in blades, on which it walks, two tusks, and a shark's tail it drags behind it.
+//! that end in blades, on which it walks, two tusks like sickles at its cheeks, and a shark's tail it drags behind it.
 //!
 //! Its own axes: forward, sideways (to its left, seen from above with y down), up.
 
@@ -22,7 +22,8 @@ const JAW_BONE: Skin = Skin::plain([rgb(0x64998e), rgb(0x9fd6c4), rgb(0xd6f8ea)]
 const GULLET: Skin = Skin::plain([rgb(0x4a1040), rgb(0x7c1f63), rgb(0xa93a84)]);
 /// Dark at the root, glowing towards the tip.
 const FIN: Skin = Skin { root: [rgb(0x11854a), rgb(0x27bd57), rgb(0x66e077)], tip: [rgb(0x67dc42), rgb(0xaefa58), rgb(0xe8ffa6)] };
-const TUSK: Skin = Skin { root: [rgb(0xa8946c), rgb(0xdccda4), rgb(0xf6edd2)], tip: [rgb(0xd9ccaa), rgb(0xfffaea), rgb(0xffffff)] };
+/// Dark horn, paler towards the point.
+const TUSK: Skin = Skin { root: [rgb(0x23264e), rgb(0x3a4078), rgb(0x636cb0)], tip: [rgb(0x6d69b4), rgb(0xa8a2e4), rgb(0xe9e4ff)] };
 const VEIN: Rgb = rgb(0x12924a);
 const SEAM: Rgb = rgb(0xb04dff);
 const RAGE: Rgb = rgb(0xff3d9a);
@@ -118,9 +119,12 @@ const SIDES: [f64; 2] = [-1.0, 1.0];
 const WALK: Gait = Gait { slack: 0.20, most: 0.46, secs: 0.17, high: 0.26, ahead: 0.17 };
 /// The two bones of an arm.
 const ARM: (f64, f64) = (0.58, 0.58);
-/// The way a tusk takes from the corner of the mouth, as the four points of a curve on the
-/// head (forward, out, up): straight down, then forward and up at the end, as an elephant's.
-const TUSK_WAY: [V3; 4] = [[0.44, 0.27, -0.02], [0.44, 0.36, -0.52], [0.72, 0.38, -0.78], [1.16, 0.29, -0.50]];
+/// The way a tusk takes along the head, as the four points of a curve (forward, out, up):
+/// a sickle at the cheek, from a spur behind the eye round to a point before the mouth.
+const TUSK_WAY: [V3; 4] = [[-0.32, 0.56, 0.30], [0.02, 0.92, -0.42], [0.88, 0.88, -0.56], [1.38, 0.26, -0.34]];
+/// Where on the cheek it is held, and how far along it.
+const TUSK_ROOT: V3 = [0.10, 0.34, -0.02];
+const TUSK_HELD: f64 = 0.27;
 const TAIL: usize = 8;
 const TAIL_LEN: f64 = 1.18;
 
@@ -566,15 +570,21 @@ impl Sandfin {
                 let [f, s, z] = [0, 1, 2].map(|i| (0..4).map(|n| k[n] * TUSK_WAY[n][i]).sum::<f64>());
                 head(f, side * s, z)
             };
-            let flank = unit(sub(head(0.0, side, 0.0), head(0.0, 0.0, 0.0)));
-            let rings: [Ring; 9] = std::array::from_fn(|k| {
-                let t = k as f64 / 8.0;
+            let held = way(TUSK_HELD);
+            let root = head(TUSK_ROOT[0], side * TUSK_ROOT[1], TUSK_ROOT[2]);
+            out.push(Part::new(Loft::limb(&[(root, 0.15), (held, 0.11)], 1.0), PLATE).with(vec![Mark::Seam { row: 1.4, from: 0.0, to: 1.0 }]).lifted(0.08));
+            let top = unit(sub(head(0.0, 0.0, 1.0), head(0.0, 0.0, 0.0)));
+            let rings: [Ring; 11] = std::array::from_fn(|k| {
+                let t = k as f64 / 10.0;
                 let along = unit(sub(way((t + 0.05).min(1.0)), way((t - 0.05).max(0.0))));
-                let across = unit(cross(along, flank));
-                let r = 0.105 * (1.0 - t).powf(0.55) + 0.010;
-                Ring { at: way(t), a: mul(across, r), b: mul(cross(across, along), r) }
+                let across = unit(cross(along, top));
+                let wide = 0.20 * (PI * t.powf(0.72)).sin().max(0.0).powf(0.75) + 0.010;
+                Ring { at: way(t), a: mul(across, wide), b: mul(cross(across, along), wide * 0.72) }
             });
-            out.push(Part::new(Loft::new(&rings).hollow(), TUSK).lifted(0.20));
+            // a crack of light down its back
+            let crack = [(2.2, 0.22), (3.6, 0.29), (4.6, 0.23), (6.2, 0.30), (7.6, 0.25)].iter().map(|&(row, turn)| (row, if side > 0.0 { turn } else { 0.5 - turn })).collect();
+            let crack = Mark::Line { via: crack, wide: 0.038, color: SEAM.mix(RAGE, self.rage.x).mix(GLINT, 0.55) };
+            out.push(Part::new(Loft::new(&rings).hollow(), TUSK).with(vec![crack]).lifted(0.16));
         }
 
         let flare = self.h(FLARE);
