@@ -283,15 +283,7 @@ pub(super) fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: 
             smoke(ctx, x, y, heading(p.facing), m, v.time);
         }
     } else {
-        // on its back: behind it, but when it shows its back; Mun's reaches further out
-        let behind = if fx.mun(i).is_some() && pose.side { if pose.flip { -11.0 } else { 11.0 } } else { 0.0 };
-        if ride == Some(MountKind::Jetpack) && !pose.back {
-            jetpack(ctx, x + behind, y - pose.lift, &pose, p.fuel(), v.time);
-        }
         draw_body(ctx, v, fx, i, (x, y), &pose);
-        if ride == Some(MountKind::Jetpack) && pose.back {
-            jetpack(ctx, x, y - pose.lift, &pose, p.fuel(), v.time);
-        }
     }
     ctx.set_global_alpha(1.0);
     if p.frozen > 0 {
@@ -331,7 +323,6 @@ pub(super) fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: 
 /// How high a hero on a mount of `kind` is drawn, in px: over the walls.
 pub(super) fn lift(kind: MountKind) -> f64 {
     match kind {
-        MountKind::Jetpack => 24.0,
         MountKind::Plane => 30.0,
     }
 }
@@ -421,58 +412,6 @@ fn smoke(ctx: &CanvasRenderingContext2d, x: f64, y: f64, angle: f64, m: Mount, t
         ctx.fill();
     }
     ctx.set_global_alpha(alpha);
-}
-
-/// The side of the jetpack's cell as it is drawn, in px: from wing tip to wing tip.
-const PACK: f64 = 64.0;
-/// How far over the feet of a hero its nozzles are.
-const PACK_Y: f64 = 9.0;
-
-/// A jetpack on the back of a hero whose feet are at (x, y): a square machine whose
-/// wings reach out past its shoulders, a flame under each nozzle, sputtering as the
-/// tank runs dry (`wings` ticks left).
-fn jetpack(ctx: &CanvasRenderingContext2d, x: f64, y: f64, pose: &Pose, wings: u16, time: f64) {
-    let dry = wings < 3 * TICK_HZ as u16 && (time / 90.0) as i64 % 3 == 0;
-    ctx.save();
-    // seen from the side its back is away from where it looks
-    let _ = ctx.translate(x + if !pose.side { 0.0 } else if pose.flip { -14.0 } else { 14.0 }, y - PACK_Y);
-    if pose.side && pose.flip {
-        let _ = ctx.scale(-1.0, 1.0);
-    }
-    let nozzles: &[f64] = if pose.side { &[-4.6] } else { &[-8.4, 8.4] };
-    if !dry {
-        for (n, &nx) in nozzles.iter().enumerate() {
-            let f = 12.0 + (time / 40.0 + n as f64 * 1.3).sin().abs() * 6.0;
-            let drop = |w: f64, len: f64| {
-                ctx.begin_path();
-                ctx.move_to(nx - w, -3.0);
-                ctx.bezier_curve_to(nx - w * 1.5, len * 0.5, nx - w * 0.4, len * 0.7, nx, len);
-                ctx.bezier_curve_to(nx + w * 0.4, len * 0.7, nx + w * 1.5, len * 0.5, nx + w, -3.0);
-                ctx.close_path();
-            };
-            drop(3.9, f);
-            inked(ctx, "#ff8a1f", 1.4);
-            drop(2.1, f * 0.62);
-            ctx.set_fill_style_str("#fff3a0");
-            ctx.fill();
-        }
-    }
-    if sprites::loaded(Sheet::Jetpack) {
-        sprites::draw(ctx, Sheet::Jetpack, pose.side as usize, false, (-PACK / 2.0, 1.0 - PACK, PACK, PACK));
-    } else {
-        let (left, right) = if pose.side { (-12.0, 4.0) } else { (-16.0, 16.0) };
-        poly(ctx, &[(right - 2.0, -26.0), (right + 17.0, -36.0), (right + 14.0, -24.0), (right - 2.0, -14.0)]);
-        inked(ctx, "#e8413a", 1.4);
-        if !pose.side {
-            poly(ctx, &[(left + 2.0, -26.0), (left - 17.0, -36.0), (left - 14.0, -24.0), (left + 2.0, -14.0)]);
-            inked(ctx, "#e8413a", 1.4);
-        }
-        rrect(ctx, left, -34.0, right - left, 32.0, 4.0);
-        inked(ctx, "#eef3fa", 1.8);
-        rrect(ctx, (left + right) / 2.0 - 5.0, -24.0, 10.0, 10.0, 2.0);
-        inked(ctx, "#35d6f2", 1.4);
-    }
-    ctx.restore();
 }
 
 pub(super) fn draw_death(ctx: &CanvasRenderingContext2d, fx: &Fx, d: &Death, now: f64) {

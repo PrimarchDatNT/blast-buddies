@@ -224,8 +224,6 @@ pub enum Item {
     Blink,
     /// A trap: for a while its taker walks slowly, or the wrong way.
     Skull,
-    /// Brings a jetpack to ride (`MountKind::Jetpack`).
-    Jetpack,
     /// Brings a plane to ride (`MountKind::Plane`).
     Plane,
     /// Digs its taker down to the layer under the ground, on its own key
@@ -709,7 +707,7 @@ impl Player {
                 (self.slow, self.dizzy) = if luck % 2 == 0 { (CURSE_TICKS, 0) } else { (0, CURSE_TICKS) };
                 false
             }
-            Item::Jetpack | Item::Plane => {
+            Item::Plane => {
                 if let Some(kind) = item.mount() {
                     self.ride(kind);
                 }
@@ -1255,9 +1253,9 @@ fn release_bomb_passes(st: &mut State) {
 }
 
 /// What a power-up is, out of 100, in a battle.
-pub const BATTLE_ODDS: [(Item, u32); 14] = [
-    (Item::BombUp, 20),
-    (Item::RangeUp, 17),
+pub const BATTLE_ODDS: [(Item, u32); 13] = [
+    (Item::BombUp, 21),
+    (Item::RangeUp, 19),
     (Item::SpeedUp, 12),
     (Item::Needle, 7),
     (Item::Kick, 7),
@@ -1267,15 +1265,14 @@ pub const BATTLE_ODDS: [(Item, u32); 14] = [
     (Item::Remote, 5),
     (Item::Blink, 3),
     (Item::Skull, 5),
-    (Item::Jetpack, 3),
     (Item::Plane, 2),
     (Item::Burrow, 3),
 ];
 /// Against a boss: firepower and shields, no traps, fewer tricks to play on
 /// one another.
-pub const BOSS_ODDS: [(Item, u32); 14] = [
-    (Item::BombUp, 22),
-    (Item::RangeUp, 17),
+pub const BOSS_ODDS: [(Item, u32); 13] = [
+    (Item::BombUp, 23),
+    (Item::RangeUp, 19),
     (Item::SpeedUp, 13),
     (Item::Needle, 8),
     (Item::Kick, 4),
@@ -1285,7 +1282,6 @@ pub const BOSS_ODDS: [(Item, u32); 14] = [
     (Item::Remote, 4),
     (Item::Blink, 3),
     (Item::Skull, 0),
-    (Item::Jetpack, 3),
     (Item::Plane, 2),
     (Item::Burrow, 3),
 ];

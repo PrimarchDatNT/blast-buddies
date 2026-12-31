@@ -260,7 +260,7 @@ impl App {
     }
 
     /// Offline, lays the `n`-th power-up (in the order of `bb_sim::Item`) under
-    /// our hero, to try it out: `blastBuddies.app.give(13)` in the console.
+    /// our hero, to try it out: `blastBuddies.app.give(12)` in the console.
     /// Returns whether it did.
     pub fn give(&mut self, n: usize) -> bool {
         let Mode::Offline(o) = &mut self.mode else { return false };

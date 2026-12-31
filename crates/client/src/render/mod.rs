@@ -555,9 +555,7 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
                 planes::draw_ridden(ctx, plane_of(p), (x + 4.0, y + 2.0), heading(p.facing), RIDE_PLANE * 0.9, true, v.time);
                 continue;
             }
-            // smaller under one up in the air
-            let k = if p.flying() { 0.75 } else { 1.0 };
-            shadow(ctx, x, y, 12.0 * k, 5.5 * k);
+            shadow(ctx, x, y, 12.0, 5.5);
         }
     }
     for m in &st.monsters {

@@ -259,7 +259,7 @@ impl Ears {
                 };
                 let far = |i: &usize| (st.players[*i].x - center(x)).abs() + (st.players[*i].y - center(y)).abs();
                 if let Some(i) = (0..st.players.len()).filter(near).min_by_key(far) {
-                    let rare = matches!(item, Item::RangeMax | Item::Kick | Item::Shield | Item::Glove | Item::Remote | Item::Blink | Item::Jetpack | Item::Plane | Item::Burrow);
+                    let rare = matches!(item, Item::RangeMax | Item::Kick | Item::Shield | Item::Glove | Item::Remote | Item::Blink | Item::Plane | Item::Burrow);
                     let gain = if i == me { 1.0 } else { OTHERS * 0.7 };
                     let sound = if item == Item::Skull { Sound::Curse } else if rare { Sound::Power } else { Sound::Item };
                     self.say(st, sound, c as u32, gain, pan);
@@ -444,11 +444,6 @@ mod tests {
 
     use super::*;
 
-    /// A jetpack with `fuel` ticks left.
-    fn jet(fuel: u16) -> Option<Mount> {
-        Some(Mount { kind: MountKind::Jetpack, fuel, hits: 1 })
-    }
-
     fn game(mode: Mode, players: u8, seed: u64) -> State {
         let specs: Vec<PlayerSpec> = (0..players).map(|i| PlayerSpec { team: if mode == Mode::Boss { 0 } else { i }, hero: i, skin: 0 }).collect();
         new_game(maps::first(mode), seed, &specs)
@@ -535,39 +530,6 @@ mod tests {
         assert_eq!(heard(&a, &f), [Sound::Shield], "hit and down between two listens");
         let (mut a, mut b) = (st.clone(), st.clone());
         a.players[0].mount = plane(1, 2);
-        b.tick += 1;
-        assert_eq!(heard(&a, &b), [Sound::Land], "the tank ran dry");
-    }
-
-    /// A jetpack is heard when picked up (as the rare items), when a hit
-    /// takes it (as a shield), and when its tank runs dry (coming down).
-    #[test]
-    fn a_jetpack_is_heard() {
-        let st = started(Mode::Battle, 2);
-        let heard = |from: &State, to: &State| {
-            let mut ears = Ears::default();
-            ears.listen(from, 0, 0);
-            ears.listen(to, 0, 0);
-            ears.out.iter().map(|p| p.sound).collect::<Vec<_>>()
-        };
-        let c = idx(tile_of(st.players[0].x), tile_of(st.players[0].y));
-        let (mut a, mut b) = (st.clone(), st.clone());
-        a.items[c] = Some(Item::Jetpack);
-        b.tick += 1;
-        b.players[0].mount = Some(Mount::new(MountKind::Jetpack));
-        assert!(heard(&a, &b).contains(&Sound::Power), "picked up");
-        let (mut a, mut b) = (st.clone(), st.clone());
-        a.players[0].mount = jet(300);
-        b.tick += 1;
-        b.players[0].mount = jet(1);
-        b.players[0].invuln = bb_sim::INVULN_TICKS;
-        assert_eq!(heard(&a, &b), [Sound::Shield], "taken by a hit");
-        let mut c2 = b.clone();
-        c2.tick += 1;
-        c2.players[0].mount = None;
-        assert!(!heard(&b, &c2).contains(&Sound::Land), "no second sound as it comes down after the hit");
-        let (mut a, mut b) = (st.clone(), st.clone());
-        a.players[0].mount = jet(1);
         b.tick += 1;
         assert_eq!(heard(&a, &b), [Sound::Land], "the tank ran dry");
     }

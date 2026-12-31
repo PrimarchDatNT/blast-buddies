@@ -303,22 +303,6 @@ def skull():
     return i.done()
 
 
-def jetpack():
-    """The jetpack: two silver tanks with red caps on a strap, a flame under each."""
-    i = Icon()
-    for cx in (210, 430):
-        flame = curve([(cx - 62, 456), (cx - 30, 560), (cx, 628), (cx + 30, 560), (cx + 62, 456)])
-        core = curve([(cx - 30, 462), (cx - 12, 540), (cx, 584), (cx + 12, 540), (cx + 30, 462)])
-        i.part(flame, ORANGE, 0, edge=14, round_=.25, inside=[(core, H("#fff3a0"))])
-    i.part([(240, 250), (400, 250), (400, 346), (240, 346)], NAVY, 12, round_=.2)
-    for cx in (210, 430):
-        i.part([(cx - 52, 410), (cx + 52, 410), (cx + 66, 476), (cx - 66, 476)], NAVY, 10, edge=14)
-        i.part(rope([(cx, 170), (cx, 420)], 164), SILVER, 0, round_=.22, glints=[(cx - 42, 240, 15, 52, 0)])
-        i.part(rope([(cx, 128), (cx, 168)], 164), RED, 0, edge=14, round_=.3, glints=[(cx - 36, 118, 18, 10, 0)])
-    return i.done()
-
-
-
 def plane():
     """The plane: seen from above, nose to the upper right, swept teal wings and tail
     on a cream body, a blue cockpit and a red nose with a propeller."""
@@ -355,7 +339,7 @@ def burrow():
 
 
 # in the order of bb_sim::Item
-ICONS = (bomb, flask, runner, needle, burst, boot, shield, glove, remote, blink, skull, jetpack, plane, burrow)
+ICONS = (bomb, flask, runner, needle, burst, boot, shield, glove, remote, blink, skull, plane, burrow)
 
 
 def main() -> None:

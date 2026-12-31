@@ -1,5 +1,7 @@
 # Jetpack: bay xuyên trong map — thiết kế
 
+> Đã bỏ khỏi game ngày 31/12/2026: thừa, vì đã có máy bay. Luật bay ở đây vẫn là luật của máy bay.
+
 ## Ý định
 
 Một item hiếm cho pha thoát hiểm và đánh úp kiểu mới: nhặt được thì bay xuyên tường, thùng, bom trong một lúc, vẫn đặt bom được. Bay không làm người chơi miễn nhiễm: trúng lửa hay chạm quái thì mất jetpack, như khiên (chủ repo chốt: "chỉ mất cánh như khiên").
