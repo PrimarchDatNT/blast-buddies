@@ -66,7 +66,9 @@ impl Fx {
     }
 }
 
-/// The way `p` goes, which on its slide round a corner is not where its keys point.
+/// The way `p` faces. Sliding round a corner it keeps on the way it was going until it is in
+/// the new lane; when it went too far and is drawn back, or slides from standing, it goes
+/// straight round to where its keys point, or its head would whip round for a few frames.
 fn way(p: &Player, b: &Body, tick: u32) -> Dir {
     let ticks = tick.wrapping_sub(b.tick);
     if ticks == 0 {
@@ -80,12 +82,13 @@ fn way(p: &Player, b: &Body, tick: u32) -> Dir {
     if ticks > 4 || along != 0 || across == 0 || across.abs() > p.pace() * ticks as i32 {
         return p.facing;
     }
-    match (fx != 0, across > 0) {
+    let slide = match (fx != 0, across > 0) {
         (true, true) => Dir::Down,
         (true, false) => Dir::Up,
         (false, true) => Dir::Right,
         (false, false) => Dir::Left,
-    }
+    };
+    if slide == b.dir { slide } else { p.facing }
 }
 
 /// What moves the Mun of player `i` now.
@@ -272,23 +275,57 @@ mod tests {
         assert!(flat < 0.5 * up, "it comes up from the ground: {flat:.2} to {up:.2}");
     }
 
-    /// On its slide round a corner it faces where it goes; the server's corrections do
-    /// not turn it.
+    /// Turning off a little past the middle of a cell, a hero is first drawn back into the
+    /// lane. The head does not follow that: it goes straight round to the new way.
+    #[test]
+    fn its_head_does_not_whip_round_when_it_turns_off_late() {
+        for from in Dir::ALL {
+            for to in Dir::ALL.into_iter().filter(|t| (t.delta().0 == 0) != (from.delta().0 == 0)) {
+                for past in [-400, -250, -100, 0, 100, 250, 400] {
+                    let mut r = Round::new();
+                    r.st.tiles.fill(bb_sim::Tile::Floor);
+                    let (dx, dy) = from.delta();
+                    let p = &mut r.st.players[0];
+                    (p.x, p.y, p.facing) = (bb_sim::center(11) + dx * past, bb_sim::center(7) + dy * past, from);
+                    r.play(60, Input::default());
+                    let settled = {
+                        let mut m = Mun::new(1.0, to);
+                        m.step(0.5, &Drive { v: (0.0, 0.0), dir: to, going: true, blocked: false, fast: 0.0, look: None, mood: Mood::None });
+                        m.heading()
+                    };
+                    let left = |r: &Round| (r.fx.mun(0).unwrap().heading() - settled).sin().atan2((r.fx.mun(0).unwrap().heading() - settled).cos()).abs();
+                    let mut least = left(&r);
+                    for frame in 0..40 {
+                        r.play(1, Input { dir: Some(to), ..Input::default() });
+                        let now = left(&r);
+                        assert!(now < least + 0.25, "{from:?} then {to:?}, {past} past the middle: turned away in frame {frame}, {now:.2} after {least:.2}");
+                        least = least.min(now);
+                    }
+                    assert!(least < 0.1, "{from:?} then {to:?}: it never got round, {least:.2}");
+                }
+            }
+        }
+    }
+
+    /// On its slide round a corner it goes on the way it went, but does not turn back for
+    /// it; the server's corrections do not turn it.
     #[test]
     fn it_faces_where_it_goes() {
         let r = Round::new();
         let mut p = r.st.players[0].clone();
         p.facing = Dir::Right;
         p.moving = true;
-        let b = Body { mun: Mun::new(1.0, Dir::Right), at: (p.x, p.y), tick: 10, dir: Dir::Right };
-        let mut turned = |dx: i32, dy: i32, tick: u32| {
-            (p.x, p.y) = (b.at.0 + dx, b.at.1 + dy);
-            way(&p, &b, tick)
+        let at = (p.x, p.y);
+        let mut turned = |was: Dir, dx: i32, dy: i32, tick: u32| {
+            (p.x, p.y) = (at.0 + dx, at.1 + dy);
+            way(&p, &Body { mun: Mun::new(1.0, was), at, tick: 10, dir: was }, tick)
         };
-        assert_eq!(turned(56, 0, 11), Dir::Right);
-        assert_eq!(turned(0, 40, 11), Dir::Down, "sliding down into the lane");
-        assert_eq!(turned(0, -40, 11), Dir::Up);
-        assert_eq!(turned(0, 900, 11), Dir::Right, "a correction");
-        assert_eq!(turned(0, 0, 10), Dir::Right, "no new tick");
+        assert_eq!(turned(Dir::Right, 56, 0, 11), Dir::Right);
+        assert_eq!(turned(Dir::Down, 0, 40, 11), Dir::Down, "still on its way down into the lane");
+        assert_eq!(turned(Dir::Up, 0, -40, 11), Dir::Up);
+        assert_eq!(turned(Dir::Down, 0, -40, 11), Dir::Right, "drawn back up into the lane");
+        assert_eq!(turned(Dir::Right, 0, 40, 11), Dir::Right, "it has turned already");
+        assert_eq!(turned(Dir::Down, 0, 900, 11), Dir::Right, "a correction");
+        assert_eq!(turned(Dir::Down, 0, 0, 10), Dir::Down, "no new tick");
     }
 }
