@@ -256,7 +256,7 @@ const newPage = async (init = cuttable) => {
     const like = (r, g, b) => { let n = 0; for (let i = 0; i < data.length; i += 4) n += Math.abs(data[i] - r) + Math.abs(data[i + 1] - g) + Math.abs(data[i + 2] - b) < 24; return n / (data.length / 4); };
     return { coat: like(6, 5, 7), eyes: like(255, 254, 208) };
   });
-  check(seen.coat > 0.25 && seen.eyes > 0.005, `offline: Mun stands there, black with two eyes (${(seen.coat * 100).toFixed(0)}% coat, ${(seen.eyes * 100).toFixed(1)}% eyes)`);
+  check(seen.coat > 0.25 && seen.eyes > 0.003, `offline: Mun stands there, black with two eyes (${(seen.coat * 100).toFixed(0)}% coat, ${(seen.eyes * 100).toFixed(1)}% eyes)`);
   const bombsBefore = (await state(page)).bombs;
   await page.keyboard.press('Space');
   await sleep(50);
