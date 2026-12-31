@@ -131,13 +131,21 @@ impl Loft {
     /// A round limb through points as thick as they say, `tall` times as high as wide,
     /// closed with round ends.
     pub fn limb(path: &[(V3, f64)], tall: f64) -> Loft {
+        // sideways: level, or towards the viewer for a limb that stands upright
+        Loft::bone(path, tall, |d| {
+            let level = cross([0.0, 0.0, 1.0], d);
+            if len(level) < 0.15 { unit(cross(TO_EYE, d)) } else { unit(level) }
+        })
+    }
+
+    /// The same with turn 0 where `side` says for a direction: what is on it stays there
+    /// however it is held.
+    pub fn bone(path: &[(V3, f64)], tall: f64, side: impl Fn(V3) -> V3) -> Loft {
         let last = path.len() - 1;
         let along = |i: usize| unit(sub(path[(i + 1).min(last)].0, path[i.saturating_sub(1)].0));
         let mut rings = Vec::with_capacity(path.len() + 4);
         let ring = |at: V3, d: V3, r: f64| {
-            // sideways: level, or towards the viewer for a limb that stands upright
-            let level = cross([0.0, 0.0, 1.0], d);
-            let side = if len(level) < 0.15 { unit(cross(TO_EYE, d)) } else { unit(level) };
+            let side = side(d);
             Ring { at, a: mul(side, r), b: mul(cross(d, side), r * tall) }
         };
         let (d0, d1) = (along(0), along(last));
