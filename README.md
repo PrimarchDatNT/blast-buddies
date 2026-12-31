@@ -170,7 +170,7 @@ Mọi thứ được vẽ bằng path trên Canvas 2D từ Rust, theo kiểu min
 - Boss là thân thể chuyển động (`bosses/`, `render/beasts.rs`), hiện mới có Sa Ngư Ngoại Tinh (`bosses/sandfin.rs`): không có ảnh nào, dựng và tô ngay trong game, mượt cùng một cách với Mun. Khung chung cho các boss sau gồm bốn phần:
   - `rig.rs`: lò xo, đuôi dây, khớp tay chân hai đốt, bàn chân đứng yên trên sàn rồi mới bước (Mun cũng dùng lò xo ở đây);
   - `solid.rs`: vẽ khối 3D thành hình hoạt hình: mỗi bộ phận là một ống vòng tròn nối nhau, tô hai ba mảng màu phẳng theo hướng sáng, viền mực, đường sáng và mắt nằm trên bề mặt nên quay hướng nào cũng đúng;
-  - `bosses/mod.rs`: đọc chiêu của luật chơi (`Act`) thành nhịp (`beat`: đang làm gì, tới đâu, còn bao lâu), nên lưỡi liềm chạm đất đúng tick ô bắt đầu cháy;
+  - `bosses/mod.rs`: đọc chiêu của luật chơi (`Act`) thành nhịp (`beat`: đang làm gì, tới đâu, còn bao lâu), nên móng vuốt chạm đất đúng tick ô bắt đầu cháy;
   - `render/beasts.rs`: giữ thân của boss giữa các khung hình, vẽ vệt cát sau vây (chung code với sóng nước khi độn thổ, `wake.rs`, chỉ đổi màu), cát bắn lên khi lặn và trồi, bão cát, mặt boss trên thanh máu.
 
   Thêm một boss: viết một file như `sandfin.rs` (hình khối, màu, các thế đứng), thêm một dòng vào `bosses::body` và để `sheet: None` trong `monsters.rs`. Test trong `bosses/mod.rs` cho nó làm mọi chiêu theo thứ tự lộn xộn và báo lỗi nếu có bộ phận nào giật.
