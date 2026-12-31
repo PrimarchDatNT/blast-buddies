@@ -1220,6 +1220,12 @@ impl Mun {
         -(self.skull.at().1 - self.skull.ry)
     }
 
+    /// Which way its head points, as an angle on the ground.
+    #[cfg(test)]
+    pub fn heading(&self) -> f64 {
+        self.head.x
+    }
+
     pub fn mood(&self) -> Mood {
         self.mood
     }
