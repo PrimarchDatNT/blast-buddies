@@ -34,6 +34,7 @@ use crate::modes;
 use crate::monsters;
 use crate::gifts;
 use crate::plane_art::PLANES;
+use crate::mun;
 use crate::planes;
 use crate::sprites::{self, Sheet};
 use crate::style::*;
@@ -50,6 +51,7 @@ mod hud;
 mod sheets;
 mod layers;
 mod burrow;
+mod muns;
 
 pub(crate) use fx::*;
 pub(crate) use themes::*;
@@ -574,7 +576,9 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
         if on(p) {
             let (gx, gy) = player_grid(v, i);
             let (x, y) = feet(gx, gy);
-            oval(ctx, x, y, 15.0, 7.0, 0.0);
+            // wider under Mun, who would sit on it
+            let (rx, ry) = if fx.mun(i).is_some() { (21.0, 9.0) } else { (15.0, 7.0) };
+            oval(ctx, x, y, rx, ry, 0.0);
             ctx.set_stroke_style_str(player_color(st, i, teams));
             ctx.set_line_width(3.2);
             ctx.stroke();
@@ -686,7 +690,7 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
                     antenna(ctx, x, by - r - 1.0, r, v.time);
                 }
             }
-            Obj::Death(k) => draw_death(ctx, &fx.deaths[k], v.time),
+            Obj::Death(k) => draw_death(ctx, fx, &fx.deaths[k], v.time),
             Obj::Player(i) => match fx.dive(i, false, v.time) {
                 Some(k) => draw_sinking(ctx, v, fx, i, 1.0 - k),
                 None => draw_player(ctx, v, fx, i),
@@ -722,8 +726,13 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
 
 /// The jumps made and the items picked up on `level`.
 fn draw_sparks(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, level: Level) {
-    for b in fx.blinks.iter().filter(|b| b.3 == level) {
-        draw_blink(ctx, b.0, b.1, (v.time - b.2) / BLINK_MS);
+    for j in fx.blinks.iter().filter(|j| j.layer == level) {
+        let t = (v.time - j.start) / BLINK_MS;
+        if fx.mun(j.player).is_some() {
+            mun::draw_melt(ctx, feet(j.from.0, j.from.1), feet(j.to.0, j.to.1), T, t);
+        } else {
+            draw_blink(ctx, j.from, j.to, t);
+        }
     }
     for s in fx.sparkles.iter().filter(|s| s.3 == level) {
         let t = (v.time - s.2) / SPARKLE_MS;

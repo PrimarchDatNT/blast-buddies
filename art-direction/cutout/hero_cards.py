@@ -9,6 +9,9 @@
 art-direction/build/klein/cards. `own` sets the hero's own picture
 (art-direction/heroes) before rays of its colour: a card for a hero that has no
 render yet.
+
+Mun (17) has no picture to start from: its card was drawn by its own code (as in
+mun.rs) over a scene from klein, and is not made here.
 """
 
 import re

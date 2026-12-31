@@ -29,7 +29,8 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME });
 const page = await (await browser.newContext({ viewport: { width: 1400, height: 1000 } })).newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
-await page.goto(url);
+// the menu does not wait for the pictures, and without them things are drawn as vectors
+await page.goto(url, { waitUntil: 'networkidle' });
 await page.waitForFunction(() => window.blastBuddies, null, { timeout: 30000 });
 
 // every picture's name, its PNG and an FNV-1a hash of its RGBA pixels

@@ -1,6 +1,7 @@
 //! The effects the page keeps between frames: deaths, broken crates, sparkles.
 
 use super::*;
+use super::muns::Body;
 
 // ---------------------------------------------------------------- effects
 
@@ -17,8 +18,14 @@ pub(super) struct Death {
     pub(super) layer: Level,
 }
 
-/// A jump: from where, to where, when, and on which layer.
-pub(super) type Jump = ((f64, f64), (f64, f64), f64, Level);
+/// A jump through space: who made it, from where to where, when, and on which layer.
+pub(super) struct Jump {
+    pub(super) player: usize,
+    pub(super) from: (f64, f64),
+    pub(super) to: (f64, f64),
+    pub(super) start: f64,
+    pub(super) layer: Level,
+}
 
 /// A hero going into the ground (or, not `down`, coming out of it), and when.
 pub(super) struct Dive {
@@ -45,7 +52,7 @@ pub struct Fx {
     pub(super) thrown: Vec<f64>,
     /// Where each player stood and how many jumps it had, last frame.
     pub(super) stood: Vec<(f64, f64, u8)>,
-    /// Jumps lately made: from where, to where, when, and on which layer.
+    /// Jumps lately made.
     pub(super) blinks: Vec<Jump>,
     /// Bombs last frame: id, rolling, in the air.
     pub(super) moves: Vec<(u32, bool, bool)>,
@@ -57,6 +64,9 @@ pub struct Fx {
     /// came out.
     pub(super) dug: Vec<bool>,
     pub(super) dives: Vec<Dive>,
+    /// The bodies of those who play Mun (`muns`), and when they last moved.
+    pub(super) bodies: Vec<Option<Body>>,
+    pub(super) animated: f64,
 }
 
 impl Fx {
@@ -76,6 +86,7 @@ impl Fx {
             self.drops.clear();
             self.blinks.clear();
             self.dives.clear();
+            self.bodies.clear();
             self.placed = vec![f64::MIN; st.players.len()];
             self.kicked = vec![f64::MIN; st.players.len()];
             self.thrown = vec![f64::MIN; st.players.len()];
@@ -89,10 +100,10 @@ impl Fx {
                     self.sparkles.push((gx, gy, now, Level::of(c)));
                 }
             }
-            for (p, &(gx, gy, had)) in st.players.iter().zip(&self.stood) {
+            for (player, (p, &(gx, gy, had))) in st.players.iter().zip(&self.stood).enumerate() {
                 let to = (units_to_tiles(p.x), units_to_tiles(p.y));
                 if p.alive && p.blinks < had && (to.0 - gx).abs() + (to.1 - gy).abs() > 1.0 {
-                    self.blinks.push(((gx, gy), to, now, p.layer));
+                    self.blinks.push(Jump { player, from: (gx, gy), to, start: now, layer: p.layer });
                 }
             }
             for (i, p) in st.players.iter().enumerate() {
@@ -148,7 +159,7 @@ impl Fx {
 
     /// Drops the effects that have run their time.
     fn expire(&mut self, now: f64) {
-        self.blinks.retain(|b| now - b.2 < BLINK_MS);
+        self.blinks.retain(|j| now - j.start < BLINK_MS);
         self.breaks.retain(|b| now - b.1 < BREAK_MS);
         self.deaths.retain(|d| now - d.start < DEATH_MS);
         self.sparkles.retain(|s| now - s.2 < SPARKLE_MS);

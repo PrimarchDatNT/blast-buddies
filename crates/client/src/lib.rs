@@ -14,6 +14,7 @@ mod item_art;
 mod heroes;
 mod modes;
 mod monsters;
+mod mun;
 mod gifts;
 mod plane_art;
 mod planes;
@@ -431,6 +432,7 @@ impl App {
         };
         self.fx.update(st, self.now);
         let view = render::View { st, me, names, offsets: &self.offsets, time: self.now, ping, hint };
+        self.fx.animate(&view);
         render::draw(&self.ctx, self.layers.as_mut(), &view, &self.fx, zoom);
     }
 
