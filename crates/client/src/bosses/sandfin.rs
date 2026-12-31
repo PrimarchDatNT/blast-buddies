@@ -1,6 +1,6 @@
 //! The boss of the desert: a beast from another world that swims under the sand. A mask of
 //! pale bone, plates of dark indigo with light in the joints, a tall green fin, two arms
-//! that end in blades, on which it walks, two tusks like sickles at its cheeks, and a shark's tail it drags behind it.
+//! with four claws each, on which it walks, two tusks like sickles at its cheeks, and a shark's tail it drags behind it.
 //!
 //! Its own axes: forward, sideways (to its left, seen from above with y down), up.
 
@@ -47,7 +47,7 @@ const SWISH: usize = 6;
 /// The cheek fins spread.
 const FLARE: usize = 7;
 const GLOW: usize = 8;
-/// 0 walking on its blades, 1 holding them as the next six say: the wrists and the tips,
+/// 0 walking on its claws, 1 holding them as the next six say: the wrists and the tips,
 /// forward, out and up.
 const REACH: usize = 9;
 const WRIST: usize = 10;
@@ -56,9 +56,9 @@ const TIP: usize = 13;
 const FIN_UP: usize = 16;
 
 const STAND: Hold = [0.0, 0.0, 0.05, 0.32, 0.72, 0.52, 1.0, 0.0, 0.55, 0.0, 0.62, 0.92, 0.66, 1.0, 0.78, 0.0, 1.0];
-/// Low, blades drawn in, before it dives.
+/// Low, claws drawn in, before it dives.
 const COIL: Hold = but(STAND, [(RISE, -0.16), (PITCH, 0.16), (HEAD_Z, -0.02), (HEAD_UP, 0.05), (JAW, 0.15), (TAIL_UP, 1.15), (FLARE, 0.5), (GLOW, 0.9)]);
-/// Nose first into the sand, the blades together ahead of it.
+/// Nose first into the sand, the claws together ahead of it.
 const DIVE: Hold = but(STAND, [
     (RISE, 0.10), (PITCH, -1.05), (HEAD_UP, 0.15), (TAIL_UP, 0.2), (REACH, 1.0), (WRIST, 1.05), (WRIST + 1, 0.42), (WRIST + 2, 0.75),
     (TIP, 1.75), (TIP + 1, 0.16), (TIP + 2, 0.72), (GLOW, 0.9),
@@ -70,32 +70,32 @@ const SWIM: Hold = but(STAND, [
 ]);
 /// Down under it, about to come up.
 const LURK: Hold = but(SWIM, [(FIN_UP, 0.75), (PITCH, 0.55), (TAIL_UP, 0.2)]);
-/// Out of the sand with its mouth and its blades open.
+/// Out of the sand with its mouth and its claws open.
 const BURST: Hold = but(STAND, [
     (PITCH, 0.62), (HEAD_UP, 0.25), (JAW, 1.0), (TAIL_UP, 0.2), (FLARE, 1.0), (GLOW, 1.0), (REACH, 1.0), (WRIST, 0.62), (WRIST + 1, 1.02), (WRIST + 2, 1.30),
     (TIP, 0.95), (TIP + 1, 1.10), (TIP + 2, 2.05),
 ]);
-/// Whirling: blades and tail flung out level.
+/// Whirling: claws and tail flung out level.
 const WHIRL: Hold = but(STAND, [
     (RISE, 0.10), (HEAD_Z, -0.08), (JAW, 0.35), (TAIL_UP, 0.30), (SWISH, 0.0), (FLARE, 1.0), (GLOW, 1.0), (REACH, 1.0), (WRIST, 0.35), (WRIST + 1, 1.12),
     (WRIST + 2, 0.86), (TIP, 0.45), (TIP + 1, 1.92), (TIP + 2, 0.98),
 ]);
-/// Reared up, both blades high.
+/// Reared up, both claws high.
 const REAR: Hold = but(STAND, [
     (RISE, 0.20), (PITCH, 0.62), (HEAD_UP, -0.18), (JAW, 0.55), (TAIL_UP, 0.35), (FLARE, 0.8), (GLOW, 1.0), (REACH, 1.0), (WRIST, 0.55), (WRIST + 1, 0.80),
     (WRIST + 2, 1.55), (TIP, 0.95), (TIP + 1, 0.70), (TIP + 2, 2.35),
 ]);
-/// The blades driven into the floor.
+/// The claws driven into the floor.
 const SLAM: Hold = but(STAND, [
-    (RISE, -0.14), (PITCH, -0.22), (HEAD_Z, 0.06), (HEAD_UP, 0.30), (JAW, 0.8), (TAIL_UP, 1.2), (FLARE, 1.0), (GLOW, 1.0), (REACH, 1.0), (WRIST, 0.95),
-    (WRIST + 1, 0.55), (WRIST + 2, 0.72), (TIP, 1.42), (TIP + 1, 0.42), (TIP + 2, 0.10),
+    (RISE, -0.14), (PITCH, -0.22), (HEAD_Z, 0.06), (HEAD_UP, 0.30), (JAW, 0.8), (TAIL_UP, 1.2), (FLARE, 1.0), (GLOW, 1.0), (REACH, 1.0), (WRIST, 0.72),
+    (WRIST + 1, 1.02), (WRIST + 2, 0.80), (TIP, 1.12), (TIP + 1, 1.26), (TIP + 2, 0.10),
 ]);
 /// Head up and all fins spread.
 const ROAR: Hold = but(STAND, [
     (RISE, 0.06), (PITCH, 0.30), (HEAD_Z, 0.10), (HEAD_UP, 0.30), (JAW, 1.0), (TAIL_UP, 1.1), (FLARE, 1.0), (GLOW, 1.0), (REACH, 1.0), (WRIST, 0.35),
     (WRIST + 1, 1.18), (WRIST + 2, 0.95), (TIP, 0.75), (TIP + 1, 1.72), (TIP + 2, 1.35),
 ]);
-/// Flat on the floor, blades anyhow.
+/// Flat on the floor, claws anyhow.
 const DAZED: Hold = but(STAND, [
     (RISE, -0.26), (PITCH, -0.02), (HEAD_Z, 0.0), (HEAD_UP, 0.16), (JAW, 0.62), (TAIL_UP, 0.10), (SWISH, 0.3), (GLOW, 0.15), (REACH, 1.0), (WRIST, 0.62),
     (WRIST + 1, 1.02), (WRIST + 2, 0.50), (TIP, 1.15), (TIP + 1, 1.35), (TIP + 2, 0.36),
@@ -113,7 +113,7 @@ const STOPS: f64 = 9.0;
 /// How quickly its head, its chest and its rump turn: the pace of their springs.
 const TURNS: [f64; 3] = [13.0, 9.5, 7.0];
 
-/// Where the tips of the blades belong on the floor, forward and out.
+/// Where the tips of the claws belong on the floor, forward and out.
 const HOME: (f64, f64) = (1.02, 1.04);
 const SIDES: [f64; 2] = [-1.0, 1.0];
 const WALK: Gait = Gait { slack: 0.20, most: 0.46, secs: 0.17, high: 0.26, ahead: 0.17 };
@@ -125,6 +125,8 @@ const TUSK_WAY: [V3; 4] = [[-0.32, 0.56, 0.30], [0.02, 0.92, -0.42], [0.88, 0.88
 /// Where on the cheek it is held, and how far along it.
 const TUSK_ROOT: V3 = [0.10, 0.34, -0.02];
 const TUSK_HELD: f64 = 0.27;
+/// How far the claws reach on from the hand.
+const CLAW: f64 = 0.50;
 const TAIL: usize = 8;
 const TAIL_LEN: f64 = 1.18;
 
@@ -173,7 +175,7 @@ pub struct Sandfin {
     bend: Spring,
     gaze: Spring,
     feet: [Foot; 2],
-    /// The wrists and the tips of the blades, on the board.
+    /// The wrists and the tips of the claws, on the board.
     wrists: [Point; 2],
     tips: [Point; 2],
     tail: [Point; TAIL],
@@ -283,13 +285,13 @@ impl Sandfin {
         add(base, [x, y, z1])
     }
 
-    /// Where the tip of blade `i` belongs on the floor.
+    /// Where the tips of the claws of hand `i` belongs on the floor.
     fn home(&self, i: usize) -> V3 {
         let (x, y) = round(self.chest.x + self.spin, HOME.0, HOME.1 * SIDES[i]);
         [self.at[0] + x, self.at[1] + y, 0.0]
     }
 
-    /// Where the wrist and the tip of the blade on side `i` want to be.
+    /// Where the wrist and the tips of the claws on side `i` want to be.
     fn reaches(&self, i: usize) -> (V3, V3) {
         let side = SIDES[i];
         let h = |k: usize| self.h(k);
@@ -337,7 +339,7 @@ impl Sandfin {
         }
         if what != self.what {
             match (self.what, what) {
-                // the blades have struck
+                // the claws have struck
                 (What::Stomp, What::Roam) => self.jelly.v += 4.0,
                 // down on the floor, and off
                 (What::Rise, What::Storm) => self.jelly.v += 3.2,
@@ -357,7 +359,7 @@ impl Sandfin {
                 l if l > OUT => (LURK, 14.0),
                 _ => (BURST, 24.0),
             },
-            // the blades come down on the tick the floor burns
+            // the claws come down on the tick the floor burns
             What::Stomp => if b.left > STRIKE { (REAR, 9.0) } else { (SLAM, 48.0) },
             What::Roar => if b.k < 0.22 { (COIL, 14.0) } else { (ROAR, 17.0) },
             What::Dig => if b.k < 0.36 { (COIL, 17.0) } else { (DIVE, 17.0) },
@@ -377,7 +379,7 @@ impl Sandfin {
         for (k, (s, &to)) in self.hold.iter_mut().zip(&hold).enumerate() {
             s.to = to;
             s.w += (quick - s.w) * (dt * 18.0).min(1.0);
-            // it lands on its blades, and the arms swing less than the rest
+            // it lands on its claws, and the arms swing less than the rest
             s.z = if k >= REACH { 0.86 } else { 0.72 };
             s.step(dt);
         }
@@ -407,7 +409,7 @@ impl Sandfin {
             s.step(dt);
         }
 
-        // one blade after the other
+        // one hand after the other
         let walk = Gait { secs: mix(WALK.secs, 0.14, self.rage.x), ..WALK };
         for i in 0..2 {
             let home = self.home(i);
@@ -600,7 +602,7 @@ impl Sandfin {
         }
     }
 
-    /// The arm on side `i`: a round shoulder, two thick bones and the blade.
+    /// The arm on side `i`: a round shoulder, two thick bones, the hand and four claws.
     fn arm(&self, out: &mut Vec<Part>, i: usize, body: &Axes) {
         let side = SIDES[i];
         let (wrist, tip) = (sub(self.wrists[i].p, self.at), sub(self.tips[i].p, self.at));
@@ -612,24 +614,30 @@ impl Sandfin {
         let fore = Loft::limb(&[(elbow, 0.16), (mix3(elbow, wrist, 0.35), 0.235), (mix3(elbow, wrist, 0.75), 0.24), (wrist, 0.18)], 1.0);
         out.push(Part::new(fore, PLATE).with(vec![Mark::Seam { row: 3.4, from: 0.0, to: 1.0 }]).lifted(0.04));
 
-        // the blade, bent like a sickle, its back up and out
-        let reach = sub(tip, wrist);
-        let far = len(reach).max(0.05);
-        let (bx, by) = round(self.chest.x + self.spin, 0.50, side * 0.72);
-        let along = unit(reach);
-        let up = [bx, by, 0.55];
+        // the hand, and four claws that spread from its knuckles and hook down to the tip
+        let along = unit(sub(tip, wrist));
+        let (bx, by) = round(self.chest.x + self.spin, 0.78, side * 0.50);
+        let up = [bx, by, 0.45];
         let back = unit(sub(up, mul(along, up[0] * along[0] + up[1] * along[1] + up[2] * along[2])));
         let flank = cross(along, back);
-        let curve = |t: f64| add(add(wrist, mul(reach, t)), mul(back, far * 0.30 * (4.0 * t * (1.0 - t)).powf(0.9)));
-        let rings: [Ring; 9] = std::array::from_fn(|k| {
-            let t = -0.10 + 1.10 * k as f64 / 8.0;
-            let u = t.max(0.0);
-            let m = if t < 0.0 { add(wrist, mul(along, t * far)) } else { curve(t) };
-            let d = unit(sub(curve((u + 0.06).min(1.0)), curve((u - 0.06).max(0.0))));
-            let wide = 0.215 * (1.0 - u).powf(0.62) * (0.76 + 0.9 * u * (1.0 - u)) + 0.010;
-            Ring { at: m, a: mul(unit(cross(flank, d)), wide), b: mul(flank, 0.135 * (1.0 - u).powf(0.7) + 0.012) }
-        });
-        out.push(Part::new(Loft::new(&rings).hollow(), FIN).lifted(0.05));
+        let palm = sub(tip, mul(along, CLAW));
+        out.push(Part::new(Loft::limb(&[(wrist, 0.17), (mix3(wrist, palm, 0.7), 0.15), (palm, 0.17)], 1.0), LIMB).lifted(0.02));
+        out.push(Part::new(Loft::ball(palm, 0.20), PLATE).with(vec![Mark::Seam { row: 2.6, from: 0.0, to: 1.0 }]).lifted(0.05));
+        for spread in [-1.20, -0.40, 0.40, 1.20_f64] {
+            let (n, c) = spread.sin_cos();
+            let way = add(mul(back, c), mul(flank, n));
+            let at = |far: f64, down: f64| add(palm, add(mul(way, far), mul(along, down)));
+            let (from, over, to) = (at(0.10, 0.02), at(0.50, 0.02), at(0.36, CLAW));
+            let curve = |t: f64| mix3(mix3(from, over, t), mix3(over, to, t), t);
+            let rings: [Ring; 6] = std::array::from_fn(|k| {
+                let t = k as f64 / 5.0;
+                let d = unit(sub(curve((t + 0.08).min(1.0)), curve((t - 0.08).max(0.0))));
+                let across = unit(cross(d, cross(way, along)));
+                let r = 0.092 * (1.0 - t).powf(0.75) + 0.006;
+                Ring { at: curve(t), a: mul(across, r), b: mul(cross(across, d), r) }
+            });
+            out.push(Part::new(Loft::new(&rings).hollow(), FIN).lifted(0.09));
+        }
     }
 
     /// The tail and the fin at its end.
@@ -656,7 +664,7 @@ impl Sandfin {
     }
 }
 
-/// How long the blades take to come down, in seconds.
+/// How long the claws take to come down, in seconds.
 const STRIKE: f64 = 0.16;
 /// How long before it is up it breaks through the sand, in seconds.
 const OUT: f64 = 0.16;
@@ -740,7 +748,7 @@ impl Body for Sandfin {
     fn points(&self) -> Vec<(&'static str, V3)> {
         let at = |p: V3| mul(sub(p, self.at), SIZE);
         let mut out = vec![("nose", at(self.on_head(0.9, 0.0, 0.0))), ("rump", at(self.place(-0.6, 0.0, 0.5))), ("fin", at(self.place(-0.54 * self.h(FIN_UP), self.bend.x, 0.98 + 1.22 * self.h(FIN_UP))))];
-        for (name, points) in [("wrist", &self.wrists[..]), ("blade", &self.tips), ("tail", &self.tail)] {
+        for (name, points) in [("wrist", &self.wrists[..]), ("claw", &self.tips), ("tail", &self.tail)] {
             out.extend(points.iter().map(|q| (name, at(q.p))));
         }
         out

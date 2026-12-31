@@ -249,15 +249,15 @@ mod tests {
         }
     }
 
-    /// The blades are high while the floor warns, and in it when it burns.
+    /// The claws are high while the floor warns, and in it when it burns.
     #[test]
     fn a_stomp_strikes_when_the_rules_do() {
         let mut s = Show::new(Boss::Sandfin);
         s.act(|_| Act::Roam, 30, Dir::Left, 0.0);
         s.act(|t| Act::Stomp(t + 12), STOMP_TICKS - 12, Dir::Left, 0.0);
-        assert!(s.highest("blade") > 1.2, "up: {:.2}", s.highest("blade"));
+        assert!(s.highest("claw") > 1.2, "up: {:.2}", s.highest("claw"));
         s.act(Act::Stomp, 12, Dir::Left, 0.0);
-        assert!(s.highest("blade") < 0.25, "down: {:.2}", s.highest("blade"));
+        assert!(s.highest("claw") < 0.25, "down: {:.2}", s.highest("claw"));
     }
 
     /// Diving it is gone when the rules have it under the sand, where only its fin
@@ -268,7 +268,7 @@ mod tests {
         s.act(Act::Dig, DIG_TICKS, Dir::Right, 0.0);
         assert!(s.deep > 1.0, "in: {:.2}", s.deep);
         s.act(|_| Act::Tunnel(1), 60, Dir::Right, 3.0);
-        for name in ["nose", "rump", "wrist", "blade", "tail"] {
+        for name in ["nose", "rump", "wrist", "claw", "tail"] {
             assert!(s.highest(name) < 0.0, "its {name} shows by {:.2}", s.highest(name));
         }
         assert!(s.highest("fin") > 0.6, "the fin: {:.2}", s.highest("fin"));

@@ -347,7 +347,7 @@ fn storm(ctx: &CanvasRenderingContext2d, (x, y): (f64, f64), k: f64, gale: f64, 
     ctx.fill();
 }
 
-/// The light its blades and its tail draw through the storm, the half behind it or in front.
+/// The light its claws and its tail draw through the storm, the half behind it or in front.
 fn sweeps(ctx: &CanvasRenderingContext2d, (x, y): (f64, f64), tips: Vec<V3>, k: f64, front: bool) {
     for (wide, color, back) in [(7.0, "34,190,84", 1.45), (3.6, "150,255,90", 1.10), (1.3, "240,255,205", 0.70)] {
         ctx.begin_path();
