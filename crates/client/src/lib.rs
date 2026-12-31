@@ -8,6 +8,7 @@
 
 mod ambient;
 mod bombs;
+mod bosses;
 mod bursts;
 mod hero_art;
 mod item_art;
@@ -19,6 +20,8 @@ mod gifts;
 mod plane_art;
 mod planes;
 mod render;
+mod rig;
+mod solid;
 mod sounds;
 mod sprites;
 mod style;
@@ -540,6 +543,7 @@ impl App {
             "raid": st.raid.map(|r| serde_json::json!({ "t": r.t, "plane": plane_art::PLANES[planes::flying(st)].name })),
             "airdrop": st.airdrop.as_ref().map(|a| serde_json::json!({ "t": a.t, "gifts": a.gifts.len() })),
             "monsters": st.monsters.len(),
+            "boss_at": st.monsters.iter().find(|m| m.big()).map(|m| (m.x, m.y, format!("{:?} {:?}", m.act, m.facing), m.hp)),
             "pending": pending,
             "ping": self.ping,
             "players": players,

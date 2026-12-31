@@ -108,7 +108,7 @@ pub(super) fn draw_fin(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: usi
         inked(ctx, "#5b84b4", 2.4);
     }
     ctx.restore();
-    wake::draw_foam(ctx, (x, y), side, pace, out, v.time);
+    wake::draw_foam(ctx, &wake::WATER, (x, y), side, pace, out, v.time);
 }
 
 #[cfg(test)]

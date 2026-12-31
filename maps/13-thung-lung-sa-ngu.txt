@@ -1,4 +1,4 @@
-name: Thung Lũng Bọ Cạp
+name: Thung Lũng Sa Ngư
 mode: boss
 theme: desert
 crates: 45

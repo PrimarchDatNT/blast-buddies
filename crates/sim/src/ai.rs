@@ -169,7 +169,7 @@ pub fn danger_map(st: &State, extra: Option<(Layer, i32, i32, u8)>) -> Vec<u16> 
 }
 
 /// Cells monsters stand on (`block`), and those plus the cells around
-/// them and in a sliding boss's way (`threat`).
+/// them (two deep round a storm) and in a sliding boss's way (`threat`).
 fn monster_zones(st: &State) -> (Vec<bool>, Vec<bool>) {
     let mut block = vec![false; LAYERS * CELLS];
     let mut threat = vec![false; LAYERS * CELLS];
@@ -187,7 +187,7 @@ fn monster_zones(st: &State) -> (Vec<bool>, Vec<bool>) {
         }
     }
     for m in st.monsters.iter().filter(|m| m.alive() && !m.airborne()) {
-        // a mole under the ground: keep off the mound
+        // a digger under the ground: keep off the spot over it
         if m.underground() {
             let (x, y) = (tile_of(m.x), tile_of(m.y));
             for (dx, dy) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -200,6 +200,13 @@ fn monster_zones(st: &State) -> (Vec<bool>, Vec<bool>) {
             block[idx(x, y)] = true;
             for (dx, dy) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
                 mark(x + dx, y + dy, &mut threat);
+            }
+        }
+        if matches!(m.act, Act::Storm(_)) {
+            for &(x, y) in &cells {
+                for (dx, dy) in [(2, 0), (-2, 0), (0, 2), (0, -2), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                    mark(x + dx, y + dy, &mut threat);
+                }
             }
         }
         if matches!(m.act, Act::Spin(_) | Act::Slide) {

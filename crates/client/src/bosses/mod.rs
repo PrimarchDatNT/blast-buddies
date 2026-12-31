@@ -1,0 +1,298 @@
+//! Bosses that are bodies in motion, as Mun is, and not pictures that take turns.
+//!
+//! What they share is here and in `rig` (springs, feet, ropes) and `solid` (how a body is
+//! drawn): the game's `Act` is read as a beat, how far through what it is, so that a body
+//! strikes on the very tick the rules do; each frame a body is told its `Drive` and moves
+//! towards how it holds itself in that beat, every number of it on a spring. A new boss
+//! is a file like `sandfin`: its shape, its colours and its holds, and a line in `body`.
+
+use bb_sim::monsters::{BOSS_DYING_TICKS, DAZED_TICKS, DIG_TICKS, LAND_TICKS, RISE_TICKS, ROAR_TICKS, STOMP_TICKS, STORM_TICKS};
+use bb_sim::{Act, Boss, Dir, Monster, TICK_HZ, TILE};
+use web_sys::CanvasRenderingContext2d;
+
+use crate::rig::V3;
+
+mod sandfin;
+
+type Ctx = CanvasRenderingContext2d;
+
+/// What a boss is doing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum What {
+    Roam,
+    /// On its way into the round.
+    Land,
+    Stomp,
+    Roar,
+    Dig,
+    Under,
+    Rise,
+    Storm,
+    Dazed,
+    Dying,
+    /// A move that only some other boss has.
+    Other,
+}
+
+/// What it is doing, how far (0..1) through it, and the seconds until it is over.
+#[derive(Clone, Copy, Debug)]
+pub struct Beat {
+    pub what: What,
+    pub k: f64,
+    pub left: f64,
+}
+
+pub fn beat(act: Act) -> Beat {
+    let of = |what: What, left: u16, all: u16| {
+        let (left, all) = (left as f64, all as f64);
+        Beat { what, k: (1.0 - left / all).clamp(0.0, 1.0), left: left / TICK_HZ as f64 }
+    };
+    match act {
+        Act::Roam => of(What::Roam, 0, 1),
+        Act::Land(t) => of(What::Land, t, LAND_TICKS),
+        Act::Stomp(t) => of(What::Stomp, t, STOMP_TICKS),
+        Act::Roar(t) => of(What::Roar, t, ROAR_TICKS),
+        Act::Dig(t) => of(What::Dig, t, DIG_TICKS),
+        Act::Tunnel(_) => of(What::Under, 1, 2),
+        Act::Rise { t, .. } => of(What::Rise, t, RISE_TICKS),
+        Act::Storm(t) => of(What::Storm, t, STORM_TICKS),
+        Act::Dazed(t) => of(What::Dazed, t, DAZED_TICKS),
+        Act::Dying(t) => of(What::Dying, t, BOSS_DYING_TICKS),
+        _ => of(What::Other, 1, 2),
+    }
+}
+
+/// What a boss is told each frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Drive {
+    /// Where it is on the board, in cells, and how fast it goes, in cells a second.
+    pub at: (f64, f64),
+    pub v: (f64, f64),
+    pub dir: Dir,
+    pub beat: Beat,
+    /// Down to a third of its health.
+    pub angry: bool,
+    /// Hit since the last frame.
+    pub hit: bool,
+    /// What it looks at, in cells from it.
+    pub look: Option<(f64, f64)>,
+}
+
+impl Drive {
+    /// Of a boss that stands where it is.
+    pub fn still(m: &Monster) -> Drive {
+        let cells = |u: i32| u as f64 / TILE as f64;
+        Drive { at: (cells(m.x), cells(m.y)), v: (0.0, 0.0), dir: m.facing, beat: beat(m.act), angry: m.angry(), hit: false, look: None }
+    }
+}
+
+pub trait Body {
+    /// Moves it on by `dt` seconds.
+    fn step(&mut self, dt: f64, d: &Drive);
+    /// Draws it round the spot on the floor it is over, which is the origin; a cell is one
+    /// long. `white` (0..1) while it flashes.
+    fn draw(&self, c: &Ctx, white: f64);
+    /// How much of a shadow it casts (0 when it is under the ground), and how large.
+    fn shadow(&self) -> (f64, f64);
+    /// How deep in the ground it is, in lengths of its body; under 0 over it.
+    fn deep(&self) -> f64;
+    /// The top of its head, in cells from the spot it is over.
+    fn head(&self) -> V3;
+    /// How far (0..1) it is up to whirling speed.
+    fn whirl(&self) -> f64 {
+        0.0
+    }
+    /// Where its sharp ends are, in cells from the spot it is over, as `solid::flat`
+    /// takes them.
+    fn tips(&self) -> Vec<V3> {
+        Vec::new()
+    }
+    /// The points it is drawn from, in cells from the spot it is over, with a name.
+    #[cfg(test)]
+    fn points(&self) -> Vec<(&'static str, V3)>;
+}
+
+/// The body of `boss`, standing as `d` says, if it has one: the others are pictures yet.
+pub fn body(boss: Boss, d: &Drive) -> Option<Box<dyn Body>> {
+    match boss {
+        Boss::Sandfin => Some(Box::new(sandfin::Sandfin::new(d))),
+        _ => None,
+    }
+}
+
+/// The body of `boss` as it is by now in what `m` does: for pictures.
+pub fn posed(boss: Boss, m: &Monster) -> Option<Box<dyn Body>> {
+    let d = Drive::still(m);
+    let mut b = body(boss, &d)?;
+    for _ in 0..90 {
+        b.step(1.0 / 60.0, &d);
+    }
+    Some(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rig::{dice, len, sub};
+    use bb_sim::Kind;
+
+    const FRAME: f64 = 1.0 / 60.0;
+    const WITH_BODIES: [Boss; 1] = [Boss::Sandfin];
+
+    /// A boss that does one thing after another, tick by tick, as the rules have it.
+    struct Show {
+        body: Box<dyn Body>,
+        d: Drive,
+        deep: f64,
+    }
+
+    /// An act `ticks` before its end, how long it takes, and how fast the boss goes.
+    type Move = (fn(u16) -> Act, u16, f64);
+
+    impl Show {
+        fn new(boss: Boss) -> Show {
+            let d = Drive { at: (6.0, 6.0), v: (0.0, 0.0), dir: Dir::Down, beat: beat(Act::Roam), angry: false, hit: false, look: None };
+            Show { body: body(boss, &d).unwrap(), d, deep: 0.0 }
+        }
+
+        /// One tick of `act`, going `v` cells a second.
+        fn tick(&mut self, act: Act, dir: Dir, v: f64) {
+            let (dx, dy) = dir.delta();
+            self.d.v = (dx as f64 * v, dy as f64 * v);
+            self.d.at = (self.d.at.0 + self.d.v.0 * FRAME, self.d.at.1 + self.d.v.1 * FRAME);
+            (self.d.dir, self.d.beat) = (dir, beat(act));
+            self.body.step(FRAME, &self.d);
+            self.deep = self.body.deep();
+        }
+
+        /// All of an act that takes `ticks`.
+        fn act(&mut self, of: impl Fn(u16) -> Act, ticks: u16, dir: Dir, v: f64) {
+            for t in (0..ticks).rev() {
+                self.tick(of(t), dir, v);
+            }
+        }
+
+        fn highest(&self, name: &str) -> f64 {
+            self.body.points().iter().filter(|p| p.0 == name).map(|p| p.1[2]).fold(f64::MIN, f64::max)
+        }
+    }
+
+    /// Every act it has, the way they follow one another in a round.
+    const MOVES: [Move; 8] = [
+        (|_| Act::Roam, 70, 1.6),
+        (Act::Stomp, STOMP_TICKS, 0.0),
+        (Act::Roar, ROAR_TICKS, 0.0),
+        (Act::Dig, DIG_TICKS, 0.0),
+        (|_| Act::Tunnel(1), 80, 3.0),
+        (|t| Act::Rise { t, to: (0, 0) }, RISE_TICKS, 0.0),
+        (Act::Storm, STORM_TICKS, 2.6),
+        (Act::Dazed, DAZED_TICKS, 0.0),
+    ];
+
+    /// Puts `boss` through the acts `next` gives, turning about and being hit: no point of
+    /// it goes further in a frame than `most` cells, or than `out` as it shoots out of
+    /// the ground, and none ends up far from it.
+    fn put_through(boss: Boss, next: impl Fn(usize) -> (usize, bool), most: f64, out: f64) {
+        let mut s = Show::new(boss);
+        let mut last = s.body.points();
+        for n in 0..240 {
+            let (which, whole) = next(n);
+            let ((act, ticks, v), dir) = (MOVES[which], [Dir::Up, Dir::Down, Dir::Left, Dir::Right][(dice(n as f64 * 1.37) * 4.0) as usize % 4]);
+            for t in (if whole { 0 } else { ticks / 2 }..ticks).rev() {
+                s.d.hit = t == ticks / 2 + 5 && n % 3 == 0;
+                s.d.angry = n > 120;
+                s.tick(act(t), dir, if n % 4 == 0 { 0.0 } else { v });
+                let now = s.body.points();
+                let most = if s.d.beat.what == What::Rise { out } else { most };
+                for (a, b) in last.iter().zip(&now) {
+                    let (far, off) = (len(sub(a.1, b.1)), b.1[0].hypot(b.1[1]));
+                    assert!(far < most, "{boss:?}, {:?}: its {} leaps {far:.2} cells", s.d.beat, b.0);
+                    assert!(off < 2.6, "{boss:?}, {:?}: its {} is {off:.2} cells off", s.d.beat, b.0);
+                }
+                last = now;
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_of_a_boss_ever_jumps() {
+        // the fastest there is are its tips as it whirls
+        for boss in WITH_BODIES {
+            put_through(boss, |n| (n % MOVES.len(), true), 0.6, 0.8);
+        }
+    }
+
+    /// Nor when the server's word cuts its acts short, in an order of no sense at all.
+    #[test]
+    fn a_boss_takes_being_cut_short() {
+        for boss in WITH_BODIES {
+            put_through(boss, |n| ((dice(n as f64 * 1.37 + 0.1) * 8.0) as usize % 8, n % 2 == 0), 0.8, 0.9);
+        }
+    }
+
+    /// A storm is over when the rules say so: it comes round to where it goes, and stops.
+    #[test]
+    fn a_whirl_comes_to_rest() {
+        for dir in [Dir::Up, Dir::Down, Dir::Left, Dir::Right] {
+            let mut s = Show::new(Boss::Sandfin);
+            s.act(|_| Act::Roam, 60, dir, 0.0);
+            let nose = |s: &Show| s.body.points()[0].1;
+            let before = nose(&s);
+            s.act(Act::Storm, STORM_TICKS, dir, 0.0);
+            assert!(s.body.whirl() > 0.95);
+            s.act(Act::Dazed, DAZED_TICKS, dir, 0.0);
+            s.act(|_| Act::Roam, 60, dir, 0.0);
+            assert!(s.body.whirl() < 0.01 && len(sub(before, nose(&s))) < 0.05, "{dir:?}: from {before:?} to {:?}", nose(&s));
+            let was = nose(&s);
+            s.tick(Act::Roam, dir, 0.0);
+            assert!(len(sub(was, nose(&s))) < 0.01, "at rest");
+        }
+    }
+
+    /// The blades are high while the floor warns, and in it when it burns.
+    #[test]
+    fn a_stomp_strikes_when_the_rules_do() {
+        let mut s = Show::new(Boss::Sandfin);
+        s.act(|_| Act::Roam, 30, Dir::Left, 0.0);
+        s.act(|t| Act::Stomp(t + 12), STOMP_TICKS - 12, Dir::Left, 0.0);
+        assert!(s.highest("blade") > 1.2, "up: {:.2}", s.highest("blade"));
+        s.act(Act::Stomp, 12, Dir::Left, 0.0);
+        assert!(s.highest("blade") < 0.25, "down: {:.2}", s.highest("blade"));
+    }
+
+    /// Diving it is gone when the rules have it under the sand, where only its fin
+    /// shows; it is out of it on the tick it can hit.
+    #[test]
+    fn only_the_fin_shows_under_the_sand() {
+        let mut s = Show::new(Boss::Sandfin);
+        s.act(Act::Dig, DIG_TICKS, Dir::Right, 0.0);
+        assert!(s.deep > 1.0, "in: {:.2}", s.deep);
+        s.act(|_| Act::Tunnel(1), 60, Dir::Right, 3.0);
+        for name in ["nose", "rump", "wrist", "blade", "tail"] {
+            assert!(s.highest(name) < 0.0, "its {name} shows by {:.2}", s.highest(name));
+        }
+        assert!(s.highest("fin") > 0.6, "the fin: {:.2}", s.highest("fin"));
+        s.act(|t| Act::Rise { t: t + 12, to: (0, 0) }, RISE_TICKS - 12, Dir::Right, 0.0);
+        assert!(s.highest("fin") < 0.0, "down before it leaps out");
+        s.act(|t| Act::Rise { t, to: (0, 0) }, 12, Dir::Right, 0.0);
+        assert!(s.deep < 0.0, "out: {:.2}", s.deep);
+    }
+
+    /// Dying it sinks, all of it.
+    #[test]
+    fn the_sand_takes_it_in_the_end() {
+        let mut s = Show::new(Boss::Sandfin);
+        s.act(Act::Dying, BOSS_DYING_TICKS, Dir::Left, 0.0);
+        assert!(s.body.points().iter().all(|p| p.1[2] < 0.0), "{:?}", s.body.points());
+    }
+
+    /// A picture of any boss that has a body shows it in every act.
+    #[test]
+    fn a_picture_is_of_what_it_does() {
+        let mut m = Monster { id: 1, kind: Kind::Boss, x: 0, y: 0, facing: Dir::Down, moving: false, walk: 0, hp: 9, max_hp: 9, hurt: 0, act: Act::Storm(100), step_left: 0, timer: 0, calls: 0 };
+        assert!(posed(Boss::Sandfin, &m).unwrap().whirl() > 0.9);
+        m.act = Act::Tunnel(9);
+        assert!(posed(Boss::Sandfin, &m).unwrap().deep() > 1.0);
+        assert!(posed(Boss::Turtle, &m).is_none(), "that one is a picture itself");
+    }
+}

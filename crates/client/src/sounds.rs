@@ -362,7 +362,11 @@ impl Ears {
                         self.say(st, sound, m.id, 1.0, pan);
                     }
                 }
-                None if matches!(m.act, Act::Land(_)) => self.say(st, Sound::Whistle, m.id, 1.0, pan),
+                // (the sandfin comes from below)
+                None if matches!(m.act, Act::Land(_)) => {
+                    let from_below = bb_sim::Boss::of(st.theme) == bb_sim::Boss::Sandfin;
+                    self.say(st, if from_below { Sound::Rumble } else { Sound::Whistle }, m.id, 1.0, pan);
+                }
                 None => {}
             }
         }
@@ -394,7 +398,7 @@ fn doings(o: &Monster, m: &Monster) -> Vec<Sound> {
             Act::Stomp(_) | Act::Frost { .. } | Act::Pounce { .. } | Act::Zap { .. } | Act::Spray { .. } => Some(Sound::Charge),
             Act::Erupt(_) | Act::Rise { .. } => Some(Sound::Rumble),
             Act::Dig(_) => Some(Sound::Dig),
-            Act::Swirl(_) => Some(Sound::Wind),
+            Act::Storm(_) => Some(Sound::Wind),
             Act::Spin(_) => Some(Sound::Spin),
             Act::Dazed(_) => Some(Sound::Dizzy),
             Act::Roar(_) => Some(Sound::Roar),
