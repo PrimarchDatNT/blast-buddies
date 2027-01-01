@@ -1,4 +1,7 @@
-//! Air raids and gift drops: warnings, the plane, its fire as explosions, the screen shake.
+//! Air raids and gift drops: warnings, the plane, its fire as explosions; the sandfin's blow,
+//! that goes off the same way; the screen shake.
+
+use bb_sim::Boss;
 
 use super::*;
 
@@ -129,19 +132,66 @@ pub(super) fn recent_raid(st: &State) -> Option<(Raid, u32)> {
     (t <= Raid::lands(r.steps() - 1) as u32 + FLAME_TICKS as u32).then_some((r, t))
 }
 
-/// The fire of an air raid apart from the rest, as two copies of `st`: the
-/// rest, and the raid's alone.
-pub(super) fn split_raid_fire(st: &State) -> Option<(State, State)> {
-    let (r, _) = recent_raid(st)?;
-    let mut raid = [false; CELLS];
-    for (x, y, _, _) in r.targets() {
-        raid[(y * W + x) as usize] = true;
+/// Where the sandfin brings its hands down, or just did.
+#[derive(Clone)]
+struct Blow {
+    /// The tick they strike.
+    lands: u32,
+    /// The cells that go off, and if one is right beside it, under its hands.
+    cells: Vec<(usize, bool)>,
+}
+
+thread_local! {
+    static LAST_BLOW: RefCell<Option<Blow>> = const { RefCell::new(None) };
+}
+
+/// Keeps an eye on the sandfin's hands: for every frame, with the board as it is.
+pub fn watch_blows(st: &State) {
+    let boss = st.monsters.iter().find(|m| m.big() && Boss::of(st.theme) == Boss::Sandfin);
+    LAST_BLOW.with_borrow_mut(|last| match boss.map(|m| (m, m.act)) {
+        Some((m, Act::Stomp(left))) => {
+            let (ax, ay) = m.anchor();
+            let beside = |c: usize| {
+                let (x, y) = cell_grid(c);
+                (ax - 1..ax + 3).contains(&x) && (ay - 1..ay + 3).contains(&y)
+            };
+            *last = Some(Blow { lands: st.tick + left as u32, cells: stomp_cells(st, m).into_iter().map(|(c, _)| (c, beside(c))).collect() });
+        }
+        // cut short, or another round
+        _ => drop(last.take_if(|b| st.tick < b.lands)),
+    });
+}
+
+/// The blow that fell while its fire burns, and the ticks since. There is no boss in the tunnels.
+fn recent_blow(st: &State) -> Option<(Blow, u32)> {
+    let blow = LAST_BLOW.with_borrow(Clone::clone)?;
+    let t = st.tick.checked_sub(blow.lands)?;
+    (t <= FLAME_TICKS as u32 && st.monsters.iter().any(|m| m.big())).then_some((blow, t))
+}
+
+/// The fire of an air raid and of the sandfin's blow apart from the rest, as two
+/// copies of `st`: the rest, and theirs alone. The blow's goes off from its hands outward.
+pub(super) fn split_blown_fire(st: &State) -> Option<(State, State)> {
+    let (raid, blow) = (recent_raid(st), recent_blow(st));
+    if raid.is_none() && blow.is_none() {
+        return None;
     }
-    if !(0..CELLS).any(|c| raid[c] && st.flames[c] > 0) {
+    let (mut blown, mut hands) = ([false; CELLS], Vec::new());
+    for (x, y, _, _) in raid.iter().flat_map(|(r, _)| r.targets()) {
+        blown[(y * W + x) as usize] = true;
+    }
+    for (c, beside) in blow.into_iter().flat_map(|(b, _)| b.cells) {
+        blown[c] = true;
+        hands.extend(beside.then_some(c));
+    }
+    if !(0..CELLS).any(|c| blown[c] && st.flames[c] > 0) {
         return None;
     }
     let (mut rest, mut fire) = (st.clone(), st.clone());
-    for (c, &hit) in raid.iter().enumerate() {
+    for c in hands {
+        fire.flame_shape[c] |= FLAME_CENTER;
+    }
+    for (c, &hit) in blown.iter().enumerate() {
         if hit {
             rest.flames[c] = 0;
         } else {
@@ -151,22 +201,20 @@ pub(super) fn split_raid_fire(st: &State) -> Option<(State, State)> {
     Some((rest, fire))
 }
 
-/// Ticks the screen shakes after each of a raid's bombs goes off.
+/// Ticks the screen shakes after each of a raid's bombs goes off, and after the
+/// sandfin's blow, which is one and has to be felt.
 pub(super) const SHAKE_TICKS: f64 = 14.0;
+pub(super) const BLOW_SHAKE_TICKS: f64 = 28.0;
 /// How far it shakes at most, in CSS px.
 pub const SHAKE_PX: f64 = 6.0;
 
-/// How far to shift the screen while an air raid's bombs go off: each one
-/// jolts it, and it settles in SHAKE_TICKS.
-pub fn raid_shake(st: &State, time: f64) -> (f64, f64) {
-    let Some((r, t)) = recent_raid(st) else { return (0.0, 0.0) };
-    let k: f64 = (0..r.steps())
-        .step_by(2)
-        .map(|step| t as f64 - Raid::lands(step) as f64)
-        .filter(|age| (0.0..SHAKE_TICKS).contains(age))
-        .map(|age| (1.0 - age / SHAKE_TICKS).powi(2))
-        .sum();
-    let a = SHAKE_PX * k.min(1.0);
+/// How far to shift the screen while an air raid's bombs go off and as the
+/// sandfin's hands come down: each jolts it, and it settles.
+pub fn screen_shake(st: &State, time: f64) -> (f64, f64) {
+    let jolt = |age: f64, ticks: f64| if (0.0..ticks).contains(&age) { (1.0 - age / ticks).powi(2) } else { 0.0 };
+    let bombs: f64 = recent_raid(st).map_or(0.0, |(r, t)| (0..r.steps()).step_by(2).map(|step| jolt(t as f64 - Raid::lands(step) as f64, SHAKE_TICKS)).sum());
+    let blow = recent_blow(st).map_or(0.0, |(_, t)| jolt(t as f64, BLOW_SHAKE_TICKS));
+    let a = SHAKE_PX * (bombs + blow).min(1.0);
     (a * (time / 23.0).sin(), a * 0.7 * (time / 31.0 + 1.3).sin())
 }
 

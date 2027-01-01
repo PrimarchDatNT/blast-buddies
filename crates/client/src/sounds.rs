@@ -364,6 +364,10 @@ impl Ears {
                     }
                     for sound in doings(o, m) {
                         self.say(st, sound, m.id, 1.0, pan);
+                        // where the sandfin's hands come down it goes off like a raid's bombs
+                        if sound == Sound::Slam && matches!(o.act, Act::Stomp(_)) && bb_sim::Boss::of(st.theme) == bb_sim::Boss::Sandfin {
+                            self.say(st, Sound::Blast, m.id, 1.0, pan);
+                        }
                     }
                 }
                 // (the sandfin comes from below)
@@ -745,6 +749,22 @@ mod tests {
             st.tick += 1;
             let got = names(&ears.listen(&st, 0, 0));
             assert!(got.contains(&"hit") && got.contains(&"crack") == want, "down to {hp} of 9 on {theme}: {got:?}");
+        }
+    }
+
+    /// Where the sandfin's hands come down it goes off; the other bosses only stomp.
+    #[test]
+    fn the_sandfins_blow_is_heard_to_go_off() {
+        for (theme, left, want) in [(maps::DESERT, 1, true), (maps::DESERT, 2, false), (maps::MEADOW, 1, false)] {
+            let mut st = started(Mode::Boss, 1);
+            st.theme = theme;
+            st.monsters.truncate(1);
+            (st.monsters[0].kind, st.monsters[0].act) = (Kind::Boss, Act::Stomp(left));
+            let mut ears = Ears::default();
+            ears.listen(&st, 0, 0);
+            step(&mut st, &[]);
+            let got = names(&ears.listen(&st, 0, 0));
+            assert!(got.contains(&"blast") == want && got.contains(&"slam") == (left == 1), "{left} ticks before, on {theme}: {got:?}");
         }
     }
 
