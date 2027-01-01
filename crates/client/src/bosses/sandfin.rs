@@ -7,16 +7,19 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use bb_sim::{Dir, H, W};
+use bb_sim::{Boss, Dir, H, W};
 
 use super::{Beat, Body, Ctx, Drive, What};
+use crate::mesh::{self, Bone, Light};
 use crate::rig::{Foot, Gait, Point, Turn, STEP, Spring, V3, add, but, cross, dice, dot, joint, leash, len, mix, mix3, mul, smooth, sub, unit, wrap};
 use crate::solid::{self, Bead, Loft, Look, Mark, Part, Rgb, Ring, Run, SP, Skin, rgb};
+
+mod bones;
 
 // ---------------------------------------------------------------- colours
 
 const INK: Rgb = rgb(0x17122a);
-const PLATE: Skin = Skin::plain([rgb(0x211d42), rgb(0x353369), rgb(0x5b5da3)]);
+const PLATE: Skin = Skin::plain([rgb(0x150f2e), rgb(0x251e50), rgb(0x43398a)]);
 /// Where the arms are jointed, and the tusks held.
 const JOINT: Skin = Skin::plain([rgb(0x0f0c20), rgb(0x1a1634), rgb(0x2e2a58)]);
 const BONE: Skin = Skin::plain([rgb(0x7fb8a8), rgb(0xc2f0de), rgb(0xf1fff8)]);
@@ -28,10 +31,12 @@ const FIN: Skin = Skin { root: [rgb(0x11854a), rgb(0x27bd57), rgb(0x66e077)], ti
 const TUSK: Skin = Skin { root: [rgb(0x1d0d52), rgb(0x5d30d4), rgb(0xb89aff)], tip: [rgb(0x054763), rgb(0x12b2d2), rgb(0x94f4ff)], half: 0.34 };
 const VEIN: Rgb = rgb(0x12924a);
 /// The light in its veins: at the claws, over the shoulders, and at the end of the tail.
-const LIGHTS: [Rgb; 3] = [rgb(0x7df9ff), rgb(0x12dff0), rgb(0x8a48ff)];
+const LIGHTS: [Rgb; 3] = [rgb(0xb43cff), rgb(0x35c98e), rgb(0x1fff5e)];
 const RAGE: Rgb = rgb(0xff3d9a);
 const EYE: Rgb = rgb(0xa32bff);
 const GLINT: Rgb = rgb(0xf6dcff);
+/// What the sand throws back at it.
+const SAND: Rgb = rgb(0xcc8c47);
 
 // ---------------------------------------------------------------- how it holds itself
 
@@ -261,11 +266,13 @@ struct Shard {
     /// Along it, and square to its broad side: as it broke, and as it stands in the sand.
     was: [V3; 2],
     stands: [V3; 2],
+    /// The bone of the head it was on, on the board.
+    head: Bone,
 }
 
 impl Shard {
-    /// Off a tusk of `rings`, to fly `off` over the floor.
-    fn new(rings: [Ring; BLADE.len()], off: V3) -> Shard {
+    /// Off a tusk of `rings` on `head`, to fly `off` over the floor.
+    fn new(rings: [Ring; BLADE.len()], head: Bone, off: V3) -> Shard {
         let (whole, last) = (Loft::hard(&rings), BLADE.len() - 1);
         let (cut, tip) = (whole.core(SNAP), rings[last].at);
         let (from, long) = (mix3(cut, tip, 0.5), len(sub(tip, cut)));
@@ -276,7 +283,7 @@ impl Shard {
         let to_eye = askew([0.0, if along[1] < -0.3 { -1.0 } else { 1.0 }, 0.0], down);
         // not over the edge of the board: a boss is drawn a little under where it is
         let to = [(from[0] + off[0]).clamp(0.4 / SIZE, (W as f64 - 0.4) / SIZE), (from[1] + off[1]).clamp(0.2 / SP / SIZE, (H as f64 - 0.7) / SP / SIZE), long * 0.20];
-        Shard { rings: rings.map(|r| Ring { at: sub(r.at, from), ..r }), t: 0.0, from, to, long, was: [along, broad], stands: [down, to_eye] }
+        Shard { rings: rings.map(|r| Ring { at: sub(r.at, from), ..r }), t: 0.0, from, to, long, was: [along, broad], stands: [down, to_eye], head }
     }
 
     /// Where its middle is, on the board.
@@ -291,9 +298,9 @@ impl Shard {
         self.t > FLIES + STANDS + SINKS
     }
 
-    /// It with its middle where `here` has it: once round in its flight, and quivering as it
-    /// has struck.
-    fn loft(&self, here: V3) -> Loft {
+    /// How it has turned since it broke: once round in its flight, and quivering as it has
+    /// struck.
+    fn turn(&self) -> impl Fn(V3) -> V3 {
         let k = self.t / FLIES;
         let turn = if k < 1.0 { TAU * (1.0 - k) } else { 0.30 * (-5.5 * (self.t - FLIES)).exp() * (30.0 * (self.t - FLIES)).sin() };
         let e = smooth(k);
@@ -303,23 +310,34 @@ impl Shard {
         let to = [add(mul(along, c), mul(cross(broad, along), n)), broad];
         let of = |[u, b]: [V3; 2]| [u, b, cross(u, b)];
         let (was, to) = (of(self.was), of(to));
-        let round = |v: V3| (0..3).fold([0.0; 3], |sum, i| add(sum, mul(to[i], dot(v, was[i]))));
-        let rings = self.rings.map(|r| Ring { at: add(here, round(r.at)), a: round(r.a), b: round(r.b) });
+        move |v: V3| (0..3).fold([0.0; 3], |sum, i| add(sum, mul(to[i], dot(v, was[i]))))
+    }
+
+    /// It with its middle where `here` has it.
+    fn loft(&self, here: V3) -> Loft {
+        let turn = self.turn();
+        let rings = self.rings.map(|r| Ring { at: add(here, turn(r.at)), a: turn(r.a), b: turn(r.b) });
         Loft::hard(&rings).snapped(SNAP).1
     }
 
-    /// The splinters that fly with it, `off` is from the board to where they are drawn.
-    fn splinters(&self, off: V3) -> impl Iterator<Item = Loft> + '_ {
+    /// The splinters that fly with it, as long as they are over the floor: the middle of
+    /// each, and the ways along and across it. `off` is from the board to where they are drawn.
+    fn chips(&self, off: V3) -> [Option<(V3, V3, V3)>; 5] {
         let cut = add(self.from, mul(self.was[0], -self.long / 2.0));
-        (0..5).filter_map(move |n| {
+        std::array::from_fn(|n| {
             let (a, up) = (n as f64 * TAU / 5.0 + 0.4, 3.4 + 2.2 * dice(n as f64 * 1.7));
             let (s, c) = a.sin_cos();
             let z = cut[2] + up * self.t - 7.0 * self.t * self.t;
             let at = add(off, [cut[0] + c * 1.5 * self.t, cut[1] + s * 1.5 * self.t, z]);
             let (s, c) = (a + self.t * 17.0).sin_cos();
-            let (along, across, up) = ([c, 0.0, s], [-s, 0.0, c], [0.0, 1.0, 0.0]);
-            let ring = |on: f64, wide: f64| Ring { at: add(at, mul(along, on)), a: mul(across, wide), b: mul(up, wide * 0.6) };
-            (z > 0.0).then(|| Loft::hard(&[ring(-0.13, 0.004), ring(-0.02, 0.07), ring(0.13, 0.004)]))
+            (z > 0.0).then_some((at, [c, 0.0, s], [-s, 0.0, c]))
+        })
+    }
+
+    fn splinters(&self, off: V3) -> impl Iterator<Item = Loft> {
+        self.chips(off).into_iter().flatten().map(|(at, along, across)| {
+            let ring = |on: f64, wide: f64| Ring { at: add(at, mul(along, on)), a: mul(across, wide), b: [0.0, wide * 0.6, 0.0] };
+            Loft::hard(&[ring(-0.13, 0.004), ring(-0.02, 0.07), ring(0.13, 0.004)])
         })
     }
 }
@@ -549,7 +567,7 @@ impl Sandfin {
         let level = |v: V3| unit([v[0], v[1], 0.0]);
         let mid = head(0.0, 0.0, 0.0);
         let (ahead, out) = (level(sub(head(1.0, 0.0, 0.0), mid)), level(sub(head(0.0, SNAPS, 0.0), mid)));
-        self.shard = Some(Shard::new(tusk(&head, SNAPS), add(mul(out, 0.60), mul(ahead, 0.40))));
+        self.shard = Some(Shard::new(tusk(&head, SNAPS), self.head_bone(), add(mul(out, 0.60), mul(ahead, 0.40))));
         self.broken = true;
         self.gaze.v -= SNAPS * 5.0;
         self.roll.v -= SNAPS * 1.5;
@@ -1113,9 +1131,17 @@ impl Body for Sandfin {
 
     fn draw(&self, c: &Ctx, white: f64) {
         let glow = self.h(GLOW).clamp(0.0, 1.0) * (0.82 + 0.18 * (self.t * 3.0).sin());
-        let look = Look { ink: INK, line: 0.036, glow, white };
         let _ = c.scale(SIZE, SIZE);
-        solid::draw(c, self.parts(), &look);
+        let lids = if self.blink < 0.0 || self.what == What::Dazed { 0.30 } else { 1.2 };
+        let light = Light { veins: LIGHTS, fury: RAGE, floor: SAND, glow, rage: self.rage.x.clamp(0.0, 1.0), lids, line: 0.021, time: self.t };
+        // the tusk whole or broken, and what has come off it: that flashes with it no more
+        let mut show = vec![(0, white), (if self.broken { 2 } else { 1 }, white)];
+        if self.shard.is_some() {
+            show.push((3, 0.0));
+        }
+        if !mesh::draw(c, Boss::Sandfin, &self.bones(), &light, &show) {
+            solid::draw(c, self.parts(), &Look { ink: INK, line: 0.036, glow, white });
+        }
     }
 
     fn cast(&self) -> Vec<Vec<((f64, f64), f64)>> {
@@ -1173,6 +1199,8 @@ impl Body for Sandfin {
                 out.push(("vein's turn", mul(sub(self.on_chest(face, -1.0), [0.0, 0.0, 2.0]), SIZE)));
             }
         }
+        // and the skin of the model, on one side of each bone it turns about
+        out.extend(self.skin_points().into_iter().map(|p| ("skin", mul(p, SIZE))));
         out
     }
 }

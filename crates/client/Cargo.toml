@@ -19,9 +19,20 @@ web-sys = { version = "0.3", features = [
     "CanvasGradient",
     "CanvasRenderingContext2d",
     "Document",
+    "DomMatrix",
     "Element",
     "HtmlCanvasElement",
     "HtmlImageElement",
     "TextMetrics",
+    "WebGl2RenderingContext",
+    "WebGlBuffer",
+    "WebGlProgram",
+    "WebGlShader",
+    "WebGlUniformLocation",
+    "WebGlVertexArrayObject",
     "Window",
 ] }
+
+[dev-dependencies]
+# The models of the bosses are packed; the page unpacks them itself.
+flate2 = "1"

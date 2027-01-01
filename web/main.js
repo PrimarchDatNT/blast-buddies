@@ -1,6 +1,6 @@
 // Menus, lobby and the connection: a WebSocket, and a WebRTC data channel
 // for the game. The game itself runs in Rust (pkg/).
-import init, { App, portrait as drawPortrait, hero_sheet as heroSheet, monster_sheet as monsterSheet, plane_sheet as planeSheet, bomb_portrait as drawBomb, set_hero_art as setHeroArt, set_item_art as setItemArt, set_sheet as setSheet, set_blast_style as setBlast, blast_preview as blastPreview, map_picture as mapPicture } from './pkg/bb_client.js';
+import init, { App, portrait as drawPortrait, hero_sheet as heroSheet, monster_sheet as monsterSheet, plane_sheet as planeSheet, bomb_portrait as drawBomb, set_hero_art as setHeroArt, set_item_art as setItemArt, set_sheet as setSheet, set_model as setModel, set_blast_style as setBlast, blast_preview as blastPreview, map_picture as mapPicture } from './pkg/bb_client.js';
 import { Sfx, SOUNDS } from './sfx.js';
 import { Music, SONGS } from './music.js';
 
@@ -13,7 +13,8 @@ const cat = JSON.parse(App.catalog());
 // game draws vectors; a round waits for its own (`enter`).
 const BOMB_ART = ['bombs', 'eye', 'storm', 'energy', 'emerald'];
 const PLAY_ART = ['heroes', 'items', 'fin', 'airdrop', 'planes'];
-const BOSS_ART = ['boss', 'crab', 'leopard', 'mole', 'beetle', 'hippo'];
+const MODELS = ['sandfin']; // bosses that are solid
+const BOSS_ART = ['boss', 'crab', 'leopard', 'mole', 'beetle', 'hippo', ...MODELS];
 const ART = {
   bombs: BOMB_ART,
   maps: cat.sheets.filter((n) => ![...BOMB_ART, ...PLAY_ART, ...BOSS_ART].includes(n)),
@@ -27,9 +28,21 @@ let onArt = () => {}; // set by the menu once it stands
 // The public page's files lie at a second address, which its server sends browsers on to;
 // with this they come from the page's own.
 const HERE = '?here';
+/** Unpacks and hands over a solid boss. */
+async function model(name, from) {
+  const r = await fetch(`assets/bosses/${name}.mesh${from}`, { priority: 'low' });
+  const file = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  if (!setModel(name, new Uint8Array(file))) throw new Error(`${name} is no model`);
+}
 async function picture(name) {
   // a line that drops is no reason to play without a picture
   for (const [from, pause] of [['', 500], [HERE, 2000], [HERE, null]]) {
+    if (MODELS.includes(name)) {
+      if (await model(name, from).then(() => true, () => false)) break;
+      if (pause === null) console.warn(`${name} model missing: flat parts`);
+      else await new Promise((r) => setTimeout(r, pause));
+      continue;
+    }
     const img = new Image();
     img.fetchPriority = 'low'; // after the cards, which are looked at already
     img.src = `assets/${name}.webp${from}`;
