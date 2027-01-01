@@ -22,8 +22,9 @@ const INK: Rgb = rgb(0x17122a);
 const PLATE: Skin = Skin::plain([rgb(0x150f2e), rgb(0x251e50), rgb(0x43398a)]);
 /// Where the arms are jointed, and the tusks held.
 const JOINT: Skin = Skin::plain([rgb(0x0f0c20), rgb(0x1a1634), rgb(0x2e2a58)]);
-const BONE: Skin = Skin::plain([rgb(0x7fb8a8), rgb(0xc2f0de), rgb(0xf1fff8)]);
-const JAW_BONE: Skin = Skin::plain([rgb(0x64998e), rgb(0x9fd6c4), rgb(0xd6f8ea)]);
+/// Its head is as dark as its body, a little lighter where the light falls.
+const BONE: Skin = Skin::plain([rgb(0x1b143c), rgb(0x30276a), rgb(0x594cb0)]);
+const JAW_BONE: Skin = Skin::plain([rgb(0x150f2e), rgb(0x251e50), rgb(0x43398a)]);
 const GULLET: Skin = Skin::plain([rgb(0x4a1040), rgb(0x7c1f63), rgb(0xa93a84)]);
 /// Dark at the root, glowing towards the tip.
 const FIN: Skin = Skin { root: [rgb(0x11854a), rgb(0x27bd57), rgb(0x66e077)], tip: [rgb(0x67dc42), rgb(0xaefa58), rgb(0xe8ffa6)], half: 0.5 };

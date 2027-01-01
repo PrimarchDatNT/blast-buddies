@@ -320,9 +320,10 @@ def bone(name, field, want, bones, mouth):
     sd = np.where(q[:, 1] < 0, -1.0, 1.0)
     part.normals = field.slope(half) * np.stack([np.ones_like(sd), sd, np.ones_like(sd)], -1)
     bend = np.clip(field.at(field.bend(), half) / 60, -1, 1)
-    part.color = ramp(smooth(half[:, 0] * 0.9 + 0.35), [(0, 0x3f7f8e), (0.45, 0x8fc9bd), (1, 0xcdeadd)])
-    part.color = mix(part.color, rgb(0xf6fff9), (np.clip(bend, 0, 1) * 0.80)[:, None])
-    part.color = mix(part.color, rgb(0x174a5c), (np.clip(-bend, 0, 1) ** 0.7 * 0.90)[:, None])
+    # of the same dark as its body, its ridges a little lighter so that the face still reads
+    part.color = ramp(smooth(part.normals[:, 2] * 0.5 + 0.55), [(0, 0x260d40), (0.45, 0x171240), (1, 0x211d58)])
+    part.color = mix(part.color, rgb(0x7a68f0), (np.clip(bend, 0, 1) ** 1.2 * 0.62)[:, None])
+    part.color = mix(part.color, rgb(0x0a0818), (np.clip(-bend, 0, 1) ** 0.8 * 0.80)[:, None])
     for at, r in ((EYE, (0.235, 0.120, 0.115)), (EYE_B, (0.090, 0.065, 0.065))):
         k = np.clip(-ball(half, at, r, EYE_AXES) / 0.028 + 0.6, 0, 1)
         part.color = mix(part.color, rgb(0x1a1238), (k * 0.92 * (name == 'mask'))[:, None])
