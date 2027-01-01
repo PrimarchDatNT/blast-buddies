@@ -773,6 +773,7 @@ impl Sandfin {
             self.arm(&mut out, i, from);
         }
         self.stern(&mut out);
+        self.flank_fins(&mut out);
         if let Some(s) = &self.shard {
             out.push(Part::new(s.loft(here(s.at())), TUSK).steel().loose());
             out.extend(s.splinters(mul(self.at, -1.0)).map(|l| Part::new(l, TUSK).steel().loose()));
@@ -1069,6 +1070,30 @@ impl Sandfin {
         });
         let tips = Skin::plain(FIN.tip);
         out.push(Part::new(Loft::small(&rings), tips).lifted(0.03));
+    }
+
+    /// Two pairs of small fins on its flanks, where the tail begins and half way down it.
+    fn flank_fins(&self, out: &mut Vec<Part>) {
+        let line = self.tail.map(|q| sub(q.p, self.at));
+        for (k, high, wide) in [(0, 0.60, 0.17), (3, 0.45, 0.09)] {
+            let back = unit(sub(line[k + 1], line[k]));
+            let (sx, sy) = round(self.rump.x + self.spin, 0.0, 1.0);
+            let across = askew([sx, sy, 0.0], back);
+            let up = cross(across, back);
+            let up = if up[2] < 0.0 { mul(up, -1.0) } else { up };
+            for side in [1.0, -1.0] {
+                let over = mul(across, side);
+                let way = unit(add(add(mul(back, 0.55), mul(over, 0.56)), mul(up, 0.84)));
+                let root = add(line[k], add(mul(over, wide), mul(up, 0.10)));
+                let thin = unit(cross(way, back));
+                let rings: [Ring; 6] = std::array::from_fn(|i| {
+                    let t = i as f64 / 5.0;
+                    let long = high * 0.46 * (1.0 - t).powf(0.8) + 0.012;
+                    Ring { at: add(root, mul(way, high * 1.12 * t)), a: mul(back, long), b: mul(thin, 0.045 * (1.0 - t) + 0.008) }
+                });
+                out.push(Part::new(Loft::small(&rings), FIN).lifted(0.03));
+            }
+        }
     }
 }
 
