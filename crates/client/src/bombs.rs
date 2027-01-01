@@ -14,7 +14,7 @@ use crate::style::*;
 const LW: f64 = 2.6;
 /// Patterns of the red eye, each a cell of its sheet (art-direction/cutout/eye_paint.py).
 /// The last has only a pupil: the cell after it is the triangle that moves over it.
-const EYES: usize = 5;
+const EYES: usize = 11;
 /// How long the eye takes to turn round once.
 const EYE_MS: f64 = 1600.0;
 /// How long the last pattern takes to open and close.
@@ -212,6 +212,15 @@ fn draw_vector(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, time: f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Its sheet has a cell for every pattern of the eye, and one for the triangle.
+    #[test]
+    fn the_eyes_sheet_has_every_pattern() {
+        let file = include_bytes!("../../../web/assets/eye.webp");
+        assert_eq!(&file[12..16], b"VP8X");
+        let wide = 1 + u32::from_le_bytes([file[24], file[25], file[26], 0]) as usize;
+        assert_eq!(wide, 4 + (EYES + 1) * 196);
+    }
 
     #[test]
     fn no_skin_borrows_the_boss_or_plane_bomb() {

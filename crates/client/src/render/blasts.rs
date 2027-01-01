@@ -168,28 +168,29 @@ pub(super) const ARC_MS: f64 = 70.0;
 
 /// Blasts are beams of light lying on the floor (`BlastStyle`). With `walls`,
 /// only the part crossing walls, drawn over them. Without the glow layer only
-/// the core and the arcs are drawn. An air raid's bombs go off as explosions
-/// whatever the style (`bursts`), as the explosions style draws every blast.
+/// the core and the arcs are drawn. An air raid's bombs and the sandfin's blow go
+/// off as explosions whatever the style (`bursts`), as the explosions style draws
+/// every blast.
 /// Gives back the blades, drills or explosions, to be drawn after everything
 /// standing on the board (their glow is already in, under it).
 pub(super) fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st: &State, time: f64, zoom: f64, walls: bool) -> Over {
     let style = &BLAST_STYLES[BLAST_STYLE.with(Cell::get)];
-    let split = if style.fx == BlastFx::Burst { None } else { split_raid_fire(st) };
-    let raid_bursts = match &split {
+    let split = if style.fx == BlastFx::Burst { None } else { split_blown_fire(st) };
+    let blown = match &split {
         Some((_, fire)) if !walls => bursts::bursts(fire),
         _ => Vec::new(),
     };
     let st = split.as_ref().map_or(st, |(rest, _)| rest);
     let beams = beams(st, time, walls);
     if beams.is_empty() {
-        if raid_bursts.is_empty() {
+        if blown.is_empty() {
             return Over::default();
         }
         if let Some(l) = layers {
-            l.paint_glow(ctx, zoom, |g| bursts::draw_glow(g, &raid_bursts));
+            l.paint_glow(ctx, zoom, |g| bursts::draw_glow(g, &blown));
         }
-        bursts::draw_floor(ctx, &raid_bursts, time);
-        return Over { bursts: raid_bursts, ..Over::default() };
+        bursts::draw_floor(ctx, &blown, time);
+        return Over { bursts: blown, ..Over::default() };
     }
     if style.fx == BlastFx::Burst {
         // no laser: the explosions stand over the walls anyway
@@ -212,9 +213,9 @@ pub(super) fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&L
     let (halo_w, body_w, inner_w, core_w) = (HALO_W * k, BODY_W * k, INNER_W * k, CORE_W * k);
     if let Some(l) = layers {
         l.paint_glow(ctx, zoom, |g| {
-            if !raid_bursts.is_empty() {
+            if !blown.is_empty() {
                 g.save();
-                bursts::draw_glow(g, &raid_bursts);
+                bursts::draw_glow(g, &blown);
                 g.restore();
             }
             blade_glow(g, &cuts, style);
@@ -252,8 +253,8 @@ pub(super) fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&L
     if !walls {
         draw_flashes(ctx, st, style, time);
     }
-    bursts::draw_floor(ctx, &raid_bursts, time);
-    Over { cuts, drills, bursts: raid_bursts }
+    bursts::draw_floor(ctx, &blown, time);
+    Over { cuts, drills, bursts: blown }
 }
 
 /// The blades' glow, in the glow layer: a few strengths, one blurred fill

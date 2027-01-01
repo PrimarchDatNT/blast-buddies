@@ -417,9 +417,12 @@ impl App {
             Mode::Offline(o) => Some(&o.st),
             Mode::Online(n) => Some(&n.st),
         };
-        // the screen shakes with an air raid's bombs: the canvas moves as a whole,
+        if let Some(st) = st {
+            render::watch_blows(st);
+        }
+        // the screen shakes with an air raid's bombs and the sandfin's blow: the canvas moves as a whole,
         // which costs the page no drawing
-        let shake = st.map_or((0.0, 0.0), |st| render::raid_shake(st, self.now));
+        let shake = st.map_or((0.0, 0.0), |st| render::screen_shake(st, self.now));
         let shake = ((shake.0 * 2.0).round() / 2.0, (shake.1 * 2.0).round() / 2.0);
         if shake != self.shake {
             self.shake = shake;

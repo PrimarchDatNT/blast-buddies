@@ -986,17 +986,17 @@ mod tests {
         st.raid = Some(r);
         let (hit, other) = ((6 * W + 4) as usize, (2 * W + 2) as usize);
         assert!(r.targets().iter().any(|t| (t.1 * W + t.0) as usize == hit) && !r.targets().iter().any(|t| (t.1 * W + t.0) as usize == other));
-        assert!(split_raid_fire(&st).is_none(), "nothing burns yet");
+        assert!(split_blown_fire(&st).is_none(), "nothing burns yet");
         st.flames[hit] = FLAME_TICKS;
         st.flames[other] = FLAME_TICKS;
-        let (rest, fire) = split_raid_fire(&st).expect("the raid's fire burns");
+        let (rest, fire) = split_blown_fire(&st).expect("the raid's fire burns");
         assert_eq!((rest.flames[hit], rest.flames[other]), (0, FLAME_TICKS));
         assert_eq!((fire.flames[hit], fire.flames[other]), (FLAME_TICKS, 0));
         // its last cells burn on after it is over
         let start = st.tick - r.t as u32;
         st.raid = None;
         st.tick = start + Raid::lands(r.steps() - 1) as u32 + 10;
-        let (rest, fire) = split_raid_fire(&st).expect("the raid's fire still burns");
+        let (rest, fire) = split_blown_fire(&st).expect("the raid's fire still burns");
         assert_eq!((rest.flames[hit], fire.flames[hit]), (0, FLAME_TICKS));
     }
 
@@ -1009,27 +1009,92 @@ mod tests {
         st.tick = 1000;
         let mut r = Raid { vertical: true, line: 3, back: true, t: Raid::lands(0) - 1 };
         st.raid = Some(r);
-        assert_eq!(raid_shake(&st, peak), (0.0, 0.0), "no bomb has gone off yet");
+        assert_eq!(screen_shake(&st, peak), (0.0, 0.0), "no bomb has gone off yet");
         for t in Raid::lands(0)..=Raid::lands(r.steps() - 1) {
             r.t = t;
             st.raid = Some(r);
             st.tick = 1000 + (t - (Raid::lands(0) - 1)) as u32;
-            let (dx, dy) = raid_shake(&st, peak);
+            let (dx, dy) = screen_shake(&st, peak);
             assert!(dx.abs() <= SHAKE_PX + 1e-9 && dy.abs() <= SHAKE_PX, "{t}: {dx} {dy}");
         }
         r.t = Raid::lands(0);
         st.raid = Some(r);
         st.tick = 2000;
-        assert!((raid_shake(&st, peak).0 - SHAKE_PX).abs() < 1e-9, "a bomb that just went off shakes it fully");
+        assert!((screen_shake(&st, peak).0 - SHAKE_PX).abs() < 1e-9, "a bomb that just went off shakes it fully");
         // over: the last bomb still settles, then it is still
         let start = st.tick - r.t as u32;
         st.raid = None;
         let last = Raid::lands(r.steps() - 1) as u32;
         let even_last = Raid::lands((r.steps() - 1) / 2 * 2) as u32;
         st.tick = start + even_last + 2;
-        assert!(raid_shake(&st, peak).0 > 0.0, "the last bomb shakes it after the raid is over");
+        assert!(screen_shake(&st, peak).0 > 0.0, "the last bomb shakes it after the raid is over");
         st.tick = start + last + SHAKE_TICKS as u32;
-        assert_eq!(raid_shake(&st, peak), (0.0, 0.0));
+        assert_eq!(screen_shake(&st, peak), (0.0, 0.0));
+    }
+
+    /// A round against the boss of `theme`, about to bring its hands down, played by the
+    /// rules until they have; and that it was watched all along.
+    fn blow(theme: u8, cut_short: bool) -> State {
+        let mut st = bb_sim::new_game(bb_sim::maps::first(Mode::Boss), 7, &[bb_sim::PlayerSpec { team: 0, hero: 0, skin: 0 }]);
+        while matches!(st.phase, Phase::Countdown(_)) {
+            bb_sim::step(&mut st, &[]);
+        }
+        st.theme = theme;
+        st.tiles[..CELLS].fill(Tile::Floor);
+        st.monsters.truncate(1);
+        let m = &mut st.monsters[0];
+        (m.kind, m.act, m.x, m.y, m.hp, m.max_hp) = (Kind::Boss, Act::Stomp(8), 7 * TILE, 6 * TILE, 9, 9);
+        for left in (0..8).rev() {
+            watch_blows(&st);
+            assert_eq!(screen_shake(&st, 23.0 * FRAC_PI_2), (0.0, 0.0), "{left} ticks before");
+            assert!(split_blown_fire(&st).is_none());
+            if cut_short && left == 3 {
+                st.monsters[0].act = Act::Dying(100);
+            }
+            bb_sim::step(&mut st, &[]);
+        }
+        watch_blows(&st);
+        st
+    }
+
+    /// As the sandfin's hands come down its fire goes off as explosions, the first ones right
+    /// beside it, and the screen shakes and settles. The tunnels have none of it.
+    #[test]
+    fn the_sandfins_blow_goes_off_like_a_raid() {
+        let peak = 23.0 * FRAC_PI_2;
+        let mut st = blow(bb_sim::maps::DESERT, false);
+        assert!(st.flames.iter().any(|&f| f > 0), "the rules have it strike on this very tick");
+        let (rest, fire) = split_blown_fire(&st).expect("its fire burns");
+        assert!(rest.flames.iter().all(|&f| f == 0));
+        let hubs: Vec<(i32, i32)> = (0..CELLS).filter(|&c| fire.flames[c] > 0 && fire.flame_shape[c] & FLAME_CENTER != 0).map(cell_grid).collect();
+        assert_eq!(hubs.len(), 8, "two on each side of it: {hubs:?}");
+        let (ax, ay) = st.monsters[0].anchor();
+        assert!(hubs.iter().all(|&(x, y)| (ax - 1..ax + 3).contains(&x) && (ay - 1..ay + 3).contains(&y)));
+        assert!((screen_shake(&st, peak).0 - SHAKE_PX).abs() < 1e-9, "fully as it strikes");
+        let tunnels = layer_view(&st, Level::Under);
+        assert!(split_blown_fire(&tunnels).is_none());
+        let mut last = SHAKE_PX;
+        for t in 1..=BLOW_SHAKE_TICKS as u32 {
+            st.tick += 1;
+            let now = screen_shake(&st, peak).0;
+            assert!(now < last, "{t} ticks after: {now:.2} after {last:.2}");
+            last = now;
+        }
+        assert_eq!(last, 0.0);
+    }
+
+    /// Killed with its hands in the air it strikes nothing, and the other bosses stomp as they did.
+    #[test]
+    fn no_other_blow_shakes_the_screen() {
+        for (theme, cut_short) in [(bb_sim::maps::DESERT, true), (bb_sim::maps::MEADOW, false)] {
+            let mut st = blow(theme, cut_short);
+            for _ in 0..10 {
+                assert_eq!(screen_shake(&st, 23.0 * FRAC_PI_2), (0.0, 0.0));
+                assert!(split_blown_fire(&st).is_none());
+                bb_sim::step(&mut st, &[]);
+                watch_blows(&st);
+            }
+        }
     }
 
     /// Every theme and every toy set has a sheet of its own; a toy set keeps its
