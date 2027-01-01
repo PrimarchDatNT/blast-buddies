@@ -272,13 +272,10 @@ pub(super) fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: 
         ctx.set_global_alpha(0.45);
     }
     let ride = p.mount.map(|m| m.kind);
-    // on a plane only its face shows, in a bubble over the plane: who flies it
-    let pilot_at = (x, y - PILOT_Y);
+    // nothing of the hero shows on a plane: its name over it says who flies it
     if let Some(m) = p.mount.filter(|m| m.kind == MountKind::Plane) {
         pose.lift = 0.0;
         ridden_plane(ctx, p, m, x, y, v.time);
-        let pastel = if is_team_game(st) { TEAM_PASTELS[p.team as usize % 4] } else { PLAYER_PASTELS[i % 8] };
-        pilot(ctx, p.hero as usize, pastel, pilot_at);
         if m.hits < m.kind.spec().hits {
             smoke(ctx, x, y, heading(p.facing), m, v.time);
         }
@@ -292,8 +289,8 @@ pub(super) fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: 
         ice_block(ctx, x + shake, y);
     }
     if p.shield > 0 && p.trapped == 0 {
-        // round the hero, or round the bubble of one flying a plane
-        let ((sx, sy), r) = if ride == Some(MountKind::Plane) { (pilot_at, PILOT_R + 7.0) } else { ((x, y - pose.lift - 22.0), 27.0) };
+        // round the hero, or round its plane
+        let ((sx, sy), r) = if ride == Some(MountKind::Plane) { ((x, y), RIDE_PLANE * 0.5 + 2.0) } else { ((x, y - pose.lift - 22.0), 27.0) };
         shield_ring(ctx, sx, sy, r, v.time);
         if p.shield > 1 {
             shield_ring(ctx, sx, sy, r + 7.0, -v.time);
@@ -345,38 +342,10 @@ pub(super) fn heading(d: Dir) -> f64 {
 /// Length of a ridden plane, in px.
 pub(super) const RIDE_PLANE: f64 = 1.5 * T;
 
-/// Radius of the bubble with the face of a plane's rider, and how far its
-/// middle is over the plane's.
-const PILOT_R: f64 = 15.0;
-const PILOT_Y: f64 = 6.0;
-
-/// How far over the feet of hero `p` its name goes: less over a plane, where
-/// only its face shows.
+/// How far over the feet of hero `p` its name goes: less over a plane, which
+/// is seen from above.
 pub(super) fn head_room(p: &Player) -> f64 {
-    if p.mount.is_some_and(|m| m.kind == MountKind::Plane) { 30.0 + PILOT_Y + PILOT_R } else { 70.0 }
-}
-
-/// The face of `hero` in a round bubble centred on (x, y), tinted `pastel`
-/// like its portrait on the HUD, sitting on the plane it flies.
-fn pilot(ctx: &CanvasRenderingContext2d, hero: usize, pastel: &str, (x, y): (f64, f64)) {
-    let r = PILOT_R;
-    oval(ctx, x + 1.5, y + r * 0.75, r * 0.95, r * 0.4, 0.0);
-    ctx.set_fill_style_str("rgba(0,0,0,0.22)");
-    ctx.fill();
-    circle(ctx, x, y, r);
-    ctx.set_fill_style_str(pastel);
-    ctx.fill();
-    ctx.save();
-    ctx.clip();
-    heroes::portrait(ctx, hero, x, y + 1.0, r * 2.3);
-    ctx.restore();
-    oval(ctx, x - r * 0.42, y - r * 0.5, r * 0.34, r * 0.18, -0.6);
-    ctx.set_fill_style_str("rgba(255,255,255,0.6)");
-    ctx.fill();
-    circle(ctx, x, y, r);
-    ctx.set_stroke_style_str(INK);
-    ctx.set_line_width(2.0);
-    ctx.stroke();
+    if p.mount.is_some_and(|m| m.kind == MountKind::Plane) { RIDE_PLANE * 0.5 + 15.0 } else { 70.0 }
 }
 
 /// Which of the raid planes hero `p` rides.
