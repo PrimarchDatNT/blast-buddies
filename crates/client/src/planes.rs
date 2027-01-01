@@ -1,5 +1,5 @@
 //! The planes that fly the air raids, seen from above with the nose toward
-//! +x: generated art with the propellers, flames and wing beats drawn here
+//! +x: generated art with the fans, flames and wing beats drawn here
 //! (plane_art.rs says where), or one vector plane until the art has loaded.
 //! And the plane that brings gifts, drawn by art-direction/cutout/airdrop_art.py.
 
@@ -23,8 +23,29 @@ const SHADOW_ALPHA: f64 = 0.24;
 
 /// Side of the square the gift plane is drawn in, in px.
 const GIFT_SIZE: f64 = 150.0;
-/// Its propellers, like `Plane::props`.
+/// Its propellers: (x, y, blade length), in fractions of that.
 const GIFT_PROPS: [(f64, f64, f64); 2] = [(0.178, -0.203, 0.095), (0.178, 0.203, 0.095)];
+
+/// What the exhausts of a plane burn, by the colour of its flames.
+#[derive(Clone, Copy)]
+pub enum Fire {
+    Orange,
+    Ion,
+    Acid,
+    Void,
+}
+
+impl Fire {
+    /// A flame's colours, from its edge to its core.
+    fn colors(self) -> [&'static str; 3] {
+        match self {
+            Fire::Orange => ["#ff7a1a", "#ffc93d", "#fffbe0"],
+            Fire::Ion => ["#1f86ff", "#45dcff", "#f0feff"],
+            Fire::Acid => ["#1fae3c", "#8cf556", "#f6ffe2"],
+            Fire::Void => ["#8a2bea", "#f070ff", "#fff0ff"],
+        }
+    }
+}
 
 /// Draws a plane `s` cells along its path and its shadow: `paint` does either,
 /// around the origin with the nose toward +x.
@@ -77,8 +98,10 @@ pub fn flying(st: &State) -> usize {
     st.raid_in as usize % PLANES.len()
 }
 
+/// Plane `n` or its silhouette: those follow all the planes on the sheet.
 fn sprite(ctx: &CanvasRenderingContext2d, n: usize, silhouette: bool) {
-    sprites::draw(ctx, Sheet::Planes, n, silhouette, (-SIZE / 2.0, -SIZE / 2.0, SIZE, SIZE));
+    let n = if silhouette { PLANES.len() + n } else { n };
+    sprites::draw(ctx, Sheet::Planes, n, false, (-SIZE / 2.0, -SIZE / 2.0, SIZE, SIZE));
 }
 
 /// The shadow of plane `n` on the floor.
@@ -106,21 +129,22 @@ pub fn draw_ridden(ctx: &CanvasRenderingContext2d, n: usize, (x, y): (f64, f64),
     ctx.restore();
 }
 
-/// Plane `n`, its propellers turning, jets burning and wings beating.
+/// Plane `n`, its fans turning, jets burning and wings beating.
 pub fn draw_plane(ctx: &CanvasRenderingContext2d, n: usize, time: f64) {
     ctx.save();
     if sprites::loaded(Sheet::Planes) {
         let plane = &PLANES[n];
-        // engines go under the plane: hubs and nozzles cover their roots
+        // flames go under the plane: nozzles cover their roots
         for &(x, y, r) in plane.jets {
-            flame(ctx, x * SIZE, y * SIZE, r * SIZE, time);
-        }
-        for &(x, y, r) in plane.props {
-            propeller(ctx, x * SIZE, y * SIZE, r * SIZE, time);
+            flame(ctx, x * SIZE, y * SIZE, r * SIZE, plane.fire, time);
         }
         let beat = 1.0 - plane.flap * (0.5 + 0.5 * (time / 70.0).sin());
         let _ = ctx.scale(1.0, beat);
         sprite(ctx, n, false);
+        for (k, &(x, y, r)) in plane.fans.iter().enumerate() {
+            // neighbours turn against each other, as a drone's do
+            fan(ctx, x * SIZE, y * SIZE, r * SIZE, if k % 2 == 0 { time } else { -time });
+        }
     } else {
         let _ = ctx.scale(VECTOR_SCALE, VECTOR_SCALE);
         draw_vector(ctx, time);
@@ -141,10 +165,22 @@ fn propeller(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, time: f64) 
     line(ctx, (x, y - tip), (x, y + tip), 4.0, INK);
 }
 
+/// The blades of a fan of radius `r` seen from above, a blur of light as they turn.
+fn fan(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, time: f64) {
+    circle(ctx, x, y, r);
+    ctx.set_fill_style_str("rgba(150,230,255,0.28)");
+    ctx.fill();
+    ctx.set_line_cap("round");
+    for k in 0..3 {
+        let (s, c) = (time / 45.0 + k as f64 * PI / 1.5).sin_cos();
+        line(ctx, (x + c * r * 0.25, y + s * r * 0.25), (x + c * r * 0.86, y + s * r * 0.86), r * 0.34, "rgba(255,255,255,0.72)");
+    }
+}
+
 /// A flickering flame blowing back from an exhaust of half width `r`.
-fn flame(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, time: f64) {
+fn flame(ctx: &CanvasRenderingContext2d, x: f64, y: f64, r: f64, fire: Fire, time: f64) {
     let flicker = 1.0 + 0.16 * (time / 31.0).sin() + 0.10 * (time / 17.0).sin();
-    for (color, w, len) in [("#ff7a1a", 1.0, 4.4), ("#ffc93d", 0.68, 3.1), ("#fffbe0", 0.38, 1.9)] {
+    for (color, (w, len)) in fire.colors().into_iter().zip([(1.0, 4.4), (0.68, 3.1), (0.38, 1.9)]) {
         let tail = x - r * len * flicker;
         ctx.begin_path();
         ctx.move_to(x, y - r * w);
@@ -191,4 +227,20 @@ fn draw_vector(ctx: &CanvasRenderingContext2d, time: f64) {
     propeller(ctx, 39.0, 0.0, 15.0, time);
     circle(ctx, 38.0, 0.0, 4.0);
     inked(ctx, CHARCOAL, 1.4);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The sheet has a cell for every plane and one for its shadow: a plane without would
+    /// fly unseen.
+    #[test]
+    fn the_sheet_has_every_plane() {
+        let file = include_bytes!("../../../web/assets/planes.webp");
+        assert_eq!(&file[12..16], b"VP8X");
+        let size = |at: usize| 1 + u32::from_le_bytes([file[at], file[at + 1], file[at + 2], 0]) as usize;
+        let (across, down) = (size(24) / 260, size(27) / 260);
+        assert!((2 * PLANES.len()).div_ceil(across) == down, "{across} by {down} cells for {} planes", PLANES.len());
+    }
 }
