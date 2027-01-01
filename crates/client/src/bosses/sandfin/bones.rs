@@ -288,6 +288,32 @@ mod tests {
         }
     }
 
+    /// Swimming, its big fin stands out of the sand and nothing else of it, the small fins
+    /// of its tail least of all.
+    #[test]
+    fn only_its_big_fin_shows_as_it_swims() {
+        let m = model("sandfin");
+        for dir in [Dir::Up, Dir::Down, Dir::Left, Dir::Right] {
+            let (x, y) = dir.delta();
+            let mut d = Drive { at: (6.0, 6.0), v: (x as f64 * 3.0, y as f64 * 3.0), dir, beat: beat(Act::Tunnel(1)), angry: false, hit: false, look: None };
+            let mut b = Sandfin::new(&d);
+            for t in 0..150 {
+                d.at = (d.at.0 + d.v.0 / 60.0, d.at.1 + d.v.1 / 60.0);
+                b.step(1.0 / 60.0, &d);
+                if t < 60 || t % 6 != 0 {
+                    continue;
+                }
+                let bones = b.bones();
+                let up = |k: usize| m.moved(k, &bones)[2];
+                let (fin, rest): (Vec<usize>, Vec<usize>) = (0..m.len()).partition(|&k| m.held(k, FINS..SHARDS));
+                assert!(fin.into_iter().map(up).fold(f64::MIN, f64::max) > 0.5, "{dir:?}: its fin is under");
+                let top = rest.into_iter().max_by(|&i, &j| up(i).total_cmp(&up(j))).unwrap();
+                // a part put away lies in one point on the floor
+                assert!(up(top) < 0.01, "{dir:?}: {:.2?} stands {:.2} out of the sand", m.modelled(top), up(top));
+            }
+        }
+    }
+
     /// Whatever it does, its skin stays in one piece: no side of a triangle is drawn out far,
     /// and its claws are where the rules have its hands.
     #[test]

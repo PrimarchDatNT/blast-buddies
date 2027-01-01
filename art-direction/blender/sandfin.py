@@ -507,6 +507,26 @@ for f, high, bone in ((-0.72, 0.25, TAIL), (-1.02, 0.21, TAIL + 2), (-1.30, 0.17
     c, _ = sheet('finlet', rows, 12)
     FINS.append(c.by(bone))
 
+# two pairs behind, on its flanks: spread up and out, swept back towards the tail; steeper
+# than the camera looks down, or the near ones are only an edge from the side
+for f, high, bone in ((-0.66, 0.60, TAIL), (-1.16, 0.45, TAIL + 3)):
+    st = np.array(BODY)
+    z, wide, tall = (float(spline(np.array([f]), st[:, 0], st[:, k])[0]) for k in (1, 2, 3))
+    for sd in (1, -1):
+        out = unit(V(-0.55, 0.56, 0.84))
+        root = V(f, wide * 0.66, z + tall * 0.52)
+        flank = unit(np.cross(out, V(1, 0, 0)))
+        rows = []
+        for t in np.linspace(0, 1, 18):
+            c = root + out * high * 1.12 * t + V(-0.16 * high * t * t, 0, 0)
+            long = high * 0.46 * (1 - t) ** 0.80 + 0.008
+            front, back = c + V(long, 0, 0), c - V(long * (1 - 0.42 * notch(t, 3) * (t < 0.99)), 0, 0)
+            rows.append((front * [1, sd, 1], back * [1, sd, 1], 0.050 * (1 - t) ** 0.8 + 0.006, flank * [1, sd, 1]))
+        c, t = sheet('flank', rows, 16)
+        # its tip gives a little, with the next length of the tail
+        FINS.append(c)
+        c.held([bone, bone + 1], np.stack([1 - 0.6 * t, 0.6 * t], -1))
+
 # at its cheeks
 for i, sd in enumerate((-1, 1)):
     root, out = NECK + V(0.06, 0.37, 0.13), V(-0.50, 0.18, 0.16)
