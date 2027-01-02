@@ -214,6 +214,53 @@ const SPIDER_CELLS: [(&str, Dir, Act); 40] = {
         ("giận, sau", Up, Act::Roam),
     ]
 };
+/// The same of the tortoise.
+const FORTRESS_CELLS: [(&str, Dir, Act); 40] = {
+    use bb_sim::monsters::{BOSS_DYING_TICKS as DEATH, DAZED_TICKS, LAND_TICKS, ROAR_TICKS, SPIN_TICKS};
+    use Dir::{Down, Left, Right, Up};
+    [
+        ("trước", Down, Act::Roam),
+        ("trái", Left, Act::Roam),
+        ("phải", Right, Act::Roam),
+        ("sau", Up, Act::Roam),
+        ("dậm (gồng)", Down, Act::Stomp(STOMP_TICKS / 3)),
+        ("dậm chạm đất", Down, Act::Stomp(1)),
+        ("gồng, trái", Left, Act::Stomp(STOMP_TICKS / 3)),
+        ("chạm đất, trái", Left, Act::Stomp(1)),
+        ("lấy hơi", Down, Act::Roar(ROAR_TICKS - 4)),
+        ("gầm", Down, Act::Roar(ROAR_TICKS / 2)),
+        ("gầm, trái", Left, Act::Roar(ROAR_TICKS / 2)),
+        ("gầm, sau", Up, Act::Roar(ROAR_TICKS / 2)),
+        ("ngắm cối", Down, Act::Erupt(34)),
+        ("ngắm cối, trái", Left, Act::Erupt(34)),
+        ("ngắm cối, phải", Right, Act::Erupt(34)),
+        ("ngắm cối, sau", Up, Act::Erupt(34)),
+        ("rụt mai", Down, Act::Spin(SPIN_TICKS - 6)),
+        ("rụt mai, trái", Left, Act::Spin(SPIN_TICKS - 6)),
+        ("lướt", Down, Act::Slide),
+        ("lướt, trái", Left, Act::Slide),
+        ("rơi xuống", Down, Act::Land(LAND_TICKS / 6)),
+        ("sắp đáp", Down, Act::Land(4)),
+        ("sắp đáp, trái", Left, Act::Land(4)),
+        ("sắp đáp, sau", Up, Act::Land(4)),
+        ("gồng, phải", Right, Act::Stomp(STOMP_TICKS / 3)),
+        ("gồng, sau", Up, Act::Stomp(STOMP_TICKS / 3)),
+        ("chạm đất, phải", Right, Act::Stomp(1)),
+        ("chạm đất, sau", Up, Act::Stomp(1)),
+        ("choáng", Down, Act::Dazed(DAZED_TICKS / 2)),
+        ("choáng, trái", Left, Act::Dazed(DAZED_TICKS / 2)),
+        ("choáng, phải", Right, Act::Dazed(DAZED_TICKS / 2)),
+        ("choáng, sau", Up, Act::Dazed(DAZED_TICKS / 2)),
+        ("chết 25%", Down, Act::Dying(DEATH / 4 * 3)),
+        ("chết 60%", Down, Act::Dying(DEATH / 5 * 2)),
+        ("chết 60%, trái", Left, Act::Dying(DEATH / 5 * 2)),
+        ("chết 80%", Up, Act::Dying(DEATH / 5)),
+        ("giận", Down, Act::Roam),
+        ("giận, trái", Left, Act::Roam),
+        ("trúng đòn", Down, Act::Roam),
+        ("giận, sau", Up, Act::Roam),
+    ]
+};
 pub(super) const BEAST_KINDS: [Kind; 5] = [Kind::Slime, Kind::Shroom, Kind::Bee, Kind::Beetle, Kind::Twister];
 /// Size of the monster sheet in CSS pixels.
 pub const MONSTER_SHEET: (f64, f64) = (
@@ -272,7 +319,11 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
         let moves = look.sheet.is_none();
         for (col, label) in BOSS_COLUMNS[row].iter().enumerate() {
             let x = 20.0 + (col as f64 + 0.5) * cw;
-            let (posed, facing, act) = if look.kind == bb_sim::Boss::Spider { SPIDER_CELLS } else { BODY_CELLS }[row * 8 + col];
+            let (posed, facing, act) = match look.kind {
+                bb_sim::Boss::Spider => SPIDER_CELLS,
+                bb_sim::Boss::Turtle => FORTRESS_CELLS,
+                _ => BODY_CELLS,
+            }[row * 8 + col];
             let label = if moves { &posed } else { label };
             if label.is_empty() {
                 ink_text(ctx, look.name, (x, y0 + 20.0 + BOSS_ROW / 2.0), 13.0, 800, INK, "center");
@@ -289,7 +340,7 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
                     (m.facing, m.act) = (facing, act);
                     match row * 8 + col {
                         36 | 37 => m.hp = 2,
-                        39 if look.kind == bb_sim::Boss::Spider => m.hp = 2,
+                        39 if look.kind != bb_sim::Boss::Sandfin => m.hp = 2,
                         38 | 39 => m.hurt = bb_sim::monsters::BOSS_HURT_TICKS - 4,
                         _ => {}
                     }

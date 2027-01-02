@@ -102,6 +102,8 @@ pub const GHOST_SPEED: i32 = 88;
 pub const FLAME_H: u8 = 1;
 pub const FLAME_V: u8 = 2;
 pub const FLAME_CENTER: u8 = 4;
+/// The lava behind a tortoise in its shell.
+pub const FLAME_LAVA: u8 = 8;
 
 pub fn speed_units(level: u8) -> i32 {
     56 + 7 * level as i32
@@ -345,7 +347,7 @@ pub struct State {
     pub items: Vec<Option<Item>>,
     /// Ticks left of the flame on each cell.
     pub flames: Vec<u8>,
-    /// FLAME_H | FLAME_V | FLAME_CENTER bits of each burning cell.
+    /// FLAME_H | FLAME_V | FLAME_CENTER | FLAME_LAVA bits of each burning cell.
     pub flame_shape: Vec<u8>,
     /// Cells burning only with the boss's fire, which spares monsters.
     pub flame_foe: Vec<bool>,
@@ -1382,11 +1384,11 @@ fn explode_bombs(st: &mut State) {
 }
 
 /// Sets cell `c` on fire. `foe` marks the boss's fire; a cell that any
-/// player's bomb also burns hurts monsters.
+/// player's bomb also burns hurts monsters. Lava there is blown away.
 fn ignite(st: &mut State, c: usize, shape: u8, foe: bool, revealed: &[bool]) {
     st.flame_foe[c] = if st.flames[c] > 0 { st.flame_foe[c] && foe } else { foe };
     st.flames[c] = FLAME_TICKS;
-    st.flame_shape[c] |= shape;
+    st.flame_shape[c] = st.flame_shape[c] & !FLAME_LAVA | shape;
     if !revealed[c] {
         st.items[c] = None;
     }

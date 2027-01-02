@@ -134,13 +134,15 @@ pub enum BlastFx {
 
 /// What stands over the board after everything else is drawn: the red
 /// style's blades, the green one's drills, the explosions' fire and smoke, and the
-/// lightning of the spider's blow.
+/// lightning of the spider's blow, and the spouts of the tortoise's with all its lava.
 #[derive(Default)]
 pub(super) struct Over {
     pub(super) cuts: Vec<Cut>,
     pub(super) drills: Vec<Drill>,
     pub(super) bursts: Vec<Burst>,
     pub(super) shocks: Vec<Shock>,
+    pub(super) spouts: Vec<Shock>,
+    pub(super) pools: Vec<Pool>,
 }
 
 pub const BLAST_STYLES: [BlastStyle; 4] = [
@@ -176,19 +178,29 @@ pub(super) const ARC_MS: f64 = 70.0;
 /// Gives back the blades, drills or explosions, to be drawn after everything
 /// standing on the board (their glow is already in, under it).
 pub(super) fn draw_flame_floor(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st: &State, time: f64, zoom: f64, walls: bool) -> Over {
-    let Some((rest, shocks)) = split_shocks(st) else { return draw_fire(ctx, layers, st, time, zoom, walls) };
-    let over = draw_fire(ctx, layers, &rest, time, zoom, walls);
+    let Some(apart) = split_foes(st) else { return draw_fire(ctx, layers, st, time, zoom, walls) };
+    let over = draw_fire(ctx, layers, &apart.rest, time, zoom, walls);
     if walls {
         return over;
     }
-    if let Some(l) = layers {
-        l.paint_glow(ctx, zoom, |g| shocks::draw_glow(g, &shocks, time));
+    let Foes { shocks, spouts, mut pools, .. } = apart;
+    if !shocks.is_empty() {
+        if let Some(l) = layers {
+            l.paint_glow(ctx, zoom, |g| shocks::draw_glow(g, &shocks, time));
+        }
+        shocks::draw_floor(ctx, &shocks, time);
     }
-    shocks::draw_floor(ctx, &shocks, time);
-    Over { shocks, ..over }
+    pools.extend(lava::under(&spouts));
+    if !pools.is_empty() {
+        if let Some(l) = layers {
+            l.paint_glow(ctx, zoom, |g| lava::draw_glow(g, &pools, &spouts));
+        }
+        lava::draw_floor(ctx, &pools, time);
+    }
+    Over { shocks, spouts, pools, ..over }
 }
 
-/// All of `draw_flame_floor` but the spider's blow.
+/// All of `draw_flame_floor` but the spider's and the tortoise's.
 fn draw_fire(ctx: &CanvasRenderingContext2d, layers: Option<&Layers>, st: &State, time: f64, zoom: f64, walls: bool) -> Over {
     let style = &BLAST_STYLES[BLAST_STYLE.with(Cell::get)];
     let split = if style.fx == BlastFx::Burst { None } else { split_blown_fire(st) };

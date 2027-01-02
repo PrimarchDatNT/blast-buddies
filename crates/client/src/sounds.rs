@@ -10,6 +10,7 @@
 
 use std::mem::discriminant;
 
+use crate::bosses;
 use bb_sim::monsters::{Act, FROST_CHARGE, Kind, LEAP_TICKS, Monster, SPRAY_CHARGE, ZAP_CHARGE};
 use bb_sim::airdrop::GIFT_WARN;
 use bb_sim::raid::RAID_WARN;
@@ -363,18 +364,25 @@ impl Ears {
                 Some(o) => {
                     if m.hp < o.hp && m.alive() {
                         self.say(st, Sound::Hit, m.id, 1.0, pan);
-                        // a tusk of the sandfin breaks
-                        if m.big() && m.angry() && !o.angry() && bb_sim::Boss::of(st.theme) == bb_sim::Boss::Sandfin {
+                        // a tusk of the sandfin breaks, or a mortar of the tortoise and its shell
+                        if m.big() && m.angry() && !o.angry() && matches!(bb_sim::Boss::of(st.theme), bb_sim::Boss::Sandfin | bb_sim::Boss::Turtle) {
                             self.say(st, Sound::Crack, m.id, 1.0, pan);
+                        }
+                    }
+                    if let (Act::Erupt(was), Act::Erupt(now)) = (o.act, m.act) {
+                        // its mortars, one after another
+                        for t in bosses::SHOT_TICKS.into_iter().filter(|t| (now..was).contains(t)) {
+                            self.say(st, Sound::Blast, m.id | u32::from(t) << 24, 0.55, pan);
                         }
                     }
                     for sound in doings(o, m) {
                         self.say(st, sound, m.id, 1.0, pan);
                         if sound == Sound::Slam && matches!(o.act, Act::Stomp(_)) {
                             // where the sandfin's hands come down it goes off like a raid's
-                            // bombs, and under the spider's scythes the floor is live
+                            // bombs, under the spider's scythes the floor is live, and lava
+                            // breaks out under the tortoise
                             let goes_off: &[(Sound, f64)] = match bb_sim::Boss::of(st.theme) {
-                                bb_sim::Boss::Sandfin => &[(Sound::Blast, 1.0)],
+                                bb_sim::Boss::Sandfin | bb_sim::Boss::Turtle => &[(Sound::Blast, 1.0)],
                                 bb_sim::Boss::Spider => &[(Sound::Zap, 1.0), (Sound::Blast, 0.7)],
                                 _ => &[],
                             };
@@ -752,10 +760,11 @@ mod tests {
         }
     }
 
-    /// The tusk of the sandfin breaks on the hit that makes it angry, and no other boss has one.
+    /// The tusk of the sandfin breaks on the hit that makes it angry, and a mortar of the
+    /// tortoise; most bosses lose nothing that cracks.
     #[test]
     fn a_tusk_is_heard_to_break() {
-        for (theme, hp, want) in [(maps::DESERT, 4, false), (maps::DESERT, 3, true), (maps::DESERT, 2, false), (maps::MEADOW, 3, false)] {
+        for (theme, hp, want) in [(maps::DESERT, 4, false), (maps::DESERT, 3, true), (maps::DESERT, 2, false), (maps::LAVA, 3, true), (maps::LAVA, 4, false), (maps::MEADOW, 3, false)] {
             let mut st = started(Mode::Boss, 1);
             st.theme = theme;
             st.monsters.truncate(1);
@@ -770,11 +779,11 @@ mod tests {
         }
     }
 
-    /// Where the sandfin's hands come down it goes off, and under the spider's scythes with a
-    /// crackle; the other bosses only stomp.
+    /// Where the sandfin's hands come down it goes off, and the tortoise's feet, and under the
+    /// spider's scythes with a crackle; the other bosses only stomp.
     #[test]
     fn a_blow_is_heard_to_go_off() {
-        for (theme, left, want) in [(maps::DESERT, 1, true), (maps::DESERT, 2, false), (maps::WORKSHOP, 1, true), (maps::WORKSHOP, 2, false), (maps::MEADOW, 1, false)] {
+        for (theme, left, want) in [(maps::DESERT, 1, true), (maps::DESERT, 2, false), (maps::WORKSHOP, 1, true), (maps::WORKSHOP, 2, false), (maps::LAVA, 1, true), (maps::LAVA, 2, false), (maps::MEADOW, 1, false)] {
             let mut st = started(Mode::Boss, 1);
             st.theme = theme;
             st.monsters.truncate(1);
@@ -786,6 +795,24 @@ mod tests {
             assert!(got.contains(&"blast") == want && got.contains(&"slam") == (left == 1), "{left} ticks before, on {theme}: {got:?}");
             assert_eq!(got.contains(&"zap"), want && theme == maps::WORKSHOP, "{left} ticks before, on {theme}: {got:?}");
         }
+    }
+
+    /// The tortoise's three mortars are heard as they fire, each once.
+    #[test]
+    fn three_mortars_are_heard() {
+        let mut st = started(Mode::Boss, 1);
+        st.theme = maps::LAVA;
+        st.monsters.truncate(1);
+        (st.monsters[0].kind, st.monsters[0].act) = (Kind::Boss, Act::Erupt(bb_sim::monsters::ERUPT_TICKS));
+        let mut ears = Ears::default();
+        ears.listen(&st, 0, 0);
+        let mut at = Vec::new();
+        while let Act::Erupt(left) = st.monsters[0].act {
+            step(&mut st, &[]);
+            let shots = names(&ears.listen(&st, 0, 0)).iter().filter(|n| **n == "blast").count();
+            at.extend(std::iter::repeat_n(left - 1, shots));
+        }
+        assert_eq!(at, bosses::SHOT_TICKS);
     }
 
     /// A web is heard to catch a hero and to let it go, but not as a hit tears it.

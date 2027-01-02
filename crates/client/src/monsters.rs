@@ -2,11 +2,11 @@
 //! vector shapes with thick ink outlines and a shade on the lower right,
 //! around their feet at (x, y). All of them are original designs: a jelly,
 //! a grumpy mushroom, a bee, an armoured beetle, the sand twister
-//! and the bosses: the volcano turtle and, only as generated art, the iceberg
-//! crab, the jungle leopard, the meadow mole, the lily hippo. (The desert's
-//! and the workshop's are no pictures but bodies in motion: `bosses`.) Each of
-//! the last three has two cells of its own for its own move, where the turtle
-//! and the crab have their shell.
+//! and the bosses: a volcano turtle, which stands in for any whose art is
+//! missing, and as generated art the iceberg crab, the jungle leopard, the
+//! meadow mole, the lily hippo. (The volcano's, the desert's and the workshop's
+//! are no pictures but bodies in motion: `bosses`.) Each of the last three has
+//! two cells of its own for its own move, where the crab has its shell.
 
 use std::f64::consts::{PI, TAU};
 
@@ -493,10 +493,10 @@ pub struct Boss {
 }
 
 const TURTLE: Boss = Boss {
-    name: "RÙA HOẢ SƠN",
+    name: "PHÁO ĐÀI DUNG NHAM",
     kind: bb_sim::Boss::Turtle,
-    sheet: Some(Sheet::Boss),
-    vents: [Some((2.0, 115.0)), Some((12.0, 114.0)), Some((0.0, 113.0)), Some((2.0, 117.0)), None, None, Some((0.0, 78.0)), Some((0.0, 85.0)), None],
+    sheet: None,
+    vents: [None; 9],
     spatter: ORANGE,
     smoke: "#e9e2da",
 };
@@ -1151,7 +1151,7 @@ mod tests {
             assert!(looks[..i].iter().all(|b| a.name != b.name && (a.sheet.is_none() || a.sheet.map(|s| s as usize) != b.sheet.map(|s| s as usize))), "{} twice", a.name);
         }
         let boss_on = |map: &str| boss_of(maps::MAPS.iter().find(|m| m.name == map).unwrap().theme).name;
-        assert_eq!(boss_on("Hang Núi Lửa"), "RÙA HOẢ SƠN");
+        assert_eq!(boss_on("Hang Núi Lửa"), "PHÁO ĐÀI DUNG NHAM");
         assert_eq!(boss_on("Cảng Băng Trôi"), "CUA BĂNG SƠN");
         assert_eq!(boss_on("Đền Rừng Cổ"), "BÁO HOA MAI");
     }

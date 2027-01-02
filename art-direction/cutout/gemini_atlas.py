@@ -199,7 +199,7 @@ def boss() -> None:
     # the leopard is longer than its cell when seen from the side
     # the last four never had a Gemini sheet: klein_boss.py draws them, and cut()
     # takes its klein-<name>.webp in place of the gemini- one
-    for name, spill in (("boss", 0), ("crab", 0), ("leopard", 0.1), ("mole", 0), ("hippo", 0), ("scorpion", 0)):
+    for name, spill in (("crab", 0), ("leopard", 0.1), ("mole", 0), ("hippo", 0), ("scorpion", 0)):
         # the pixel art redraw, with eight more frames (klein_boss_pixel.py), when there is one
         pixel = ART / "boss" / f"pixel-{name}.webp"
         if pixel.exists():

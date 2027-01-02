@@ -684,6 +684,7 @@ pub fn set_model(name: &str, file: &[u8]) -> bool {
     let boss = match name {
         "sandfin" => bb_sim::Boss::Sandfin,
         "spider" => bb_sim::Boss::Spider,
+        "fortress" => bb_sim::Boss::Turtle,
         _ => return false,
     };
     mesh::set(boss, file)

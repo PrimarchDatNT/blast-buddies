@@ -176,6 +176,8 @@ pub const BOSS_HURT_TICKS: u16 = 36;
 const ATTACK_GAP: u16 = 210;
 const ANGRY_ATTACK_GAP: u16 = 140;
 const SLIDE_SPEED: i32 = 150;
+/// How long the lava burns that the tortoise leaves where it has slid.
+pub const LAVA_TICKS: u8 = 120;
 const STOMP_RANGE: i32 = 3;
 const RAIN_FUSE: u16 = 110;
 const RAIN_RANGE: u8 = 2;
@@ -405,6 +407,22 @@ fn crush(st: &mut State, cells: &[(i32, i32)]) {
     }
 }
 
+/// The tortoise sliding `d` leaves the two cells behind it under lava. What lies there stays.
+fn spill(st: &mut State, (ax, ay): (i32, i32), d: Dir) {
+    let cells = match d {
+        Dir::Right => [(ax, ay), (ax, ay + 1)],
+        Dir::Left => [(ax + 1, ay), (ax + 1, ay + 1)],
+        Dir::Down => [(ax, ay), (ax + 1, ay)],
+        Dir::Up => [(ax, ay + 1), (ax + 1, ay + 1)],
+    };
+    for (x, y) in cells {
+        let c = idx(x, y);
+        st.flames[c] = LAVA_TICKS;
+        st.flame_shape[c] = FLAME_LAVA;
+        st.flame_foe[c] = true;
+    }
+}
+
 /// Moves the monsters and runs the boss's attacks (the boss mode brings them
 /// in: `modes::boss`).
 pub(crate) fn act(st: &mut State) {
@@ -596,9 +614,12 @@ fn update(st: &mut State, k: usize, danger: &[u16], targets: &[(i32, i32)]) {
             m.facing = d;
             m.step_left = TILE;
             if m.big() {
-                let (ax, ay) = m.anchor();
+                let ((ax, ay), slides) = (m.anchor(), m.act == Act::Slide);
                 let (dx, dy) = d.delta();
                 let (nx, ny) = (ax + dx, ay + dy);
+                if slides && Boss::of(st.theme) == Boss::Turtle {
+                    spill(st, (ax, ay), d);
+                }
                 crush(st, &[(nx, ny), (nx + 1, ny), (nx, ny + 1), (nx + 1, ny + 1)]);
             }
         }

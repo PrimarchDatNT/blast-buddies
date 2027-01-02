@@ -55,6 +55,7 @@ mod burrow;
 mod muns;
 mod wake;
 mod landmarks;
+mod lava;
 mod shocks;
 mod webs;
 
@@ -71,6 +72,7 @@ pub(crate) use sheets::*;
 use layers::*;
 use burrow::*;
 use landmarks::*;
+use lava::Pool;
 use shocks::Shock;
 
 /// Size of a floor tile.
@@ -769,7 +771,7 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
     }
     // kept off the upper floor, when there is something to keep off it
     let burning_walls = st.flames[..CELLS].iter().zip(tiles).any(|(&f, &t)| f > 0 && t == Tile::Wall);
-    let clip = boards.filter(|_| burning_walls || !over.cuts.is_empty() || !over.drills.is_empty() || !over.bursts.is_empty() || !over.shocks.is_empty());
+    let clip = boards.filter(|_| burning_walls || !over.cuts.is_empty() || !over.drills.is_empty() || !over.bursts.is_empty() || !over.shocks.is_empty() || !over.pools.is_empty());
     if let Some(d) = clip {
         ctx.save();
         d.clip_off(ctx);
@@ -781,6 +783,7 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
     draw_drills(ctx, &over.drills, style);
     bursts::draw_over(ctx, &over.bursts);
     shocks::draw_over(ctx, &over.shocks, v.time);
+    lava::draw_over(ctx, &over.pools, &over.spouts, v.time);
     if clip.is_some() {
         ctx.restore();
     }
@@ -1110,19 +1113,57 @@ mod tests {
         let bomb = idx(1, 1);
         st.flames[bomb] = FLAME_TICKS;
         let hit = stomp_cells(&st, &st.monsters[0]).len();
-        let (rest, shocks) = split_shocks(&st).expect("its fire burns");
-        assert!(split_blown_fire(&st).is_none(), "no explosions of a raid");
+        let Foes { rest, shocks, spouts, pools } = split_foes(&st).expect("its fire burns");
+        assert!(split_blown_fire(&st).is_none() && spouts.is_empty() && pools.is_empty(), "no explosions of a raid, no lava");
         assert_eq!((shocks.len(), (0..CELLS).filter(|&c| rest.flames[c] > 0).collect::<Vec<_>>()), (hit, vec![bomb]));
         assert!(shocks.iter().all(|s| st.flames[s.cell] > 0));
         assert!((screen_shake(&st, peak).0 - SHAKE_PX).abs() < 1e-9, "fully as it strikes");
-        assert!(split_shocks(&layer_view(&st, Level::Under)).is_none());
-        assert!(split_shocks(&blow(bb_sim::maps::DESERT, false)).is_none(), "the sandfin's are explosions");
+        assert!(split_foes(&layer_view(&st, Level::Under)).is_none());
+        assert!(split_foes(&blow(bb_sim::maps::DESERT, false)).is_none(), "the sandfin's are explosions");
         let mut st = blow(bb_sim::maps::WORKSHOP, false);
         for _ in 0..BLOW_SHAKE_TICKS as u32 + 4 {
             bb_sim::step(&mut st, &[]);
             watch_blows(&st);
         }
-        assert!(split_shocks(&st).is_none() && screen_shake(&st, peak) == (0.0, 0.0), "over with its fire");
+        assert!(split_foes(&st).is_none() && screen_shake(&st, peak) == (0.0, 0.0), "over with its fire");
+    }
+
+    /// Under the tortoise's feet the cells throw up lava; where it slides it leaves lava, which
+    /// is no blast either, and the screen shakes as it runs into the wall, but not if it dies.
+    #[test]
+    fn the_tortoise_is_all_lava() {
+        let peak = 23.0 * FRAC_PI_2;
+        let mut st = blow(bb_sim::maps::LAVA, false);
+        let bomb = idx(1, 1);
+        st.flames[bomb] = FLAME_TICKS;
+        let hit = stomp_cells(&st, &st.monsters[0]).len();
+        let Foes { rest, shocks, spouts, pools } = split_foes(&st).expect("its fire burns");
+        assert!(split_blown_fire(&st).is_none() && shocks.is_empty() && pools.is_empty());
+        assert_eq!((spouts.len(), (0..CELLS).filter(|&c| rest.flames[c] > 0).collect::<Vec<_>>()), (hit, vec![bomb]));
+        assert!((screen_shake(&st, peak).0 - SHAKE_PX).abs() < 1e-9, "fully as it strikes");
+
+        let slid = |dies: bool| {
+            let mut st = blow(bb_sim::maps::LAVA, true);
+            (st.monsters[0].act, st.monsters[0].facing) = (Act::Slide, Dir::Left);
+            st.monsters[0].step_left = 0;
+            let mut ticks = 0;
+            while st.monsters[0].act == Act::Slide {
+                watch_blows(&st);
+                assert_eq!(screen_shake(&st, peak), (0.0, 0.0), "not on its way");
+                bb_sim::step(&mut st, &[]);
+                ticks += 1;
+                if dies && ticks == 12 {
+                    st.monsters[0].act = Act::Dying(100);
+                }
+            }
+            watch_blows(&st);
+            st
+        };
+        let st = slid(false);
+        assert!(screen_shake(&st, peak).0 > SHAKE_PX * 0.8, "as it hits the wall");
+        let foes = split_foes(&st).expect("its trail burns");
+        assert!(foes.pools.len() >= 4 && foes.spouts.is_empty() && foes.rest.flames.iter().all(|&f| f == 0));
+        assert_eq!(screen_shake(&slid(true), peak), (0.0, 0.0), "dead on its way it hits nothing");
     }
 
     /// Killed with its hands in the air it strikes nothing, and the other bosses stomp as they did.
@@ -1132,7 +1173,7 @@ mod tests {
             let mut st = blow(theme, cut_short);
             for _ in 0..10 {
                 assert_eq!(screen_shake(&st, 23.0 * FRAC_PI_2), (0.0, 0.0));
-                assert!(split_blown_fire(&st).is_none() && split_shocks(&st).is_none());
+                assert!(split_blown_fire(&st).is_none() && split_foes(&st).is_none());
                 bb_sim::step(&mut st, &[]);
                 watch_blows(&st);
             }

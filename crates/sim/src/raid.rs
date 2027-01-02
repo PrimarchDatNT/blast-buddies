@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{FLAME_CENTER, FLAME_H, FLAME_TICKS, FLAME_V, H, State, TICK_HZ, Tile, W, idx, in_bounds, roll_item};
+use crate::{FLAME_CENTER, FLAME_H, FLAME_LAVA, FLAME_TICKS, FLAME_V, H, State, TICK_HZ, Tile, W, idx, in_bounds, roll_item};
 
 /// Ticks between the warning and the plane reaching the board.
 pub const RAID_WARN: u16 = 150;
@@ -138,7 +138,7 @@ pub(crate) fn update(st: &mut State) {
 fn burn(st: &mut State, x: i32, y: i32, shape: u8) {
     let c = idx(x, y);
     st.flames[c] = FLAME_TICKS;
-    st.flame_shape[c] |= shape;
+    st.flame_shape[c] = st.flame_shape[c] & !FLAME_LAVA | shape;
     st.flame_foe[c] = false;
     if st.tiles[c] == Tile::Crate {
         st.tiles[c] = Tile::Floor;

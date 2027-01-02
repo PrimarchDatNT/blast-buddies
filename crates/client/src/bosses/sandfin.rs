@@ -553,7 +553,7 @@ impl Sandfin {
     /// The hold for a beat, and how fast it is taken.
     fn hold_for(&self, b: &Beat) -> (Hold, f64) {
         match b.what {
-            What::Roam | What::Charge | What::Bolt | What::Weave | What::Other => (STAND, 13.0),
+            What::Roam | What::Charge | What::Bolt | What::Weave | What::Erupt | What::Spin | What::Slide | What::Other => (STAND, 13.0),
             What::Land | What::Rise => match b.left {
                 l if l > OUT => (LURK, 14.0),
                 _ => (BURST, 24.0),
