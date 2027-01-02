@@ -681,7 +681,12 @@ pub fn set_sheet(name: &str, img: HtmlImageElement) {
 /// it, or if it is none, it is drawn from flat parts.
 #[wasm_bindgen]
 pub fn set_model(name: &str, file: &[u8]) -> bool {
-    name == "sandfin" && mesh::set(bb_sim::Boss::Sandfin, file)
+    let boss = match name {
+        "sandfin" => bb_sim::Boss::Sandfin,
+        "spider" => bb_sim::Boss::Spider,
+        _ => return false,
+    };
+    mesh::set(boss, file)
 }
 
 /// Draws a bomb of skin `skin` into a square canvas for the menus; `scale` is

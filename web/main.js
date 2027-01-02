@@ -13,8 +13,8 @@ const cat = JSON.parse(App.catalog());
 // game draws vectors; a round waits for its own (`enter`).
 const BOMB_ART = ['bombs', 'eye', 'storm', 'energy', 'emerald'];
 const PLAY_ART = ['heroes', 'items', 'fin', 'airdrop', 'planes'];
-const MODELS = ['sandfin']; // bosses that are solid
-const BOSS_ART = ['boss', 'crab', 'leopard', 'mole', 'beetle', 'hippo', ...MODELS];
+const MODELS = ['sandfin', 'spider']; // bosses that are solid
+const BOSS_ART = ['boss', 'crab', 'leopard', 'mole', 'hippo', ...MODELS];
 const ART = {
   bombs: BOMB_ART,
   maps: cat.sheets.filter((n) => ![...BOMB_ART, ...PLAY_ART, ...BOSS_ART].includes(n)),

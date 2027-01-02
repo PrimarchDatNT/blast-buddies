@@ -30,7 +30,6 @@ BOSSES = {
     "crab": "ice crab boss",
     "leopard": "leopard boss",
     "mole": "giant mole boss",
-    "beetle": "clockwork rhinoceros beetle boss",
     "hippo": "hippo boss",
     "scorpion": "sand scorpion boss",
 }

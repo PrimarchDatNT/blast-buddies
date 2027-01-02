@@ -113,7 +113,7 @@ pub(super) fn draw_warnings(ctx: &CanvasRenderingContext2d, st: &State, time: f6
     }
 }
 
-/// The beetle's lightning just after it strikes and the hippo's jet, over the
+/// The spider's lightning just after it strikes and the hippo's jet, over the
 /// board.
 pub(super) fn draw_boss_moves(ctx: &CanvasRenderingContext2d, st: &State, time: f64) {
     for m in st.monsters.iter().filter(|m| m.big()) {
@@ -125,7 +125,7 @@ pub(super) fn draw_boss_moves(ctx: &CanvasRenderingContext2d, st: &State, time: 
                 let seed = (time / 60.0) as u32;
                 let lanes = zap_lanes(st, m);
                 // thick and bright: it has to show over the rainbow fire it leaves
-                for (color, width) in [(INK, 11.0), ("#ffd23a", 7.0), ("#fffbe0", 2.8)] {
+                for (color, width) in [("#0b2a12", 12.0), ("#56ff3a", 7.5), ("#f8ffe9", 2.8)] {
                     for (k, &lane) in lanes.iter().enumerate() {
                         bolt(ctx, lane, seed.wrapping_add(k as u32 * 977), color, width);
                     }

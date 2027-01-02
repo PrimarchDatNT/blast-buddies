@@ -29,7 +29,7 @@ pub enum Boss {
     /// Digs in, follows a player underground and comes up under them.
     Mole,
     /// Calls lightning down the row and the column of every player.
-    Beetle,
+    Spider,
     /// Blasts a jet of water along a lane, which washes bombs away.
     Hippo,
     /// Swims under the sand with its fin out, comes up under a player and whirls
@@ -43,7 +43,7 @@ impl Boss {
             maps::MEADOW => Boss::Mole,
             // no boss map is a Christmas one yet: the crab carries ice, so it would fit
             maps::FROST | maps::CHRISTMAS => Boss::Crab,
-            maps::WORKSHOP => Boss::Beetle,
+            maps::WORKSHOP => Boss::Spider,
             maps::JUNGLE => Boss::Leopard,
             maps::LAKE => Boss::Hippo,
             maps::DESERT => Boss::Sandfin,
@@ -105,7 +105,7 @@ pub enum Act {
     /// The digger coming up at `to`, the top-left cell it will stand on: it
     /// gets there in `t` ticks and catches whoever is there.
     Rise { t: u16, to: (u8, u8) },
-    /// The beetle's lightning: the rows and columns of the cells in `at`
+    /// The spider's lightning: the rows and columns of the cells in `at`
     /// are marked, then struck at ZAP_CHARGE. `t` counts up from the start.
     Zap { t: u16, at: [Option<(u8, u8)>; 4] },
     /// The hippo filling its cheeks, then from SPRAY_CHARGE blasting water
@@ -761,7 +761,7 @@ fn start_attack(st: &mut State, k: usize, targets: &[(i32, i32)]) {
                 Act::Stomp(STOMP_TICKS)
             }
             Boss::Mole | Boss::Sandfin if !targets.is_empty() => Act::Dig(DIG_TICKS),
-            Boss::Beetle if !targets.is_empty() => {
+            Boss::Spider if !targets.is_empty() => {
                 let mut cells = targets.to_vec();
                 for i in (1..cells.len()).rev() {
                     let j = st.rand() as usize % (i + 1);
@@ -778,7 +778,7 @@ fn start_attack(st: &mut State, k: usize, targets: &[(i32, i32)]) {
                 st.monsters[k].facing = dir;
                 Act::Spray { t: 0, dir }
             }
-            Boss::Mole | Boss::Beetle | Boss::Hippo | Boss::Sandfin => Act::Stomp(STOMP_TICKS),
+            Boss::Mole | Boss::Spider | Boss::Hippo | Boss::Sandfin => Act::Stomp(STOMP_TICKS),
         }
     };
     st.monsters[k].act = act;
@@ -895,7 +895,7 @@ fn run_cells(((x0, y0), (x1, y1)): ((i32, i32), (i32, i32))) -> impl Iterator<It
     (0..=n).map(move |r| idx(x0 + dx * r, y0 + dy * r))
 }
 
-/// Where the beetle's lightning runs: the row and the column of each marked
+/// Where the spider's lightning runs: the row and the column of each marked
 /// cell out to the walls, as their first and last cells, rows first. Crates
 /// do not stop it.
 pub fn zap_lanes(st: &State, m: &Monster) -> Vec<((i32, i32), (i32, i32))> {

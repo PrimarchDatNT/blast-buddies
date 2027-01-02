@@ -5,11 +5,11 @@
 //!
 //! Its own axes: forward, sideways (to its left, seen from above with y down), up.
 
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{PI, TAU};
 
 use bb_sim::{Boss, Dir, H, W};
 
-use super::{Beat, Body, Ctx, Drive, What};
+use super::{Beat, Body, Ctx, Drive, What, askew, bearing, round, still, turning};
 use crate::mesh::{self, Bone, Light};
 use crate::rig::{Foot, Gait, Point, Turn, STEP, Spring, V3, add, but, cross, dice, dot, joint, leash, len, mix, mix3, mul, smooth, sub, unit, wrap};
 use crate::solid::{self, Bead, Loft, Look, Mark, Part, Rgb, Ring, Run, SP, Skin, rgb};
@@ -183,25 +183,6 @@ const OVER: f64 = 2.1;
 const TAIL: usize = 8;
 const TAIL_LEN: f64 = 1.18;
 
-/// Where the body points going `d`, as an angle from +x to +y.
-fn bearing(d: Dir) -> f64 {
-    match d {
-        Dir::Right => 0.0,
-        Dir::Left => PI,
-        Dir::Down => FRAC_PI_2,
-        Dir::Up => -FRAC_PI_2,
-    }
-}
-
-/// How far to turn from `goal` to go `d`. Right about, it shows its face on the way from
-/// one side to the other, and the side (1 right, -1 left) it last went between up and down.
-fn turning(goal: f64, d: Dir, side: f64) -> f64 {
-    let by = wrap(bearing(d) - goal);
-    let (y, x) = (goal + by / 2.0).sin_cos();
-    let wrong = if matches!(d, Dir::Left | Dir::Right) { y < 0.0 } else { x * side < 0.0 };
-    if by.abs() > PI - 0.01 && wrong { by - by.signum() * TAU } else { by }
-}
-
 pub struct Sandfin {
     t: f64,
     /// Where it is, as the feet see it: the floor drawn out so that a cell down the board
@@ -373,12 +354,6 @@ type Axes<'a> = dyn Fn(f64, f64, f64) -> V3 + 'a;
 fn ring(at: &Axes, f: f64, z: f64, w: f64, h: f64) -> Ring {
     let m = at(f, 0.0, z);
     Ring { at: m, a: sub(at(f, w, z), m), b: sub(at(f, 0.0, z + h), m) }
-}
-
-/// `(f, s)` turned by `yaw`.
-fn round(yaw: f64, f: f64, s: f64) -> (f64, f64) {
-    let (n, c) = yaw.sin_cos();
-    (c * f - n * s, n * f + c * s)
 }
 
 impl Sandfin {
@@ -578,7 +553,7 @@ impl Sandfin {
     /// The hold for a beat, and how fast it is taken.
     fn hold_for(&self, b: &Beat) -> (Hold, f64) {
         match b.what {
-            What::Roam | What::Other => (STAND, 13.0),
+            What::Roam | What::Charge | What::Bolt | What::Other => (STAND, 13.0),
             What::Land | What::Rise => match b.left {
                 l if l > OUT => (LURK, 14.0),
                 _ => (BURST, 24.0),
@@ -1118,15 +1093,6 @@ fn depth(b: &Beat) -> f64 {
     }
 }
 
-/// What of `q` is square to `d`, one long.
-fn askew(q: V3, d: V3) -> V3 {
-    unit(sub(q, mul(d, dot(q, d))))
-}
-
-fn still(p: V3) -> Point {
-    Point { p, v: [0.0; 3] }
-}
-
 impl Body for Sandfin {
     fn step(&mut self, dt: f64, d: &Drive) {
         if dt <= 0.0 {
@@ -1190,6 +1156,10 @@ impl Body for Sandfin {
         &self.landed
     }
 
+    fn digs(&self) -> bool {
+        true
+    }
+
     fn deep(&self) -> f64 {
         self.deep.x
     }
@@ -1234,28 +1204,6 @@ impl Body for Sandfin {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Up, down and sideways are straight, and right about it goes the short way, by its
-    /// face or by the side it last showed.
-    #[test]
-    fn it_faces_the_four_ways_straight() {
-        let ways = [Dir::Right, Dir::Down, Dir::Left, Dir::Up];
-        for side in [1.0, -1.0] {
-            for from in ways {
-                for to in ways {
-                    let goal = bearing(from) + 2.0 * TAU;
-                    let by = turning(goal, to, side);
-                    assert!(by.abs() < PI + 1e-9, "{from:?} to {to:?} turns by {by}");
-                    assert!(wrap(goal + by - bearing(to)).abs() < 1e-9, "{from:?} to {to:?} ends elsewhere");
-                }
-            }
-            let mid = |from: Dir, to: Dir| (bearing(from) + turning(bearing(from), to, side) / 2.0).sin_cos();
-            assert!(mid(Dir::Left, Dir::Right).0 > 0.99 && mid(Dir::Right, Dir::Left).0 > 0.99, "turns its back on the viewer");
-            assert!(mid(Dir::Up, Dir::Down).1 * side > 0.99 && mid(Dir::Down, Dir::Up).1 * side > 0.99, "turns by the other side");
-        }
-        let across = |d: Dir| bearing(d).sin_cos();
-        assert!(across(Dir::Left).0.abs() < 1e-9 && across(Dir::Down).1.abs() < 1e-9);
-    }
 
     /// As it gets angry one tusk breaks, once: what comes off starts where it was, flies
     /// without a jump, stands in the sand and is gone; and a boss of a new round is whole.

@@ -30,7 +30,6 @@ pub enum Sheet {
     /// The bosses of the meadow, the workshop and the lake, laid out like the
     /// turtle.
     Mole,
-    Beetle,
     Hippo,
     /// The frost, the workshop, the volcano and Christmas Eve, laid out like the jungle.
     Frost,
@@ -67,7 +66,7 @@ pub enum Sheet {
 }
 
 /// File name and cell side in pixels, in the order of `Sheet`.
-const SHEETS: [(&str, f64); 32] = [
+const SHEETS: [(&str, f64); 31] = [
     ("planes", 256.0),
     ("boss", 320.0),
     ("crab", 320.0),
@@ -78,7 +77,6 @@ const SHEETS: [(&str, f64); 32] = [
     ("desert", 160.0),
     ("meadow", 160.0),
     ("mole", 320.0),
-    ("beetle", 320.0),
     ("hippo", 320.0),
     ("frost", 160.0),
     ("workshop", 160.0),
@@ -167,7 +165,7 @@ mod tests {
     fn each_sheet_has_its_own_file() {
         use Sheet::*;
         let all = [
-            Planes, Boss, Crab, Leopard, Bombs, Jungle, Lake, Desert, Meadow, Mole, Beetle, Hippo, Frost, Workshop, Lava, Christmas, MeadowBrush,
+            Planes, Boss, Crab, Leopard, Bombs, Jungle, Lake, Desert, Meadow, Mole, Hippo, Frost, Workshop, Lava, Christmas, MeadowBrush,
             FrostBrush, WorkshopBrush, LavaBrush, JungleBrush, LakeBrush, DesertBrush, Airdrop, Energy, Emerald, Storm, Eye, Fin,
             Farm, Landmarks, Critters,
         ];
