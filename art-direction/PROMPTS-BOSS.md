@@ -1,6 +1,6 @@
 # Prompt Gemini (Nano Banana): boss, bom, gạch rừng, nhân vật bot
 
-Mười sáu bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-<boss|crab|leopard>.webp`, `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`, `lake/gemini-lake.webp`, `desert/gemini-desert.webp`, `beasts/gemini-<tiger|leopard|cow|bear|mouse|dragon|walrus|duck|meerkat>.webp`.
+Mười sáu bảng trên nền hồng cánh sen `#FF00FF`. Ảnh gốc: `boss/gemini-<crab|leopard>.webp` (bảng Rùa Hoả Sơn đã xoá khi boss này thành mô hình 3D, xem `blender/fortress.py`; prompt giữ lại vì hai bảng sau vẽ theo bố cục của nó), `bombs/gemini-bombs.webp`, `jungle/gemini-jungle.webp`, `lake/gemini-lake.webp`, `desert/gemini-desert.webp`, `beasts/gemini-<tiger|leopard|cow|bear|mouse|dragon|walrus|duck|meerkat>.webp`.
 
 Đính kèm:
 

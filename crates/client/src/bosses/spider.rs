@@ -9,8 +9,9 @@
 
 use std::f64::consts::TAU;
 
-use bb_sim::{Boss, Dir, H, W};
+use bb_sim::{Boss, Dir};
 
+use super::stiff::{Flying, along, bone, joined, on_board};
 use super::{Beat, Body, Ctx, Drive, What, askew, bearing, round, still, turning};
 use crate::mesh::{self, BONES, Bone, Frame, Light, NONE};
 use crate::rig::{Foot, Gait, Point, Turn, STEP, Spring, V3, add, but, cross, dice, joint, len, mix, mix3, mul, smooth, sub, unit, wrap};
@@ -141,11 +142,8 @@ const WAIST_TURNS: f64 = 0.50;
 /// How long the scythes take to come down, and the pod to fling its webs, in seconds.
 const STRIKE: f64 = 0.15;
 const FLUNG: f64 = 0.10;
-/// The wing case that is blown off, and for how long it flies, lies there and sinks, in seconds.
+/// The wing case that is blown off.
 const LOST: usize = 1;
-const FLIES: f64 = 0.75;
-const LIES: f64 = 2.0;
-const SINKS: f64 = 0.6;
 /// The middle of it in the model, and how high that is as it lies on the floor.
 const CASE: V3 = [-0.97, 0.30, 1.18];
 const LYING: f64 = 0.10;
@@ -164,32 +162,6 @@ fn height(left: f64) -> f64 {
     11.0 * left.max(0.0).powf(1.25)
 }
 
-/// Where on the board it is, as the feet see it.
-fn on_board(d: &Drive) -> V3 {
-    [d.at.0 / SIZE, d.at.1 / SP / SIZE, 0.0]
-}
-
-/// `p` of the model turned about `at` (forward, up): its front up by `up` and round by `yaw`.
-fn joined(p: V3, at: (f64, f64), up: f64, yaw: f64) -> V3 {
-    let ((n, c), f, z) = (up.sin_cos(), p[0] - at.0, p[2] - at.1);
-    let (f, s) = round(yaw, f * c - z * n, p[1]);
-    let z = (p[0] - at.0) * n + z * c;
-    [at.0 + f, s, at.1 + z]
-}
-
-/// What a bone does that takes the model where `of` takes its points.
-fn bone(of: impl Fn(V3) -> V3) -> Bone {
-    let o = of([0.0; 3]);
-    let [x, y, z] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|e| sub(of(e), o));
-    [0, 1, 2].map(|k| [x[k], y[k], z[k], o[k]])
-}
-
-/// The bone of a part drawn along x from its joint at `at`: `x` its way and how much longer
-/// it is drawn than it is, `y` across it.
-fn along(Frame { at, axes: [x, y, z] }: Frame) -> Bone {
-    [0, 1, 2].map(|k| [x[k], y[k], z[k], at[k]])
-}
-
 /// A leg as it stands, round the spot the spider is over.
 struct Leg {
     hip: V3,
@@ -198,49 +170,6 @@ struct Leg {
     tip: V3,
     /// Across it, level.
     across: V3,
-}
-
-/// A wing case on its way off.
-struct Flying {
-    /// The seconds since.
-    t: f64,
-    /// Where its middle was, on the board, and where it comes to lie.
-    from: V3,
-    to: V3,
-    /// What it was when it broke, as it was held then.
-    was: Bone,
-    /// What it turns over about.
-    about: V3,
-}
-
-impl Flying {
-    /// Where its middle is on the board.
-    fn at(&self) -> V3 {
-        let k = (self.t / FLIES).min(1.0);
-        let gone = ((self.t - FLIES - LIES) / SINKS).clamp(0.0, 1.0);
-        // it bounces once
-        let b = ((self.t - FLIES) / 0.24).clamp(0.0, 1.0);
-        let [x, y, z] = mix3(self.from, self.to, k);
-        [x, y, z + 1.5 * 4.0 * k * (1.0 - k) + 0.14 * 4.0 * b * (1.0 - b) - 0.7 * gone * gone]
-    }
-
-    fn done(&self) -> bool {
-        self.t > FLIES + LIES + SINKS
-    }
-
-    /// The bone that holds it, `off` from the board to where it is drawn.
-    fn bone(&self, off: V3) -> Bone {
-        // twice over, and down level
-        let (n, c) = (2.0 * TAU * smooth(self.t / FLIES)).sin_cos();
-        let level = smooth(self.t / FLIES);
-        let turn = |v: V3| {
-            let a = self.about;
-            add(add(mul(v, c), mul(cross(a, v), n)), mul(a, crate::rig::dot(a, v) * (1.0 - c)))
-        };
-        let here = add(self.at(), off);
-        let flat = |v: V3| [v[0], v[1], v[2] * mix(1.0, 0.85, level)];
-        bone(|p| add(here, flat(turn(sub(mesh::put(&self.was, p), self.from)))))
-    }
 }
 
 pub struct Spider {
@@ -287,7 +216,7 @@ pub struct Spider {
 impl Spider {
     pub fn new(d: &Drive) -> Spider {
         let yaw = bearing(d.dir);
-        let at = on_board(d);
+        let at = on_board(d, SIZE);
         let slow = Spring::new;
         let high = if d.beat.what == What::Land { height(d.beat.left) } else { 0.0 };
         let mut b = Spider {
@@ -531,10 +460,8 @@ impl Spider {
         let from = self.on_case(LOST, case);
         let was = bone(|p| self.on_case(LOST, p));
         let (x, y) = round(self.pod.x, -0.75, SIDES[LOST] * 1.0);
-        // not over the edge of the board
-        let to = [(from[0] + x).clamp(0.6 / SIZE, (W as f64 - 0.6) / SIZE), (from[1] + y).clamp(0.4 / SP / SIZE, (H as f64 - 0.8) / SP / SIZE), LYING];
         let (fx, fy) = round(self.pod.x, 1.0, 0.0);
-        self.flying = Some(Flying { t: 0.0, from, to, was, about: [fx, fy, 0.0] });
+        self.flying = Some(Flying::new(was, from, (x, y), LYING, [fx, fy, 0.0], SIZE));
         self.broken = true;
         self.roll.v -= SIDES[LOST] * 3.0;
         self.sway.v += 4.0;
@@ -605,12 +532,8 @@ impl Spider {
         }
         self.tread(dt, d, v);
 
-        if let Some(f) = &mut self.flying {
-            let flew = f.t < FLIES;
-            f.t += dt;
-            if flew && f.t >= FLIES {
-                self.landed.push(((f.to[0] - self.at[0]) * SIZE, (f.to[1] - self.at[1]) * SP * SIZE));
-            }
+        if let Some(f) = &mut self.flying && f.step(dt) {
+            self.landed.push(((f.to[0] - self.at[0]) * SIZE, (f.to[1] - self.at[1]) * SP * SIZE));
         }
         self.flying.take_if(|f| f.done());
 
@@ -840,7 +763,7 @@ impl Body for Spider {
         if dt <= 0.0 {
             return;
         }
-        let at = on_board(d);
+        let at = on_board(d, SIZE);
         // put elsewhere all at once: all of it is there
         let by = sub(at, self.at);
         if len(by) > 1.5 {
@@ -894,7 +817,7 @@ impl Body for Spider {
             let l = self.stands(n);
             vec![(l.hip, 0.10), (l.knee, 0.11), (l.ankle, 0.08), (l.tip, 0.05)]
         });
-        let case = self.flying.iter().filter(|f| f.t < FLIES + LIES).map(|f| (here(f.at()), 0.30)).collect();
+        let case = self.flying.iter().filter(|f| f.lies()).map(|f| (here(f.at()), 0.30)).collect();
         [chest, pod, head, case].into_iter().chain(legs).map(|line| line.into_iter().map(spot).collect()).collect()
     }
 
@@ -937,6 +860,7 @@ impl Body for Spider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bosses::stiff::{FLIES, LIES, SINKS};
 
     fn beat(what: What) -> Beat {
         Beat { what, k: 0.5, left: 0.5 }

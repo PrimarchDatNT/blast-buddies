@@ -28,13 +28,13 @@ const WHITE: &str = "#fbfff0";
 pub(super) struct Shock {
     pub(super) cell: usize,
     /// The middle of it on the floor.
-    at: (f64, f64),
+    pub(super) at: (f64, f64),
     /// How many cells out from the spider it is: 0 right beside it.
     out: i32,
     /// Ticks since it went off; below 0 it has not yet.
-    t: f64,
+    pub(super) t: f64,
     /// Ticks its fire has left.
-    left: f64,
+    pub(super) left: f64,
 }
 
 impl Shock {
@@ -62,7 +62,7 @@ impl Shock {
     }
 
     /// A number from 0 to 1, the same for this cell every frame.
-    fn rnd(&self, k: u32) -> f64 {
+    pub(super) fn rnd(&self, k: u32) -> f64 {
         (cell_hash(self.cell, k) % 1000) as f64 / 1000.0
     }
 }

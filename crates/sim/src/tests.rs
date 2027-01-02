@@ -1218,6 +1218,62 @@ fn a_web_holds_whoever_steps_on_it() {
     assert!(st.players[0].x > x && st.players[0].webbed == 0, "free again");
 }
 
+/// Where the tortoise has slid in its shell lava burns for two seconds: it catches heroes,
+/// spares the tortoise and what lies there, and a blast blows it away. The crab leaves none.
+#[test]
+fn a_sliding_tortoise_leaves_lava_behind() {
+    let slid = |theme: u8, dir: Dir| {
+        let mut st = arena(&[(1, 1)]);
+        st.theme = theme;
+        boss_at(&mut st, 8, 6);
+        (st.monsters[0].facing, st.monsters[0].act) = (dir, Act::Slide);
+        st
+    };
+    let burning = |st: &State| -> Vec<usize> { (0..CELLS).filter(|&c| st.flames[c] > 0).collect() };
+    for dir in Dir::ALL {
+        let mut st = slid(maps::LAVA, dir);
+        st.items[idx(8, 6)] = Some(Item::Shield);
+        let hp = st.monsters[0].hp;
+        let mut ticks = 0;
+        while st.monsters[0].act == Act::Slide {
+            let under = st.monsters[0].cells();
+            hold(&mut st, 0, IDLE, 1);
+            ticks += 1;
+            // never further ahead than it is
+            let (dx, dy) = dir.delta();
+            let front = under.iter().map(|(x, y)| x * dx + y * dy).max().unwrap();
+            assert!(burning(&st).iter().all(|&c| (c as i32 % W) * dx + (c as i32 / W) * dy <= front));
+        }
+        let (ax, ay) = st.monsters[0].anchor();
+        let gone = (ax - 8).abs() + (ay - 6).abs();
+        let lava = burning(&st);
+        assert!(gone > 2 && lava.len() as i32 == 2 * gone, "{dir:?}: {} cells of {gone} gone", lava.len());
+        assert!(lava.iter().all(|&c| st.flame_shape[c] == FLAME_LAVA && st.flame_foe[c] && !st.monsters[0].cells().contains(&(c as i32 % W, c as i32 / W))));
+        assert!(st.items[idx(8, 6)].is_some() && st.monsters[0].hp == hp, "{dir:?}: what lies there stays, and it is not hurt");
+
+        // one cell burns away, a blast blows another one out
+        let c = idx(8 + (dir == Dir::Left) as i32, 6 + (dir == Dir::Up) as i32);
+        let mut blown = st.clone();
+        ignite(&mut blown, c, FLAME_H, false, &vec![false; CELLS]);
+        assert_eq!((blown.flames[c], blown.flame_shape[c]), (FLAME_TICKS, FLAME_H));
+        let left = st.flames[c] as u32;
+        assert!(left + ticks >= monsters::LAVA_TICKS as u32, "{left} ticks left after {ticks}");
+        let mut on = st.clone();
+        (on.players[0].x, on.players[0].y) = (center(c as i32 % W), center(c as i32 / W));
+        hold(&mut on, 0, IDLE, 1);
+        assert!(on.players[0].trapped > 0, "{dir:?}: whoever steps in is caught");
+        hold(&mut st, 0, IDLE, left);
+        assert!(st.flames[c] == 0 && st.flame_shape[c] == 0);
+    }
+    let mut crab = slid(maps::FROST, Dir::Right);
+    let mut ticks = 0;
+    while crab.monsters[0].act == Act::Slide {
+        hold(&mut crab, 0, IDLE, 1);
+        ticks += 1;
+        assert!(ticks < 200 && burning(&crab).is_empty(), "after {ticks} ticks: {:?}", burning(&crab));
+    }
+}
+
 /// A shield takes the web: both are gone, one shield to a web, and the player walks on.
 #[test]
 fn a_shield_and_a_web_take_each_other() {

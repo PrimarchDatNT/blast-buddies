@@ -26,7 +26,6 @@ SIDE = 640
 CELLS = 17
 # the sheets' names, and what each is
 BOSSES = {
-    "boss": "volcano turtle boss",
     "crab": "ice crab boss",
     "leopard": "leopard boss",
     "mole": "giant mole boss",

@@ -14,9 +14,7 @@ use crate::heroes;
 pub enum Sheet {
     /// Tinted: the silhouette in ink, for the shadow.
     Planes,
-    /// The volcano turtle. Tinted, like the other bosses: white, for the flash
-    /// after a hit.
-    Boss,
+    /// The ice crab. Tinted, like the other bosses: white, for the flash after a hit.
     Crab,
     Leopard,
     /// Tinted: red, for the last moments of the fuse.
@@ -66,9 +64,8 @@ pub enum Sheet {
 }
 
 /// File name and cell side in pixels, in the order of `Sheet`.
-const SHEETS: [(&str, f64); 31] = [
+const SHEETS: [(&str, f64); 30] = [
     ("planes", 256.0),
-    ("boss", 320.0),
     ("crab", 320.0),
     ("leopard", 320.0),
     ("bombs", 128.0),
@@ -165,7 +162,7 @@ mod tests {
     fn each_sheet_has_its_own_file() {
         use Sheet::*;
         let all = [
-            Planes, Boss, Crab, Leopard, Bombs, Jungle, Lake, Desert, Meadow, Mole, Hippo, Frost, Workshop, Lava, Christmas, MeadowBrush,
+            Planes, Crab, Leopard, Bombs, Jungle, Lake, Desert, Meadow, Mole, Hippo, Frost, Workshop, Lava, Christmas, MeadowBrush,
             FrostBrush, WorkshopBrush, LavaBrush, JungleBrush, LakeBrush, DesertBrush, Airdrop, Energy, Emerald, Storm, Eye, Fin,
             Farm, Landmarks, Critters,
         ];

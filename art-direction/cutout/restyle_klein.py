@@ -124,7 +124,6 @@ LAVA = [
 # sheet: (picture under art-direction/, columns, rows, prompt, style picture, subject);
 # a list of prompts, one a cell, instead draws each cell from its words alone
 SHEETS = {
-    "boss": ("boss/gemini-boss.webp", 3, 3, TOY, None, "giant turtle boss monster"),
     "crab": ("boss/gemini-crab.webp", 3, 3, TOY, None, "giant ice crab boss monster"),
     "leopard-boss": ("boss/gemini-leopard.webp", 3, 3, TOY, None, "big leopard boss monster"),
     "bombs": ("bombs/gemini-bombs.webp", 3, 2, ICON, "items", "bomb"),
@@ -244,13 +243,12 @@ def pack_backdrops(only: list[str] | None = None) -> None:
 # after the subject}}. Redraws with a note are seed 8 in PICKS.
 DIZZY = ", sitting on the floor and dizzy, with big black-and-white spiral swirl eyes,"
 NOTES = {
-    "boss": {5: DIZZY},
 }
 
 # seeds picked by eye for cells whose first render was off: {sheet: {cell: seed}}
 PICKS: dict[str, dict] = {
     # dizzy: seed 8 with the spiral eyes NOTES asks for
-    **{name: {5: 8} for name in ("boss", "crab", "leopard-boss")},
+    **{name: {5: 8} for name in ("crab", "leopard-boss")},
     # straight-sided tubs and crates; the lily pad and the rope of seed 7
     "lake": {0: 8, 1: 8, 2: 8, 3: 7, 4: 8, 5: 7, 6: 7, 7: 8, 8: 8},
     # the crate with its wooden lid showing

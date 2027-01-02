@@ -8,16 +8,21 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use bb_sim::monsters::{BOSS_DYING_TICKS, DAZED_TICKS, DIG_TICKS, LAND_TICKS, RISE_TICKS, ROAR_TICKS, STOMP_TICKS, STORM_TICKS, WEAVE_TICKS, ZAP_CHARGE, ZAP_SHOW};
+use bb_sim::monsters::{BOSS_DYING_TICKS, DAZED_TICKS, DIG_TICKS, ERUPT_TICKS, LAND_TICKS, RISE_TICKS, ROAR_TICKS, SPIN_TICKS, STOMP_TICKS, STORM_TICKS, WEAVE_TICKS, ZAP_CHARGE, ZAP_SHOW};
 use bb_sim::{Act, Boss, Dir, Monster, TICK_HZ, TILE};
 use web_sys::CanvasRenderingContext2d;
 
 use crate::rig::{Point, V3, dot, mul, sub, unit, wrap};
 
+mod fortress;
 mod sandfin;
 mod spider;
+mod stiff;
 
 type Ctx = CanvasRenderingContext2d;
+
+/// How many ticks before the end of an eruption each of the tortoise's mortars fires.
+pub const SHOT_TICKS: [u16; 3] = [29, 17, 5];
 
 /// What a boss is doing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,6 +41,11 @@ pub enum What {
     Bolt,
     /// Spinning the webs it throws at the end of it.
     Weave,
+    /// Firing its mortars.
+    Erupt,
+    /// Drawn into its shell, and off in it.
+    Spin,
+    Slide,
     Dazed,
     Dying,
     /// A move that only some other boss has.
@@ -67,6 +77,9 @@ pub fn beat(act: Act) -> Beat {
         Act::Zap { t, .. } if t < ZAP_CHARGE => of(What::Charge, ZAP_CHARGE - t, ZAP_CHARGE),
         Act::Zap { t, .. } => of(What::Bolt, (ZAP_CHARGE + ZAP_SHOW).saturating_sub(t), ZAP_SHOW),
         Act::Weave(t) => of(What::Weave, t, WEAVE_TICKS),
+        Act::Erupt(t) => of(What::Erupt, t, ERUPT_TICKS),
+        Act::Spin(t) => of(What::Spin, t, SPIN_TICKS),
+        Act::Slide => of(What::Slide, 1, 2),
         Act::Dazed(t) => of(What::Dazed, t, DAZED_TICKS),
         Act::Dying(t) => of(What::Dying, t, BOSS_DYING_TICKS),
         _ => of(What::Other, 1, 2),
@@ -137,6 +150,7 @@ pub fn body(boss: Boss, d: &Drive) -> Option<Box<dyn Body>> {
     match boss {
         Boss::Sandfin => Some(Box::new(sandfin::Sandfin::new(d))),
         Boss::Spider => Some(Box::new(spider::Spider::new(d))),
+        Boss::Turtle => Some(Box::new(fortress::Fortress::new(d))),
         _ => None,
     }
 }
@@ -192,7 +206,7 @@ mod tests {
     use bb_sim::Kind;
 
     const FRAME: f64 = 1.0 / 60.0;
-    const WITH_BODIES: [Boss; 2] = [Boss::Sandfin, Boss::Spider];
+    const WITH_BODIES: [Boss; 3] = [Boss::Sandfin, Boss::Spider, Boss::Turtle];
 
     /// A boss that does one thing after another, tick by tick, as the rules have it.
     struct Show {
@@ -234,7 +248,11 @@ mod tests {
 
     /// Every act of `boss`, the way they follow one another in a round.
     fn moves(boss: Boss) -> &'static [Move] {
-        if boss == Boss::Spider { &SPIDERS } else { &SANDFINS }
+        match boss {
+            Boss::Spider => &SPIDERS,
+            Boss::Turtle => &FORTRESSES,
+            _ => &SANDFINS,
+        }
     }
 
     const SANDFINS: [Move; 8] = [
@@ -253,6 +271,16 @@ mod tests {
         (Act::Roar, ROAR_TICKS, 0.0),
         (|t| Act::Zap { t: ZAP_CHARGE + ZAP_SHOW - 1 - t, at: [None; 4] }, ZAP_CHARGE + ZAP_SHOW, 0.0),
         (Act::Weave, WEAVE_TICKS, 0.0),
+        (Act::Dazed, DAZED_TICKS, 0.0),
+    ];
+
+    const FORTRESSES: [Move; 7] = [
+        (|_| Act::Roam, 70, 1.6),
+        (Act::Stomp, STOMP_TICKS, 0.0),
+        (Act::Roar, ROAR_TICKS, 0.0),
+        (Act::Erupt, ERUPT_TICKS, 0.0),
+        (Act::Spin, SPIN_TICKS, 0.0),
+        (|_| Act::Slide, 50, 8.8),
         (Act::Dazed, DAZED_TICKS, 0.0),
     ];
 
@@ -348,6 +376,64 @@ mod tests {
         }
     }
 
+    /// The tortoise goes on four feet, two and two and crosswise, as far down the board as
+    /// across it: a step is long and slow, and what stands there stands still.
+    #[test]
+    fn four_heavy_feet() {
+        for v in [1.29, 1.76] {
+            for dir in [Dir::Up, Dir::Down, Dir::Left, Dir::Right] {
+                let mut s = Show::new(Boss::Turtle);
+                s.act(|_| Act::Roam, 90, dir, 0.0);
+                assert!(s.body.landed().is_empty(), "it stamps where it stands");
+                let feet = |s: &Show| -> Vec<V3> { s.body.points().iter().filter(|p| ["foot", "paw"].contains(&p.0)).map(|p| [p.1[0] + s.d.at.0, p.1[1] + s.d.at.1 / crate::solid::SP, p.1[2]]).collect() };
+                let (mut steps, mut high, mut last) = (0, 0.0f64, feet(&s));
+                for t in 0..360 {
+                    s.tick(Act::Roam, dir, v);
+                    steps += if t < 60 { 0 } else { s.body.landed().len() };
+                    let now = feet(&s);
+                    let (down, slid) = now.iter().zip(&last).filter(|(a, _)| a[2] < 0.02).fold((0, 0.0f64), |k, (a, b)| (k.0 + 1, k.1 + len(sub(*a, *b))));
+                    assert!(t < 60 || down >= 1, "{dir:?} at {v}: {down} feet on the floor");
+                    assert!(t < 60 || slid < 0.15 * f64::from(down), "{dir:?} at {v}: what stands slides by {slid:.2}");
+                    high = now.iter().fold(high, |h, p| h.max(p[2]));
+                    last = now;
+                }
+                let long = 4.0 * 5.0 * v / steps as f64;
+                assert!((0.92..1.16).contains(&long) && (0.14..0.36).contains(&high), "{dir:?} at {v}: {steps} steps of {long:.2} cells, {high:.2} high");
+            }
+        }
+    }
+
+    /// Drawn into its shell it spins, all of it inside, and it faces its way again when it has
+    /// come out.
+    #[test]
+    fn a_shell_spins_shut_and_opens_again() {
+        for dir in [Dir::Up, Dir::Down, Dir::Left, Dir::Right] {
+            let mut s = Show::new(Boss::Turtle);
+            s.act(|_| Act::Roam, 60, dir, 0.0);
+            let beak = |s: &Show| s.body.points()[0].1;
+            let before = beak(&s);
+            s.act(Act::Spin, SPIN_TICKS, dir, 0.0);
+            let rim = |s: &Show| s.body.points().iter().find(|p| p.0 == "rim").unwrap().1;
+            let mut round = 0.0;
+            for _ in 0..30 {
+                let was = rim(&s);
+                s.tick(Act::Slide, dir, 8.8);
+                let now = rim(&s);
+                round += wrap(now[1].atan2(now[0]) - was[1].atan2(was[0]));
+                // it is to be seen where it hits
+                let rims = s.body.points().iter().filter(|p| p.0 == "rim").fold((0.0, 0.0), |m, (_, p)| (m.0 + p[0] / 4.0, m.1 + p[1] / 4.0));
+                assert!(rims.0.hypot(rims.1) < 0.14, "{dir:?}: the shell is {rims:?} from where it is");
+                for (name, p) in s.body.points().iter().filter(|p| ["beak", "horn", "tail", "knee", "paw", "foot"].contains(&p.0)) {
+                    assert!(p[0].hypot(p[1]) < 0.92 && p[2] > -0.05, "{dir:?}: its {name} is out at {p:?}");
+                }
+            }
+            assert!(round > TAU, "{dir:?}: half a second turns it by {round:.1}");
+            s.act(Act::Dazed, DAZED_TICKS, dir, 0.0);
+            s.act(|_| Act::Roam, 90, dir, 0.0);
+            assert!(len(sub(before, beak(&s))) < 0.08, "{dir:?}: from {before:?} to {:?}", beak(&s));
+        }
+    }
+
     /// A storm is over when the rules say so: it comes round to where it goes, and stops.
     #[test]
     fn a_whirl_comes_to_rest() {
@@ -367,15 +453,16 @@ mod tests {
         }
     }
 
-    /// The claws, or the scythes, are high while the floor warns, and in it when it burns.
+    /// The claws, the scythes or the front feet are high while the floor warns, and on it when it
+    /// burns.
     #[test]
     fn a_stomp_strikes_when_the_rules_do() {
-        for (boss, name) in [(Boss::Sandfin, "claw"), (Boss::Spider, "scythe")] {
+        for (boss, name, high) in [(Boss::Sandfin, "claw", 1.2), (Boss::Spider, "scythe", 1.2), (Boss::Turtle, "paw", 0.9)] {
             for dir in [Dir::Up, Dir::Down, Dir::Left, Dir::Right] {
                 let mut s = Show::new(boss);
                 s.act(|_| Act::Roam, 30, dir, 0.0);
                 s.act(|t| Act::Stomp(t + 12), STOMP_TICKS - 12, dir, 0.0);
-                assert!(s.highest(name) > 1.2, "{boss:?}, {dir:?}: up {:.2}", s.highest(name));
+                assert!(s.highest(name) > high, "{boss:?}, {dir:?}: up {:.2}", s.highest(name));
                 s.act(Act::Stomp, 12, dir, 0.0);
                 assert!(s.highest(name) < 0.25, "{boss:?}, {dir:?}: down {:.2}", s.highest(name));
             }
@@ -419,7 +506,8 @@ mod tests {
         assert!(posed(Boss::Spider, &m).unwrap().deep() == 0.0);
         m.act = Act::Land(LAND_TICKS);
         assert!(posed(Boss::Spider, &m).unwrap().deep() < -5.0, "it hangs on its thread");
-        assert!(posed(Boss::Turtle, &m).is_none(), "that one is a picture itself");
+        assert!(posed(Boss::Turtle, &m).unwrap().deep() < -5.0, "it falls out of the sky");
+        assert!(posed(Boss::Crab, &m).is_none(), "that one is a picture itself");
     }
 
     /// Up, down and sideways are straight, and right about it goes the short way, by its

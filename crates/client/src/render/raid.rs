@@ -1,7 +1,8 @@
 //! Air raids and gift drops: warnings, the plane, its fire as explosions; the sandfin's blow,
-//! that goes off the same way, and the spider's, that is electric (`shocks`); the screen shake.
+//! that goes off the same way, the spider's, that is electric (`shocks`), and the tortoise's,
+//! that throws up lava (`lava`); the screen shake.
 
-use bb_sim::Boss;
+use bb_sim::{Boss, FLAME_LAVA};
 
 use super::*;
 
@@ -132,7 +133,8 @@ pub(super) fn recent_raid(st: &State) -> Option<(Raid, u32)> {
     (t <= Raid::lands(r.steps() - 1) as u32 + FLAME_TICKS as u32).then_some((r, t))
 }
 
-/// Where the sandfin brings its hands down or the spider its scythes, or just did.
+/// Where the sandfin brings its hands down, the spider its scythes or the tortoise its feet,
+/// or just did; or where the tortoise has run into a wall, which burns nothing.
 #[derive(Clone)]
 struct Blow {
     boss: Boss,
@@ -149,7 +151,7 @@ thread_local! {
 /// Keeps an eye on the boss's hands: for every frame, with the board as it is.
 pub fn watch_blows(st: &State) {
     let kind = Boss::of(st.theme);
-    let boss = st.monsters.iter().find(|m| m.big() && matches!(kind, Boss::Sandfin | Boss::Spider));
+    let boss = st.monsters.iter().find(|m| m.big() && matches!(kind, Boss::Sandfin | Boss::Spider | Boss::Turtle));
     LAST_BLOW.with_borrow_mut(|last| match boss.map(|m| (m, m.act)) {
         Some((m, Act::Stomp(left))) => {
             let (ax, ay) = m.anchor();
@@ -159,6 +161,9 @@ pub fn watch_blows(st: &State) {
             };
             *last = Some(Blow { boss: kind, lands: st.tick + left as u32, cells: stomp_cells(st, m).into_iter().map(|(c, _)| (c, out(c))).collect() });
         }
+        // in its shell: the next thing it does is to hit a wall, unless it dies
+        Some((_, Act::Slide)) => *last = Some(Blow { boss: kind, lands: st.tick + 1, cells: Vec::new() }),
+        Some((_, Act::Dying(_))) if last.as_ref().is_some_and(|b| b.cells.is_empty()) => *last = None,
         // cut short, or another round
         _ => drop(last.take_if(|b| st.tick < b.lands)),
     });
@@ -203,19 +208,37 @@ pub(super) fn split_blown_fire(st: &State) -> Option<(State, State)> {
     Some((rest, fire))
 }
 
-/// The fire of the spider's blow apart from the rest: a copy of `st` without it, and the
-/// cells it goes off in, whatever the style of the blasts is.
-pub(super) fn split_shocks(st: &State) -> Option<(State, Vec<Shock>)> {
-    let (blow, t) = recent_blow(st).filter(|(b, _)| b.boss == Boss::Spider)?;
-    let hit: Vec<Shock> = blow.cells.iter().filter(|&&(c, _)| st.flames[c] > 0).map(|&(c, out)| Shock::new(c, out, t as f64, st.flames[c] as f64)).collect();
-    if hit.is_empty() {
+/// What bosses set on fire that is no blast, whatever the style of the blasts is.
+pub(super) struct Foes {
+    /// A copy of the board without it.
+    pub(super) rest: State,
+    /// The cells of the spider's blow, and of the tortoise's.
+    pub(super) shocks: Vec<Shock>,
+    pub(super) spouts: Vec<Shock>,
+    /// The lava behind the tortoise.
+    pub(super) pools: Vec<Pool>,
+}
+
+/// The fire of the spider's blow, and all of the tortoise's, apart from the rest.
+pub(super) fn split_foes(st: &State) -> Option<Foes> {
+    let blow = recent_blow(st).filter(|(b, _)| matches!(b.boss, Boss::Spider | Boss::Turtle));
+    let burns = |c: usize| st.flames[c] > 0 && st.flame_shape[c] & FLAME_LAVA == 0;
+    let hit: Vec<Shock> = blow.iter().flat_map(|(b, t)| b.cells.iter().filter(|&&(c, _)| burns(c)).map(|&(c, out)| Shock::new(c, out, *t as f64, st.flames[c] as f64))).collect();
+    let pools = lava::trail(st);
+    if hit.is_empty() && pools.is_empty() {
         return None;
     }
     let mut rest = st.clone();
     for s in &hit {
         rest.flames[s.cell] = 0;
     }
-    Some((rest, hit))
+    for (left, shape) in rest.flames.iter_mut().zip(&st.flame_shape) {
+        if shape & FLAME_LAVA != 0 {
+            *left = 0;
+        }
+    }
+    let (shocks, spouts) = if blow.is_some_and(|(b, _)| b.boss == Boss::Spider) { (hit, Vec::new()) } else { (Vec::new(), hit) };
+    Some(Foes { rest, shocks, spouts, pools })
 }
 
 /// Ticks the screen shakes after each of a raid's bombs goes off, and after a
@@ -226,7 +249,7 @@ pub(super) const BLOW_SHAKE_TICKS: f64 = 28.0;
 pub const SHAKE_PX: f64 = 6.0;
 
 /// How far to shift the screen while an air raid's bombs go off and as the
-/// sandfin's hands or the spider's scythes come down: each jolts it, and it settles.
+/// blow of a boss falls: each jolts it, and it settles.
 pub fn screen_shake(st: &State, time: f64) -> (f64, f64) {
     let jolt = |age: f64, ticks: f64| if (0.0..ticks).contains(&age) { (1.0 - age / ticks).powi(2) } else { 0.0 };
     let bombs: f64 = recent_raid(st).map_or(0.0, |(r, t)| (0..r.steps()).step_by(2).map(|step| jolt(t as f64 - Raid::lands(step) as f64, SHAKE_TICKS)).sum());

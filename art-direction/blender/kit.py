@@ -209,6 +209,20 @@ def points(ob):
     return flip(a.reshape(-1, 3))
 
 
+def faced(ob):
+    """A normal to each of its points, that of the largest side it is on: flat sides are flat, and
+    the ink line has no gaps."""
+    ob.data.shade_smooth()
+    apply(ob, 'WEIGHTED_NORMAL', mode='FACE_AREA', weight=100, keep_sharp=False)
+    nor = np.empty(len(ob.data.loops) * 3, F)
+    ob.data.corner_normals.foreach_get('vector', nor)
+    vert = np.empty(len(ob.data.loops), int)
+    ob.data.loops.foreach_get('vertex_index', vert)
+    each = np.zeros((len(ob.data.vertices), 3))
+    np.add.at(each, vert, nor.reshape(-1, 3))
+    return flip(each)
+
+
 def loft(rings, closed=(True, True)):
     """Rings of points (k, n, 3) skinned over, with a lid at each end."""
     rings = np.asarray(rings, float)
