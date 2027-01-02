@@ -8,7 +8,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use bb_sim::monsters::{BOSS_DYING_TICKS, DAZED_TICKS, DIG_TICKS, LAND_TICKS, RISE_TICKS, ROAR_TICKS, STOMP_TICKS, STORM_TICKS, ZAP_CHARGE, ZAP_SHOW};
+use bb_sim::monsters::{BOSS_DYING_TICKS, DAZED_TICKS, DIG_TICKS, LAND_TICKS, RISE_TICKS, ROAR_TICKS, STOMP_TICKS, STORM_TICKS, WEAVE_TICKS, ZAP_CHARGE, ZAP_SHOW};
 use bb_sim::{Act, Boss, Dir, Monster, TICK_HZ, TILE};
 use web_sys::CanvasRenderingContext2d;
 
@@ -34,6 +34,8 @@ pub enum What {
     /// The lightning on its way, and there.
     Charge,
     Bolt,
+    /// Spinning the webs it throws at the end of it.
+    Weave,
     Dazed,
     Dying,
     /// A move that only some other boss has.
@@ -64,6 +66,7 @@ pub fn beat(act: Act) -> Beat {
         Act::Storm(t) => of(What::Storm, t, STORM_TICKS),
         Act::Zap { t, .. } if t < ZAP_CHARGE => of(What::Charge, ZAP_CHARGE - t, ZAP_CHARGE),
         Act::Zap { t, .. } => of(What::Bolt, (ZAP_CHARGE + ZAP_SHOW).saturating_sub(t), ZAP_SHOW),
+        Act::Weave(t) => of(What::Weave, t, WEAVE_TICKS),
         Act::Dazed(t) => of(What::Dazed, t, DAZED_TICKS),
         Act::Dying(t) => of(What::Dying, t, BOSS_DYING_TICKS),
         _ => of(What::Other, 1, 2),
@@ -244,11 +247,12 @@ mod tests {
         (Act::Storm, STORM_TICKS, 2.6),
         (Act::Dazed, DAZED_TICKS, 0.0),
     ];
-    const SPIDERS: [Move; 5] = [
+    const SPIDERS: [Move; 6] = [
         (|_| Act::Roam, 70, 1.6),
         (Act::Stomp, STOMP_TICKS, 0.0),
         (Act::Roar, ROAR_TICKS, 0.0),
         (|t| Act::Zap { t: ZAP_CHARGE + ZAP_SHOW - 1 - t, at: [None; 4] }, ZAP_CHARGE + ZAP_SHOW, 0.0),
+        (Act::Weave, WEAVE_TICKS, 0.0),
         (Act::Dazed, DAZED_TICKS, 0.0),
     ];
 

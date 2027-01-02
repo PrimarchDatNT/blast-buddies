@@ -1039,6 +1039,7 @@ fn each_boss_has_its_own_move() {
                 Act::Pounce { .. } => "pounce",
                 Act::Dig(_) => "dig",
                 Act::Zap { .. } => "zap",
+                Act::Weave(_) => "weave",
                 Act::Spray { .. } => "spray",
                 act => panic!("{act:?}"),
             });
@@ -1048,7 +1049,7 @@ fn each_boss_has_its_own_move() {
             Boss::Crab => &["frost", "spin", "stomp"],
             Boss::Leopard => &["pounce", "stomp"],
             Boss::Mole => &["dig", "stomp"],
-            Boss::Spider => &["stomp", "zap"],
+            Boss::Spider => &["stomp", "weave", "zap"],
             Boss::Hippo => &["spray", "stomp"],
             Boss::Sandfin => &["dig", "stomp"],
         };
@@ -1156,6 +1157,142 @@ fn fire_and_monsters_still_trap_the_frozen() {
     monsters::spawn(&mut st, Kind::Slime, 8, 8);
     hold(&mut st, 0, IDLE, 1);
     assert!(st.players.iter().all(|p| p.trapped > 0 && p.frozen == 0));
+}
+
+/// A web on the floor at (x, y), already down.
+fn web_at(st: &mut State, x: i32, y: i32) {
+    st.webs.push(Web { x: x as u8, y: y as u8, fly: 0, left: WEB_LIFE });
+}
+
+/// The spider throws its webs a step or two from the players, never on one, on free floor
+/// only; they are marked while they fly and hold nobody yet.
+#[test]
+fn a_spider_throws_webs_about_the_players() {
+    for (hp, want) in [(18, 4), (5, 6)] {
+        for seed in 0..40 {
+            let at = [(3, 3), (18, 11)];
+            let mut st = arena(&at);
+            st.theme = maps::WORKSHOP;
+            st.rng = splitmix(seed);
+            boss_at(&mut st, 10, 6);
+            (st.monsters[0].hp, st.monsters[0].max_hp) = (hp, 18);
+            st.tiles[idx(4, 3)] = Tile::Crate;
+            st.tiles[idx(3, 4)] = Tile::Wall;
+            st.monsters[0].act = Act::Weave(monsters::WEAVE_TICKS);
+            hold(&mut st, 0, IDLE, monsters::WEAVE_TICKS as u32 - 1);
+            assert!(st.webs.is_empty(), "not before its move is over");
+            hold(&mut st, 0, IDLE, 1);
+            assert_eq!((st.webs.len(), st.monsters[0].act), (want, Act::Roam));
+            for w in &st.webs {
+                let (x, y) = (w.x as i32, w.y as i32);
+                let near = at.iter().map(|p| (p.0 - x).abs() + (p.1 - y).abs()).min().unwrap();
+                assert!((1..=2).contains(&near) && st.tile(x, y) == Tile::Floor, "{w:?}");
+            }
+            let cells: std::collections::BTreeSet<usize> = st.webs.iter().map(Web::cell).collect();
+            assert_eq!(cells.len(), want, "each on a cell of its own");
+        }
+    }
+}
+
+/// Whoever steps on a web is held for WEBBED_TICKS, with a shield as without one, and the
+/// shield is gone; the web is torn and holds nobody else.
+#[test]
+fn a_web_holds_whoever_steps_on_it_and_breaks_a_shield() {
+    for shield in [0, 1, 2] {
+        let mut st = arena(&[(2, 2), (12, 10)]);
+        st.players[0].shield = shield;
+        web_at(&mut st, 4, 2);
+        let mut steps = 0;
+        while st.players[0].webbed == 0 {
+            hold(&mut st, 0, go(Dir::Right), 1);
+            steps += 1;
+            assert!(steps < 120, "never caught");
+        }
+        let p = &st.players[0];
+        assert!((p.x - center(4)).abs() < HALF && p.trapped == 0 && p.invuln == 0);
+        assert_eq!((p.shield, st.webs.len()), (shield.saturating_sub(1), 0));
+        let x = p.x;
+        let all = Input { dir: Some(Dir::Right), bomb: true, needle: true, blink: true, dig: true };
+        for t in 0..WEBBED_TICKS as u32 - 1 {
+            hold(&mut st, 0, if t % 2 == 0 { all } else { go(Dir::Right) }, 1);
+        }
+        assert_eq!((st.players[0].x, st.bombs.len(), st.players[0].webbed), (x, 0, 0));
+        hold(&mut st, 0, go(Dir::Right), 5);
+        assert!(st.players[0].x > x && st.players[0].webbed == 0, "free again");
+    }
+}
+
+/// In the air, under the ground, in a bubble, flashing after a hit and while the web is still
+/// flying nobody is held.
+#[test]
+fn a_web_holds_only_those_on_foot_on_the_ground() {
+    let tried = |change: &dyn Fn(&mut State)| {
+        let mut st = arena(&[(4, 4), (12, 10)]);
+        web_at(&mut st, 4, 4);
+        change(&mut st);
+        hold(&mut st, 0, IDLE, 1);
+        assert_eq!((st.players[0].webbed, st.webs.len()), (0, 1));
+    };
+    tried(&|st| st.players[0].mount = plane(300));
+    tried(&|st| (st.players[0].layer, st.players[0].dug) = (Layer::Under, 200));
+    tried(&|st| st.players[0].trapped = 100);
+    tried(&|st| st.players[0].invuln = 100);
+    tried(&|st| st.webs[0].fly = WEB_FLY);
+}
+
+/// Fire burns a web, whoever made it, and it falls apart by itself in the end.
+#[test]
+fn webs_burn_and_wear_off() {
+    let mut st = arena(&[(2, 2), (12, 10)]);
+    web_at(&mut st, 6, 6);
+    web_at(&mut st, 8, 6);
+    st.flames[idx(6, 6)] = FLAME_TICKS;
+    hold(&mut st, 0, IDLE, 2);
+    assert_eq!(st.webs.iter().map(Web::cell).collect::<Vec<_>>(), [idx(8, 6)]);
+    hold(&mut st, 0, IDLE, WEB_LIFE as u32 - 3);
+    assert_eq!(st.webs.len(), 1);
+    hold(&mut st, 0, IDLE, 1);
+    assert!(st.webs.is_empty());
+}
+
+/// Tied up one can still be caught, and the hit tears the web.
+#[test]
+fn fire_and_monsters_still_trap_the_tied() {
+    let mut st = arena(&[(2, 2), (8, 8), (14, 4)]);
+    st.players.iter_mut().for_each(|p| p.webbed = 100);
+    st.players[2].shield = 1;
+    st.flames[idx(2, 2)] = FLAME_TICKS;
+    st.flames[idx(14, 4)] = FLAME_TICKS;
+    walls_around(&mut st, 8, 8);
+    monsters::spawn(&mut st, Kind::Slime, 8, 8);
+    hold(&mut st, 0, IDLE, 1);
+    assert!(st.players.iter().all(|p| p.webbed == 0));
+    assert_eq!(st.players.iter().map(|p| p.trapped > 0).collect::<Vec<_>>(), [true, true, false], "a shield left still takes the fire");
+}
+
+/// Bots walk round webs they have had time to see, and run through one only out of a blast
+/// they cannot leave another way.
+#[test]
+fn bots_walk_round_webs() {
+    let mut st = arena(&[(3, 6), (20, 1)]);
+    st.players[1].team = 1;
+    st.items[idx(7, 6)] = Some(Item::SpeedUp);
+    web_at(&mut st, 5, 6);
+    let mut brain = ai::Brain::new(5);
+    for _ in 0..400 {
+        let input = ai::think(&st, 0, &mut brain);
+        step(&mut st, &[Input { bomb: false, ..input }]);
+        assert_eq!(st.players[0].webbed, 0);
+    }
+    assert_eq!(st.items[idx(7, 6)], None, "it went round to the item");
+    // a dead end with a web across it and a bomb inside
+    let mut st = arena(&[(3, 6), (20, 1)]);
+    walls_around(&mut st, 3, 6);
+    st.tiles[idx(4, 6)] = Tile::Floor;
+    web_at(&mut st, 4, 6);
+    st.bombs.push(bomb_at_rest(1, 1, 3, 6));
+    let input = ai::think(&st, 0, &mut ai::Brain::new(5));
+    assert_eq!(input.dir, Some(Dir::Right));
 }
 
 #[test]
@@ -2578,6 +2715,7 @@ fn digging_in_needs_the_ground_under_free_feet() {
     tried(&|p| p.digs = 0);
     tried(&|p| p.trapped = 100);
     tried(&|p| p.frozen = 100);
+    tried(&|p| p.webbed = 100);
     tried(&|p| p.mount = plane(300));
     tried(&|p| p.layer = Layer::Upper);
 }

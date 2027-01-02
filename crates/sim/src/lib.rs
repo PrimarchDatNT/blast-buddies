@@ -17,6 +17,7 @@ mod modes;
 mod mounts;
 pub mod monsters;
 pub mod raid;
+mod webs;
 
 pub use airdrop::Airdrop;
 pub use burrow::{BURROW_TICKS, MAX_DIGS};
@@ -26,6 +27,7 @@ pub use modes::{RESTOCK, Rules, Waves};
 pub use mounts::{Mount, MountKind, MountSpec};
 pub use monsters::{Act, Boss, Kind, Monster};
 pub use raid::Raid;
+pub use webs::{WEB_FLY, WEB_LIFE, WEBBED_TICKS, Web};
 
 pub const W: i32 = 23;
 pub const H: i32 = 15;
@@ -278,6 +280,8 @@ pub struct Player {
     pub frozen: u16,
     /// Ticks left in which it cannot freeze again.
     pub thaw: u16,
+    /// Ticks left tied up in a spider's web (`webs`): the same as in ice.
+    pub webbed: u16,
     pub bombs: u8,
     pub range: u8,
     pub speed: u8,
@@ -350,6 +354,8 @@ pub struct State {
     pub players: Vec<Player>,
     pub monsters: Vec<Monster>,
     pub next_monster: u32,
+    /// The spider's webs, on the floor or on their way there.
+    pub webs: Vec<Web>,
     /// The boss mode's waves; None in the other modes.
     pub waves: Option<Waves>,
     pub phase: Phase,
@@ -483,6 +489,7 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
                 trapped: 0,
                 invuln: 0,
                 frozen: 0,
+                webbed: 0,
                 thaw: 0,
                 bombs: 1,
                 range: START_RANGE,
@@ -525,6 +532,7 @@ pub fn new_game(map: u8, seed: u64, specs: &[PlayerSpec]) -> State {
         players,
         monsters: Vec::new(),
         next_monster: 1,
+        webs: Vec::new(),
         waves: None,
         phase: Phase::Countdown(COUNTDOWN_TICKS),
         time_left: rules.round_ticks(),
@@ -754,6 +762,8 @@ impl Player {
             self.frozen = 0;
             self.thaw = THAW_TICKS;
         }
+        // and tears the web
+        self.webbed = 0;
         if let Some(m) = &mut self.mount {
             m.hits = m.hits.saturating_sub(1);
             if m.hits == 0 {
@@ -829,6 +839,7 @@ pub fn step(st: &mut State, inputs: &[Input]) {
     let rules = st.mode.rules();
     rules.tick(st);
     monsters::act(st);
+    webs::update(st);
     if rules.raids() {
         raid::update(st);
     }
@@ -865,7 +876,7 @@ fn update_player(st: &mut State, i: usize) {
     }
     burrow::wear(st, i);
     let p = &mut st.players[i];
-    if p.frozen > 0 {
+    if p.held_fast() {
         p.moving = false;
         return;
     }
@@ -1395,6 +1406,7 @@ fn resolve_players(st: &mut State) {
         } else {
             p.thaw = p.thaw.saturating_sub(1);
         }
+        p.webbed = p.webbed.saturating_sub(1);
         let c = lidx(p.layer, tile_of(p.x), tile_of(p.y));
         if p.trapped > 0 {
             p.trapped -= 1;
