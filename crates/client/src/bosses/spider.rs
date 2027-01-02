@@ -81,6 +81,12 @@ const CHARGE: Hold = but(STAND, [
 ]);
 /// The lightning is off: it is thrown down by it.
 const BOLT: Hold = but(CHARGE, [(RISE, -0.28), (POD_UP, 0.44), (COIL, 1.25), (GLOW, 1.5), (SPLAY, 1.16), (SPARK, 0.0)]);
+/// Up on its toes with the pod swung high over its back, the silk in it.
+const SPIN: Hold = but(STAND, [
+    (RISE, 0.10), (PITCH, -0.20), (HEAD_UP, 0.16), (FANGS, 0.6), (POD_UP, 0.74), (GLOW, 1.2), (SPLAY, 0.92), (SPARK, 0.5),
+]);
+/// The pod flung down and out as the webs fly.
+const FLING: Hold = but(STAND, [(RISE, -0.14), (PITCH, 0.16), (HEAD_UP, -0.10), (FANGS, 1.0), (POD_UP, -0.20), (GLOW, 1.4), (SPLAY, 1.12)]);
 const DAZED: Hold = but(STAND, [(RISE, -0.30), (PITCH, -0.04), (HEAD_UP, -0.18), (FANGS, 0.6), (POD_UP, -0.10), (GLOW, 0.3), (SPLAY, 1.14), (DUCK, 0.04), (SPARK, 1.0)]);
 /// Dead: on its belly, its legs drawn in under it as a spider's are, and its light out.
 const DEAD: Hold = but(STAND, [(RISE, -0.38), (PITCH, -0.05), (HEAD_UP, -0.30), (FANGS, 0.8), (POD_UP, -0.22), (CASES, 0.25), (GLOW, 0.0), (SPLAY, 0.64), (DUCK, 0.05), (SPARK, 1.0)]);
@@ -132,8 +138,9 @@ const TURNS: [f64; 3] = [14.0, 10.0, 7.5];
 const NECK_TURNS: f64 = 0.42;
 const WAIST_TURNS: f64 = 0.50;
 
-/// How long the scythes take to come down, in seconds.
+/// How long the scythes take to come down, and the pod to fling its webs, in seconds.
 const STRIKE: f64 = 0.15;
+const FLUNG: f64 = 0.10;
 /// The wing case that is blown off, and for how long it flies, lies there and sinks, in seconds.
 const LOST: usize = 1;
 const FLIES: f64 = 0.75;
@@ -499,6 +506,10 @@ impl Spider {
                     self.sink.v += 9.0;
                     self.sway.v += 4.0;
                 }
+                (What::Weave, What::Roam) => {
+                    self.sink.v += 6.0;
+                    self.sway.v -= 4.0;
+                }
                 (_, What::Dazed | What::Dying) => self.sink.v += 5.0,
                 _ => {}
             }
@@ -539,6 +550,7 @@ impl Spider {
             What::Roar => if b.k < 0.20 { (CROUCH, 15.0) } else { (ROAR, 17.0) },
             What::Charge => (CHARGE, 10.0),
             What::Bolt => (BOLT, 42.0),
+            What::Weave => if b.left > FLUNG { (SPIN, 9.0) } else { (FLING, 30.0) },
             What::Dazed => if b.left > 0.28 { (DAZED, 10.0) } else { (STAND, 11.0) },
             What::Dying => if b.k < 0.30 { (ROAR, 15.0) } else { (DEAD, 6.5) },
             _ => (STAND, 12.0),
@@ -563,6 +575,7 @@ impl Spider {
                 self.hold[COIL].v += (self.t * 47.0).sin() * 30.0 * b.k * dt;
                 self.hold[CASES].v += (self.t * 39.0).sin() * 24.0 * b.k * dt;
             }
+            What::Weave if b.left > FLUNG => self.hold[POD_UP].v += (self.t * 31.0).sin() * 16.0 * b.k * dt,
             What::Dying => self.hold[PITCH].v += (self.t * 23.0).sin() * 26.0 * (1.0 - b.k).powi(2) * dt,
             _ => {}
         }

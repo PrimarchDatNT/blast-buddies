@@ -42,6 +42,9 @@ struct Seen<'a> {
     players: Vec<PlayerSeen<'a>>,
     monsters: Vec<MonsterSeen<'a>>,
     next_monster: u32,
+    /// Left out while there are none, so that other maps keep their fingerprints.
+    #[serde(skip_serializing_if = "no_webs")]
+    webs: &'a [bb_sim::Web],
     raid: &'a Option<bb_sim::Raid>,
     raid_in: u32,
     airdrop: &'a Option<bb_sim::airdrop::Airdrop>,
@@ -67,6 +70,8 @@ struct PlayerSeen<'a> {
     invuln: &'a u16,
     frozen: &'a u16,
     thaw: &'a u16,
+    #[serde(skip_serializing_if = "grounded")]
+    webbed: u16,
     bombs: &'a u8,
     range: &'a u8,
     speed: &'a u8,
@@ -107,6 +112,10 @@ struct InputSeen<'a> {
 
 fn grounded(wings: &u16) -> bool {
     *wings == 0
+}
+
+fn no_webs(webs: &&[bb_sim::Web]) -> bool {
+    webs.is_empty()
 }
 
 #[derive(Serialize)]
@@ -213,6 +222,7 @@ fn fingerprint(st: &State) -> u64 {
                 invuln: &p.invuln,
                 frozen: &p.frozen,
                 thaw: &p.thaw,
+                webbed: p.webbed,
                 bombs: &p.bombs,
                 range: &p.range,
                 speed: &p.speed,
@@ -255,6 +265,7 @@ fn fingerprint(st: &State) -> u64 {
             })
             .collect(),
         next_monster: st.next_monster,
+        webs: &st.webs,
         raid: &st.raid,
         raid_in: st.raid_in,
         airdrop: &st.airdrop,

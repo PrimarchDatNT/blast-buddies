@@ -214,6 +214,9 @@ export const SOUNDS = {
     .tone({ dur: 0.18, f0: 500, f1: 240, vol: 0.5, d: 0.06 }).done(0.19),
   // ice closing up: thin glass, higher and higher
   freeze: () => tune(clip(0.7, 16).noise({ dur: 0.3, f0: 3500, f1: 7500, q: 3, vol: 0.5, a: 0.02, d: 0.09 }), 'bell', 'E6 G6 A6 D7 E7', 0.035, 0.5, 0.07).done(0.16),
+  // tied up in silk: a sticky twang, and the threads creak tight
+  tied: () => clip(0.7, 57).tone({ dur: 0.3, f0: 620, f1: 150, bend: 0.4, wave: 'tri', vol: 0.9, a: 0.002, d: 0.12, vib: 0.09, rate: 34 }).noise({ dur: 0.14, f0: 2600, f1: 700, q: 2, vol: 0.7, a: 0.002, d: 0.05 })
+    .tone({ at: 0.2, dur: 0.16, f0: 240, f1: 330, wave: 'soft', vol: 0.35, a: 0.03, d: 0.07, vib: 0.14, rate: 47 }).tone({ at: 0.4, dur: 0.18, f0: 270, f1: 390, wave: 'soft', vol: 0.3, a: 0.03, d: 0.08, vib: 0.14, rate: 53 }).done(0.19),
   // gone here, there again: a swish up that ends in a bright pop
   blink: () => clip(0.5, 18).noise({ dur: 0.16, f0: 900, f1: 5200, q: 2.2, vol: 0.7, a: 0.03, d: 0.07 }).tone({ dur: 0.15, f0: 320, f1: 1500, bend: 0.6, vol: 0.5, a: 0.02, d: 0.09 })
     .bubble(0.15, 700, 1500, 0.05, 0.8).bell(0.16, note('E7'), 0.45, 0.1).done(0.18),
@@ -321,6 +324,10 @@ export const SOUNDS = {
   // a tusk of steel snaps: a dry crack, and it rings
   crack: () => clip(0.7, 56).noise({ dur: 0.05, f0: 4200, f1: 1300, q: 1, vol: 1.2, a: 0.001, d: 0.014 }).tone({ dur: 0.12, f0: 880, f1: 150, bend: 0.5, wave: 'tri', vol: 1, a: 0.001, d: 0.04 })
     .noise({ at: 0.045, dur: 0.06, f0: 2600, f1: 1000, q: 1.4, vol: 0.7, a: 0.001, d: 0.016 }).bell(0.012, 2310, 0.45, 0.16).bell(0.02, 3170, 0.25, 0.12).done(0.24),
+
+  // webs on their way: the pod whips down, and the threads sing out after it
+  web: () => clip(0.75, 58).noise({ dur: 0.3, f0: 800, f1: 4600, bend: 0.6, q: 2.4, vol: 0.9, a: 0.03, d: 0.11 }).tone({ dur: 0.34, f0: 1900, f1: 420, bend: 0.5, wave: 'tri', vol: 0.45, a: 0.004, d: 0.13, vib: 0.05, rate: 41 })
+    .tone({ at: 0.5, dur: 0.12, f0: 520, f1: 190, bend: 0.5, wave: 'tri', vol: 0.5, a: 0.002, d: 0.04 }).done(0.17),
 
   // ---- the page's own
   // two round pops, the second a mere touch

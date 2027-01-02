@@ -132,6 +132,13 @@ pub(super) fn player_pose(v: &View, fx: &Fx, i: usize) -> Pose {
         pose.time = 0.0;
         pose.eyes = Eyes::Wide;
         pose.moment = Moment::Frozen;
+    } else if p.webbed > 0 {
+        // pulling at it with all its might
+        pose.back = false;
+        pose.side = false;
+        pose.arms = Arms::Up;
+        pose.eyes = Eyes::Wide;
+        pose.tilt = (v.time / 62.0).sin() * 0.05 + (v.time / 210.0).sin() * 0.07;
     } else if won {
         pose.back = false;
         pose.side = false;
@@ -271,6 +278,9 @@ pub(super) fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: 
     if p.invuln > 0 && (st.tick / 4).is_multiple_of(2) {
         ctx.set_global_alpha(0.45);
     }
+    if p.webbed > 0 {
+        webs::draw_net(ctx, (x, y), p.webbed, i, v.time);
+    }
     let ride = p.mount.map(|m| m.kind);
     // nothing of the hero shows on a plane: its name over it says who flies it
     if let Some(m) = p.mount.filter(|m| m.kind == MountKind::Plane) {
@@ -287,6 +297,9 @@ pub(super) fn draw_player(ctx: &CanvasRenderingContext2d, v: &View, fx: &Fx, i: 
         // it rattles when about to break
         let shake = if p.frozen < 24 { (v.time / 25.0).sin() * 1.8 } else { 0.0 };
         ice_block(ctx, x + shake, y);
+    }
+    if p.webbed > 0 {
+        webs::draw_ties(ctx, (x, y), p.webbed, v.time);
     }
     if p.shield > 0 && p.trapped == 0 {
         // round the hero, or round its plane

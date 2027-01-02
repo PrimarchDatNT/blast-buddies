@@ -28,7 +28,8 @@ pub enum Boss {
     Leopard,
     /// Digs in, follows a player underground and comes up under them.
     Mole,
-    /// Calls lightning down the row and the column of every player.
+    /// Calls lightning down the row and the column of every player, and throws
+    /// webs about them that hold whoever steps in (`webs`).
     Spider,
     /// Blasts a jet of water along a lane, which washes bombs away.
     Hippo,
@@ -124,6 +125,8 @@ pub enum Act {
     Roar(u16),
     /// Ticks left before it disappears.
     Dying(u16),
+    /// The spider, its pod up, spinning the webs it throws at the end; ticks left.
+    Weave(u16),
 }
 
 pub const LAND_TICKS: u16 = 60;
@@ -149,6 +152,7 @@ pub const RISE_TICKS: u16 = 40;
 pub const ZAP_CHARGE: u16 = 60;
 /// Ticks the lightning shows after the strike.
 pub const ZAP_SHOW: u16 = 18;
+pub const WEAVE_TICKS: u16 = 48;
 pub const SPRAY_CHARGE: u16 = 50;
 pub const SPRAY_TICKS: u16 = 45;
 pub const STORM_TICKS: u16 = 210;
@@ -487,6 +491,15 @@ fn update(st: &mut State, k: usize, danger: &[u16], targets: &[(i32, i32)]) {
             }
             return;
         }
+        Act::Weave(t) => {
+            if t > 1 {
+                m.act = Act::Weave(t - 1);
+            } else {
+                calm(m);
+                webs::throw(st, k, targets);
+            }
+            return;
+        }
         Act::Spray { t, dir } => {
             m.act = Act::Spray { t: t + 1, dir };
             if t + 1 >= SPRAY_CHARGE + SPRAY_TICKS {
@@ -761,6 +774,7 @@ fn start_attack(st: &mut State, k: usize, targets: &[(i32, i32)]) {
                 Act::Stomp(STOMP_TICKS)
             }
             Boss::Mole | Boss::Sandfin if !targets.is_empty() => Act::Dig(DIG_TICKS),
+            Boss::Spider if !targets.is_empty() && st.webs.len() <= webs::MAX_WEBS / 2 && st.rand().is_multiple_of(2) => Act::Weave(WEAVE_TICKS),
             Boss::Spider if !targets.is_empty() => {
                 let mut cells = targets.to_vec();
                 for i in (1..cells.len()).rev() {

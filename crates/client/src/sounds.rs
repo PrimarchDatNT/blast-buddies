@@ -31,7 +31,7 @@ sounds! {
     Siren "siren", Plane "plane",
     Gifts "gifts", Cargo "cargo", Chute "chute", Parcel "parcel",
     Squish "squish", Hit "hit", BossDown "bossdown", Alarm "alarm", Charge "charge", Slam "slam", Rumble "rumble",
-    Ice "ice", Leap "leap", Dig "dig", Zap "zap", Spray "spray", Wind "wind", Spin "spin", Roar "roar", Dizzy "dizzy", Crack "crack",
+    Ice "ice", Leap "leap", Dig "dig", Zap "zap", Spray "spray", Wind "wind", Spin "spin", Roar "roar", Dizzy "dizzy", Crack "crack", Web "web", Tied "tied",
 }
 
 impl Sound {
@@ -348,6 +348,11 @@ impl Ears {
             if o.frozen == 0 && p.frozen > 0 {
                 self.say(st, Sound::Freeze, key, gain, pan);
             }
+            if o.webbed == 0 && p.webbed > 0 {
+                self.say(st, Sound::Tied, key, gain, pan);
+            } else if o.webbed > 0 && p.webbed == 0 && p.alive && p.trapped == 0 {
+                self.say(st, Sound::Free, key, gain, pan);
+            }
         }
     }
 
@@ -365,9 +370,17 @@ impl Ears {
                     }
                     for sound in doings(o, m) {
                         self.say(st, sound, m.id, 1.0, pan);
-                        // where the sandfin's hands come down it goes off like a raid's bombs
-                        if sound == Sound::Slam && matches!(o.act, Act::Stomp(_)) && bb_sim::Boss::of(st.theme) == bb_sim::Boss::Sandfin {
-                            self.say(st, Sound::Blast, m.id, 1.0, pan);
+                        if sound == Sound::Slam && matches!(o.act, Act::Stomp(_)) {
+                            // where the sandfin's hands come down it goes off like a raid's
+                            // bombs, and under the spider's scythes the floor is live
+                            let goes_off: &[(Sound, f64)] = match bb_sim::Boss::of(st.theme) {
+                                bb_sim::Boss::Sandfin => &[(Sound::Blast, 1.0)],
+                                bb_sim::Boss::Spider => &[(Sound::Zap, 1.0), (Sound::Blast, 0.7)],
+                                _ => &[],
+                            };
+                            for &(sound, gain) in goes_off {
+                                self.say(st, sound, m.id, gain, pan);
+                            }
                         }
                     }
                 }
@@ -397,6 +410,7 @@ fn doings(o: &Monster, m: &Monster) -> Vec<Sound> {
             }
         }
         (Act::Pounce { .. } | Act::Land(_) | Act::Stomp(_) | Act::Rise { .. } | Act::Slide, _) if begun => out.push(Sound::Slam),
+        (Act::Weave(_), Act::Roam) => out.push(Sound::Web),
         (Act::Frost { t, .. }, Act::Frost { t: n, .. }) if t < FROST_CHARGE && n >= FROST_CHARGE => out.push(Sound::Ice),
         (Act::Zap { t, .. }, Act::Zap { t: n, .. }) if t < ZAP_CHARGE && n >= ZAP_CHARGE => out.push(Sound::Zap),
         (Act::Spray { t, .. }, Act::Spray { t: n, .. }) if t < SPRAY_CHARGE && n >= SPRAY_CHARGE => out.push(Sound::Spray),
@@ -404,7 +418,7 @@ fn doings(o: &Monster, m: &Monster) -> Vec<Sound> {
     }
     if begun {
         out.extend(match m.act {
-            Act::Stomp(_) | Act::Frost { .. } | Act::Pounce { .. } | Act::Zap { .. } | Act::Spray { .. } => Some(Sound::Charge),
+            Act::Stomp(_) | Act::Frost { .. } | Act::Pounce { .. } | Act::Zap { .. } | Act::Spray { .. } | Act::Weave(_) => Some(Sound::Charge),
             Act::Erupt(_) | Act::Rise { .. } => Some(Sound::Rumble),
             Act::Dig(_) => Some(Sound::Dig),
             Act::Storm(_) => Some(Sound::Wind),
@@ -730,6 +744,9 @@ mod tests {
             (Act::Frost { t: 47, range: 3 }, Act::Frost { t: 48, range: 3 }, vec![Sound::Ice]),
             (Act::Rise { t: 1, to }, Act::Dazed(100), vec![Sound::Slam, Sound::Dizzy]),
             (Act::Spin(1), Act::Slide, vec![]),
+            (Act::Roam, Act::Weave(48), vec![Sound::Charge]),
+            (Act::Weave(1), Act::Roam, vec![Sound::Web]),
+            (Act::Weave(20), Act::Dying(150), vec![Sound::BossDown]),
         ] {
             assert_eq!(doings(&with(from), &with(then)), want, "{from:?} to {then:?}");
         }
@@ -753,10 +770,11 @@ mod tests {
         }
     }
 
-    /// Where the sandfin's hands come down it goes off; the other bosses only stomp.
+    /// Where the sandfin's hands come down it goes off, and under the spider's scythes with a
+    /// crackle; the other bosses only stomp.
     #[test]
-    fn the_sandfins_blow_is_heard_to_go_off() {
-        for (theme, left, want) in [(maps::DESERT, 1, true), (maps::DESERT, 2, false), (maps::MEADOW, 1, false)] {
+    fn a_blow_is_heard_to_go_off() {
+        for (theme, left, want) in [(maps::DESERT, 1, true), (maps::DESERT, 2, false), (maps::WORKSHOP, 1, true), (maps::WORKSHOP, 2, false), (maps::MEADOW, 1, false)] {
             let mut st = started(Mode::Boss, 1);
             st.theme = theme;
             st.monsters.truncate(1);
@@ -766,7 +784,27 @@ mod tests {
             step(&mut st, &[]);
             let got = names(&ears.listen(&st, 0, 0));
             assert!(got.contains(&"blast") == want && got.contains(&"slam") == (left == 1), "{left} ticks before, on {theme}: {got:?}");
+            assert_eq!(got.contains(&"zap"), want && theme == maps::WORKSHOP, "{left} ticks before, on {theme}: {got:?}");
         }
+    }
+
+    /// A web is heard to catch a hero and to let it go, but not as a hit tears it.
+    #[test]
+    fn a_web_is_heard() {
+        let heard = |from: u16, to: u16, hit: bool| {
+            let mut st = started(Mode::Boss, 1);
+            st.players[0].webbed = from;
+            let mut ears = Ears::default();
+            ears.listen(&st, 0, 0);
+            st.players[0].webbed = to;
+            st.players[0].trapped = if hit { 100 } else { 0 };
+            st.tick += 1;
+            names(&ears.listen(&st, 0, 0))
+        };
+        assert_eq!(heard(0, 180, false), ["tied"]);
+        assert_eq!(heard(1, 0, false), ["free"]);
+        assert_eq!(heard(90, 89, false), [""; 0]);
+        assert_eq!(heard(90, 0, true), ["trap"]);
     }
 
     /// web/sfx.js makes every sound named here.

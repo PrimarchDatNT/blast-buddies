@@ -55,6 +55,8 @@ mod burrow;
 mod muns;
 mod wake;
 mod landmarks;
+mod shocks;
+mod webs;
 
 pub(crate) use fx::*;
 pub(crate) use themes::*;
@@ -69,6 +71,7 @@ pub(crate) use sheets::*;
 use layers::*;
 use burrow::*;
 use landmarks::*;
+use shocks::Shock;
 
 /// Size of a floor tile.
 pub(crate) const T: f64 = 48.0;
@@ -503,6 +506,7 @@ fn draw_world(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
         draw_upper(ctx, layers.as_deref_mut(), v, fx, zoom, d);
     }
     draw_boss_moves(ctx, st, v.time);
+    webs::draw_flying(ctx, st);
     draw_raid(ctx, st, v.time);
     gifts::draw_over(ctx, st, v.time);
     draw_ghosts(ctx, v, fx);
@@ -602,6 +606,7 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
     }
     let over = draw_flame_floor(ctx, layers.as_deref(), st, v.time, zoom, false);
     if level == Level::Ground {
+        webs::draw_floor(ctx, st, v.time);
         draw_warnings(ctx, st, v.time);
         gifts::draw_floor(ctx, st, v.time);
         draw_homecomings(ctx, v);
@@ -764,7 +769,7 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
     }
     // kept off the upper floor, when there is something to keep off it
     let burning_walls = st.flames[..CELLS].iter().zip(tiles).any(|(&f, &t)| f > 0 && t == Tile::Wall);
-    let clip = boards.filter(|_| burning_walls || !over.cuts.is_empty() || !over.drills.is_empty() || !over.bursts.is_empty());
+    let clip = boards.filter(|_| burning_walls || !over.cuts.is_empty() || !over.drills.is_empty() || !over.bursts.is_empty() || !over.shocks.is_empty());
     if let Some(d) = clip {
         ctx.save();
         d.clip_off(ctx);
@@ -775,6 +780,7 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
     draw_slashes(ctx, &over.cuts, style);
     draw_drills(ctx, &over.drills, style);
     bursts::draw_over(ctx, &over.bursts);
+    shocks::draw_over(ctx, &over.shocks, v.time);
     if clip.is_some() {
         ctx.restore();
     }
@@ -1095,14 +1101,38 @@ mod tests {
         assert_eq!(last, 0.0);
     }
 
+    /// Under the spider's scythes the floor goes off as electricity, with the players' own
+    /// blasts left as they are, and the screen shakes as much.
+    #[test]
+    fn the_spiders_blow_is_electric() {
+        let peak = 23.0 * FRAC_PI_2;
+        let mut st = blow(bb_sim::maps::WORKSHOP, false);
+        let bomb = idx(1, 1);
+        st.flames[bomb] = FLAME_TICKS;
+        let hit = stomp_cells(&st, &st.monsters[0]).len();
+        let (rest, shocks) = split_shocks(&st).expect("its fire burns");
+        assert!(split_blown_fire(&st).is_none(), "no explosions of a raid");
+        assert_eq!((shocks.len(), (0..CELLS).filter(|&c| rest.flames[c] > 0).collect::<Vec<_>>()), (hit, vec![bomb]));
+        assert!(shocks.iter().all(|s| st.flames[s.cell] > 0));
+        assert!((screen_shake(&st, peak).0 - SHAKE_PX).abs() < 1e-9, "fully as it strikes");
+        assert!(split_shocks(&layer_view(&st, Level::Under)).is_none());
+        assert!(split_shocks(&blow(bb_sim::maps::DESERT, false)).is_none(), "the sandfin's are explosions");
+        let mut st = blow(bb_sim::maps::WORKSHOP, false);
+        for _ in 0..BLOW_SHAKE_TICKS as u32 + 4 {
+            bb_sim::step(&mut st, &[]);
+            watch_blows(&st);
+        }
+        assert!(split_shocks(&st).is_none() && screen_shake(&st, peak) == (0.0, 0.0), "over with its fire");
+    }
+
     /// Killed with its hands in the air it strikes nothing, and the other bosses stomp as they did.
     #[test]
     fn no_other_blow_shakes_the_screen() {
-        for (theme, cut_short) in [(bb_sim::maps::DESERT, true), (bb_sim::maps::MEADOW, false)] {
+        for (theme, cut_short) in [(bb_sim::maps::DESERT, true), (bb_sim::maps::WORKSHOP, true), (bb_sim::maps::MEADOW, false)] {
             let mut st = blow(theme, cut_short);
             for _ in 0..10 {
                 assert_eq!(screen_shake(&st, 23.0 * FRAC_PI_2), (0.0, 0.0));
-                assert!(split_blown_fire(&st).is_none());
+                assert!(split_blown_fire(&st).is_none() && split_shocks(&st).is_none());
                 bb_sim::step(&mut st, &[]);
                 watch_blows(&st);
             }

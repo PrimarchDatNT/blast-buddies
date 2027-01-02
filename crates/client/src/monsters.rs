@@ -667,8 +667,8 @@ fn boss_pose(m: &Monster, look: &Boss, time: f64) -> BossPose {
             p.dazed = true;
             p.shake = (time / 22.0).sin() * 3.0 * (1.0 - p.dying);
         }
-        // (only a body has a storm, or calls the lightning)
-        Act::Roam | Act::Storm(_) | Act::Zap { .. } => {}
+        // (only a body has a storm, calls the lightning or spins webs)
+        Act::Roam | Act::Storm(_) | Act::Zap { .. } | Act::Weave(_) => {}
     }
     p
 }

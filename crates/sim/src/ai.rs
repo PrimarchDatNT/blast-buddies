@@ -168,6 +168,15 @@ pub fn danger_map(st: &State, extra: Option<(Layer, i32, i32, u8)>) -> Vec<u16> 
     d
 }
 
+/// Cells a web lies on or comes down on, once there has been time to see it.
+fn web_cells(st: &State) -> Vec<bool> {
+    let mut on = vec![false; LAYERS * CELLS];
+    for w in st.webs.iter().filter(|w| w.fly as u16 + REACT_MIN <= WEB_FLY as u16) {
+        on[w.cell()] = true;
+    }
+    on
+}
+
 /// Cells monsters stand on (`block`), and those plus the cells around
 /// them (two deep round a storm) and in a sliding boss's way (`threat`).
 fn monster_zones(st: &State) -> (Vec<bool>, Vec<bool>) {
@@ -310,8 +319,17 @@ fn search(st: &State, me: usize, enter: impl Fn(usize, u32) -> bool) -> Search {
 /// through cells it leaves before they burn and around monsters; a cell
 /// away from monsters if there is one.
 fn escape(st: &State, me: usize, danger: &[u16], block: &[bool], threat: &[bool]) -> Option<Dir> {
+    let webs = web_cells(st);
+    let on_foot = !st.players[me].flying();
+    // through a web only if there is no other way: it would be held there
+    let clear = flee(st, me, danger, threat, |n| block[n] || on_foot && webs[n]);
+    clear.or_else(|| if st.webs.is_empty() { None } else { flee(st, me, danger, threat, |n| block[n]) })
+}
+
+/// `escape` that goes into no cell `shut` tells.
+fn flee(st: &State, me: usize, danger: &[u16], threat: &[bool], shut: impl Fn(usize) -> bool) -> Option<Dir> {
     let tpt = ticks_per_tile(st, me);
-    let s = search(st, me, |n, t| !block[n] && (danger[n] == SAFE || (danger[n] != 0 && t + tpt < danger[n] as u32)));
+    let s = search(st, me, |n, t| !shut(n) && (danger[n] == SAFE || (danger[n] != 0 && t + tpt < danger[n] as u32)));
     // one it can stand in: flying, it may pass over the rest
     let safe = |c: usize| danger[c] == SAFE && stands(st, c);
     let away = s.order.iter().skip(1).find(|&&c| safe(c) && !threat[c]);
@@ -551,7 +569,9 @@ fn decide(st: &State, me: usize, brain: &mut Brain) -> Input {
     if gift(here).is_some_and(|item| item_value(p, item) > 0) {
         return Input::default();
     }
-    let s = search(st, me, |n, _| danger[n] == SAFE && !threat[n] && st.items[n].or_else(|| gift(n)) != Some(Item::Skull));
+    let webs = web_cells(st);
+    let on_foot = !p.flying();
+    let s = search(st, me, |n, _| danger[n] == SAFE && !threat[n] && !(on_foot && webs[n]) && st.items[n].or_else(|| gift(n)) != Some(Item::Skull));
     let mut best: Option<(i32, usize)> = None;
     for &c in s.order.iter().skip(1).filter(|&&c| stands(st, c)) {
         let mut v = 0;
@@ -639,7 +659,8 @@ fn random_step(st: &State, me: usize, brain: &mut Brain, danger: Option<&[u16]>)
             let c = || lidx(st.step_layer(layer, (tx, ty), (x, y)), x, y);
             // flying, only where it could come down
             let under = !st.players[me].flying() || walkable(st.tile_at(layer, x, y));
-            !st.solid_for(x, y, me) && under && danger.is_none_or(|dm| dm[c()] == SAFE && st.items[c()] != Some(Item::Skull))
+            let webbed = || !st.webs.is_empty() && web_cells(st)[c()];
+            !st.solid_for(x, y, me) && under && danger.is_none_or(|dm| dm[c()] == SAFE && st.items[c()] != Some(Item::Skull) && !webbed())
         })
         .collect();
     if open.is_empty() {

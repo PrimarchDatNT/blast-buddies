@@ -96,7 +96,7 @@ fn way(p: &Player, b: &Body, tick: u32) -> Dir {
 /// What moves the Mun of player `i` now.
 fn drive(st: &State, i: usize, b: &mut Body) -> Drive {
     let p = &st.players[i];
-    let free = p.alive && p.trapped == 0 && p.frozen == 0 && st.phase == Phase::Playing;
+    let free = p.alive && p.trapped == 0 && !p.held_fast() && st.phase == Phase::Playing;
     let going = free && (p.moving || p.input.dir.is_some());
     b.dir = if going { way(p, b, st.tick) } else { p.facing };
     let ((dx, dy), pace) = (b.dir.delta(), p.pace() as f64 / TILE as f64 * TICK_HZ as f64);
@@ -160,7 +160,7 @@ fn mood(st: &State, i: usize, going: bool, m: &Mun) -> Mood {
     }
     let prey = || st.players.iter().any(|q| q.alive && q.trapped > 0 && q.team != p.team && q.layer == p.layer && near(from_it(st, i, q.x, q.y)) < POUNCES);
     match () {
-        _ if p.frozen > 0 || in_danger(st, i) => Mood::Scared,
+        _ if p.held_fast() || in_danger(st, i) => Mood::Scared,
         _ if m.mood() == Mood::Scared && m.mood_for() < FRIGHT => Mood::Scared,
         _ if p.flying() => Mood::Fly,
         _ if !going && prey() => Mood::Pounce,
