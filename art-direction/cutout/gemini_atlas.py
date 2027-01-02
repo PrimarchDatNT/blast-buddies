@@ -33,25 +33,9 @@ GAP = 4
 # fans seen from above (x, y, radius) and exhausts (x, y, half width) in fractions of
 # the cell from its centre, how far the wings beat, and the colour of its flames where
 # not orange (a `Fire` of planes.rs). The game picks one of these for each raid: delete
-# a line to retire a plane, add new ones at the end (a hero rides the plane of its number).
+# a line to retire a plane, add new ones at the end (a hero rides the plane of its number,
+# counting round again past the last). Retired so far: the fifteen fighter jets jet-00 to jet-14.
 PLANES = [
-    # futuristic fighter jets drawn by klein on this Mac (gen_jets.py), flames at
-    # their glowing exhausts, measured on the cut-out pictures
-    ("Phượng Đỏ", "jet-00.webp", None, [], [(-0.381, -0.143, 0.047), (-0.381, 0.145, 0.05)], 0),
-    ("Mũi Tên Xanh", "jet-01.webp", None, [], [(-0.419, -0.003, 0.044)], 0),
-    ("Ong Bắp Cày", "jet-02.webp", None, [], [(-0.433, -0.15, 0.055), (-0.436, 0.153, 0.055)], 0),
-    ("Song Thân", "jet-03.webp", None, [], [(-0.393, 0.011, 0.039)], 0),
-    ("Pháo Đài Cam", "jet-04.webp", None, [], [(-0.316, 0.017, 0.042)], 0),
-    ("Lá Thép", "jet-05.webp", None, [], [(-0.373, -0.153, 0.041), (-0.373, 0.16, 0.042)], 0),
-    ("Cánh Dơi", "jet-06.webp", None, [], [(-0.43, 0.0, 0.03)], 0),
-    ("Bạc Sao", "jet-07.webp", None, [], [(-0.422, -0.006, 0.039)], 0),
-    ("Kim Cương", "jet-08.webp", None, [], [(-0.411, 0.0, 0.06)], 0),
-    ("Sấm Sét", "jet-09.webp", None, [], [(-0.423, 0.009, 0.05)], 0),
-    ("Hổ Lửa", "jet-10.webp", None, [], [(-0.395, 0.01, 0.04)], 0),
-    ("Cá Đuối", "jet-11.webp", None, [], [(-0.4, 0.0, 0.05)], 0),
-    ("Vàng Kim", "jet-12.webp", None, [], [(-0.44, 0.0, 0.045)], 0),
-    ("Vòng Lửa", "jet-13.webp", None, [], [(-0.37, 0.006, 0.056)], 0),
-    ("Băng Giá", "jet-14.webp", None, [], [(-0.4, -0.141, 0.04), (-0.38, 0.0, 0.044), (-0.403, 0.152, 0.039)], 0),
     # high-tech craft, then mecha of space, drawn by klein on the MSI laptop
     ("Bóng Ma Neon", "jet-15.webp", None, [], [(-0.45, 0.0, 0.036)], 0, "Ion"),
     ("Tứ Phong", "jet-16.webp", None, [(-0.285, -0.342, 0.1), (0.315, -0.342, 0.1), (-0.285, 0.333, 0.1), (0.315, 0.333, 0.1)], [(-0.38, 0.0, 0.05)], 0, "Ion"),
@@ -179,7 +163,7 @@ def pack(name: str, cells: list[Image.Image], tinted: tuple[tuple[int, int, int]
 def planes() -> None:
     cells = [fit(cut(ART / "planes" / sheet, cell, 3, 2), 256) for _, sheet, cell, *_ in PLANES]
     # the planes, then the shadow of each
-    pack("planes", cells + [tint(c, (42, 37, 33), 1.0) for c in cells], None, 14)
+    pack("planes", cells + [tint(c, (42, 37, 33), 1.0) for c in cells], None, len(cells))
 
     def spots(items: list[tuple]) -> str:
         return "&[" + ", ".join("(" + ", ".join(f"{v:.3f}" for v in s) + ")" for s in items) + "]"
