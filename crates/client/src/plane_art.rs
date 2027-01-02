@@ -17,22 +17,7 @@ pub struct Plane {
     pub flap: f64,
 }
 
-pub const PLANES: [Plane; 28] = [
-    Plane { name: "Phượng Đỏ", fans: &[], jets: &[(-0.381, -0.143, 0.047), (-0.381, 0.145, 0.050)], fire: Fire::Orange, flap: 0.000 },
-    Plane { name: "Mũi Tên Xanh", fans: &[], jets: &[(-0.419, -0.003, 0.044)], fire: Fire::Orange, flap: 0.000 },
-    Plane { name: "Ong Bắp Cày", fans: &[], jets: &[(-0.433, -0.150, 0.055), (-0.436, 0.153, 0.055)], fire: Fire::Orange, flap: 0.000 },
-    Plane { name: "Song Thân", fans: &[], jets: &[(-0.393, 0.011, 0.039)], fire: Fire::Orange, flap: 0.000 },
-    Plane { name: "Pháo Đài Cam", fans: &[], jets: &[(-0.316, 0.017, 0.042)], fire: Fire::Orange, flap: 0.000 },
-    Plane { name: "Lá Thép", fans: &[], jets: &[(-0.373, -0.153, 0.041), (-0.373, 0.160, 0.042)], fire: Fire::Orange, flap: 0.000 },
-    Plane { name: "Cánh Dơi", fans: &[], jets: &[(-0.430, 0.000, 0.030)], fire: Fire::Orange, flap: 0.000 },
-    Plane { name: "Bạc Sao", fans: &[], jets: &[(-0.422, -0.006, 0.039)], fire: Fire::Orange, flap: 0.000 },
-    Plane { name: "Kim Cương", fans: &[], jets: &[(-0.411, 0.000, 0.060)], fire: Fire::Orange, flap: 0.000 },
-    Plane { name: "Sấm Sét", fans: &[], jets: &[(-0.423, 0.009, 0.050)], fire: Fire::Orange, flap: 0.000 },
-    Plane { name: "Hổ Lửa", fans: &[], jets: &[(-0.395, 0.010, 0.040)], fire: Fire::Orange, flap: 0.000 },
-    Plane { name: "Cá Đuối", fans: &[], jets: &[(-0.400, 0.000, 0.050)], fire: Fire::Orange, flap: 0.000 },
-    Plane { name: "Vàng Kim", fans: &[], jets: &[(-0.440, 0.000, 0.045)], fire: Fire::Orange, flap: 0.000 },
-    Plane { name: "Vòng Lửa", fans: &[], jets: &[(-0.370, 0.006, 0.056)], fire: Fire::Orange, flap: 0.000 },
-    Plane { name: "Băng Giá", fans: &[], jets: &[(-0.400, -0.141, 0.040), (-0.380, 0.000, 0.044), (-0.403, 0.152, 0.039)], fire: Fire::Orange, flap: 0.000 },
+pub const PLANES: [Plane; 13] = [
     Plane { name: "Bóng Ma Neon", fans: &[], jets: &[(-0.450, 0.000, 0.036)], fire: Fire::Ion, flap: 0.000 },
     Plane { name: "Tứ Phong", fans: &[(-0.285, -0.342, 0.100), (0.315, -0.342, 0.100), (-0.285, 0.333, 0.100), (0.315, 0.333, 0.100)], jets: &[(-0.380, 0.000, 0.050)], fire: Fire::Ion, flap: 0.000 },
     Plane { name: "Pháo Từ", fans: &[], jets: &[(-0.450, -0.150, 0.045), (-0.450, 0.171, 0.045)], fire: Fire::Ion, flap: 0.000 },
