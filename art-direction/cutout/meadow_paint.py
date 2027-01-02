@@ -1,9 +1,9 @@
 """The meadow maps' blocks (Đồng Cỏ Nắng, Đồi Chuột Chũi, the ground of Tháp Bốn Tầng),
 painted in code with gradients like frost_paint.py's: square boxes with an ink
 outline, light from the top left. Walls: a round steel silo with a blue dome, the
-rice in it behind a pane (the commonest), a tent striped red and cream and a tent
-striped green and cream, seen from above as a square marquee roof with a pennant on
-its pole, and from the front with a scalloped valance and the door's flaps tied back.
+rice in it behind a pane, and a tent striped red, cream, green and cream, as common,
+seen from above as a square marquee roof with a pennant on its pole, and from the
+front with a scalloped valance and the door's flaps tied back.
 Crates: a square sheaf of ripe rice, bright gold, tied with a red ribbon, and a
 slatted wooden crate heaped with fruit of every colour. No stone anywhere: on the
 floor blue flowers took the place of the pebbles; the daisies, grass and mushroom are
@@ -154,17 +154,15 @@ def silo(steel, roof, trim, grain_pal):
 
 # ---------------------------------------------------------------- tent
 
-def tent_top(c1, c2, flag):
+def tent_top(cloth, flag):
     """A square marquee roof seen from above: four sloping facets meeting at the
     pole, striped from the pole to the eaves; the top and left facets in the light."""
     y, x = np.mgrid[0:W, 0:W].astype(np.float32)
     dx, dy = x - W / 2, y - W / 2
     theta = np.arctan2(dy, dx)
-    stripe = (np.floor((theta + math.pi) / (2 * math.pi) * 16).astype(int)) % 2
+    stripe = np.floor((theta + math.pi) / (2 * math.pi) * 16).astype(int) % len(cloth)
     reach = np.maximum(np.abs(dx), np.abs(dy)) / (W / 2)  # 0 at the pole, 1 at the eaves
-    a1 = np.array(c1[1], np.float32)
-    a2 = np.array(c2[1], np.float32)
-    col = np.where(stripe[..., None] == 0, a1, a2)
+    col = np.array([c[1] for c in cloth], np.float32)[stripe]
     top, left = (np.abs(dy) >= np.abs(dx)) & (dy < 0), (np.abs(dx) > np.abs(dy)) & (dx < 0)
     right, bottom = (np.abs(dx) > np.abs(dy)) & (dx >= 0), (np.abs(dy) >= np.abs(dx)) & (dy >= 0)
     light = np.select([top, left, right, bottom], [1.12, 1.0, 0.8, 0.68], 1.0)
@@ -173,7 +171,7 @@ def tent_top(c1, c2, flag):
     px = col * (light * (1.08 - 0.16 * reach) * sag)[..., None]
     img = img_of(px)
     for cx, cy in ((0, 0), (W, 0), (0, W), (W, W)):
-        img = lay(img, scale(c1[2], 0.5), shape((W, W), "line", [(W / 2, W / 2), (cx, cy)], width=7, blur=0.8), 0.85)
+        img = lay(img, INK, shape((W, W), "line", [(W / 2, W / 2), (cx, cy)], width=7, blur=0.8), 0.85)
     img = lay(img, WHITE, shape((W, W), "line", [(W / 2, W / 2), (8, 8)], width=4, blur=1.5), 0.45)
     # the pole's knob and a pennant flying from it
     fl, fm, fd = flag
@@ -191,14 +189,14 @@ def tent_top(c1, c2, flag):
     return lay(img, INK, ring((W, W), "ellipse", [px_ - 18, py_ - 18, px_ + 18, py_ + 18], 5))
 
 
-def tent_front(c1, c2, fh):
+def tent_front(cloth, fh):
     """The tent's wall: upright stripes, a scalloped valance along the top, and the
     door in the middle with its flaps tied back."""
     y, x = np.mgrid[0:fh, 0:W].astype(np.float32)
     n = 8
-    k = (x / (W / n)).astype(int) % 2
+    k = (x / (W / n)).astype(int) % len(cloth)
     across = (x % (W / n)) / (W / n)
-    col = np.where(k[..., None] == 0, np.array(c1[1], np.float32), np.array(c2[1], np.float32))
+    col = np.array([c[1] for c in cloth], np.float32)[k]
     px = col * ((1.08 - 0.16 * across) * (1.02 - 0.22 * y / fh))[..., None]
     img = img_of(px)
     # the door: dark inside, the flaps tied back either side
@@ -207,25 +205,25 @@ def tent_front(c1, c2, fh):
     img = lay(img, linear(W, fh, [(0, (70, 46, 40)), (1, (30, 20, 20))], 90), shape((W, fh), "polygon", door))
     for s in (-1, 1):
         flap = [(W / 2, top), (W / 2 + s * dw * 0.55, fh * 0.62), (W / 2 + s * dw * 1.1, fh + 4), (W / 2 + s * dw * 0.4, fh + 4)]
-        img = lay(img, linear(W, fh, [(0, c2[0]), (1, c2[2])], 90), shape((W, fh), "polygon", flap))
+        img = lay(img, linear(W, fh, [(0, CREAM[0]), (1, CREAM[2])], 90), shape((W, fh), "polygon", flap))
         img = lay(img, INK, ring((W, fh), "polygon", flap, 5))
         img = lay(img, linear(W, fh, [(0, (210, 170, 110)), (1, (150, 100, 50))], 90),
                   shape((W, fh), "ellipse", [W / 2 + s * dw * 0.55 - 10, fh * 0.62 - 8, W / 2 + s * dw * 0.55 + 10, fh * 0.62 + 8]))
-    # the valance: scallops in turn of both colours
+    # the valance: scallops in turn of all its colours
     vh = fh * 0.3
-    sc = W / 10
-    for i in range(10):
-        c = c2 if i % 2 else c1
+    sc = W / 8
+    for i in range(8):
+        c = cloth[i % len(cloth)]
         box = [i * sc, -vh, (i + 1) * sc, vh]
         img = lay(img, (0, 0, 0), shape((W, fh), "chord", [box[0] + 4, box[1] + 10, box[2] + 4, box[3] + 10], 0, 180, blur=4), 0.3)
         img = lay(img, linear(W, fh, [(0, c[0]), (1, c[1])], 90), shape((W, fh), "chord", box, 0, 180))
         img = lay(img, INK, shape((W, fh), "arc", box, 0, 180, width=5))
-    img = lay(img, linear(W, fh, [(0, c1[0]), (1, c1[1])], 90), shape((W, fh), "rectangle", [0, 0, W, 16]))
+    img = lay(img, linear(W, fh, [(0, cloth[0][0]), (1, cloth[0][1])], 90), shape((W, fh), "rectangle", [0, 0, W, 16]))
     return img
 
 
-def tent(c1, c2, flag):
-    return compose(tent_top(c1, c2, flag), tent_front(c1, c2, front_height(1)))
+def tent(cloth, flag):
+    return compose(tent_top(cloth, flag), tent_front(cloth, front_height(1)))
 
 
 # ---------------------------------------------------------------- rice
@@ -478,7 +476,9 @@ FRUITS = [("lemon", 0.27, 0.24, 0.135), ("apple", 0.54, 0.24, 0.15), ("pear", 0.
 
 
 def main() -> None:
-    blocks = [silo(STEEL, SKY, YELLOW, GRAIN), tent(RED, CREAM, YELLOW), tent(GREEN, CREAM, RED),
+    # one tent, red and green: it has the cells of both the tents there were
+    marquee = tent((RED, CREAM, GREEN, CREAM), YELLOW)
+    blocks = [silo(STEEL, SKY, YELLOW, GRAIN), marquee, marquee,
               rice_block(GOLD, GRAIN, RED), fruit_crate(WOOD, FRUITS)]
     things = [fit(cut(ART / "meadow" / "klein-meadow.webp", n, 3, 3, 0.1), 640) for n in range(5, 8)]
     things.append(flowers(BLUE, YELLOW, GREEN))
