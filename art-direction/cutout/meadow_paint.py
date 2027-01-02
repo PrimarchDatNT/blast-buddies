@@ -1,13 +1,13 @@
-"""The meadow maps' blocks (Đồng Cỏ Nắng, Đồi Chuột Chũi), painted in code with
-gradients like frost_paint.py's and put together the same way: square boxes with an
-ink outline, light from the top left. Walls: a stone pillar with a patch of moss
-(the commonest), a tent striped red and cream and a tent striped green and cream,
-seen from above as a square marquee roof with a pennant on its pole, and from the
-front with a scalloped valance and the door's flaps tied back. Crates: a straw bale
-bound with two ropes, a bunch of ripe rice lying on it and ears hanging over its
-front, and a wicker basket heaped with apples, oranges, a pear and grapes. On the
-floor three grey stones replace the klein sheet's two round pebbles (as on the
-volcano map); the daisies, grass and mushroom are the klein sheet's.
+"""The meadow maps' blocks (Đồng Cỏ Nắng, Đồi Chuột Chũi, the ground of Tháp Bốn Tầng),
+painted in code with gradients like frost_paint.py's: square boxes with an ink
+outline, light from the top left. Walls: a round steel silo with a blue dome, the
+rice in it behind a pane (the commonest), a tent striped red and cream and a tent
+striped green and cream, seen from above as a square marquee roof with a pennant on
+its pole, and from the front with a scalloped valance and the door's flaps tied back.
+Crates: a square sheaf of ripe rice, bright gold, tied with a red ribbon, and a
+slatted wooden crate heaped with fruit of every colour. No stone anywhere: on the
+floor blue flowers took the place of the pebbles; the daisies, grass and mushroom are
+the klein sheet's.
 
     cvpy art-direction/cutout/meadow_paint.py         # art-direction/meadow/faces-meadow.webp
     cvpy art-direction/cutout/gemini_atlas.py meadow  # web/assets/meadow.webp
@@ -16,24 +16,23 @@ import math
 
 import numpy as np
 from faces import SIDE, W, compose, front_height
-from frost_paint import INK, WHITE, img_of, lay, linear, mask, mix, radial, scale, shape
+from frost_paint import (
+    INK,
+    WHITE,
+    img_of,
+    lay,
+    linear,
+    mask,
+    mix,
+    radial,
+    ramp,
+    scale,
+    shape,
+)
 from gemini_atlas import cut, fit
-from lava_paint import GREY, noise, ring, stones
-from PIL import Image
+from lava_paint import ring
+from PIL import Image, ImageChops
 from restyle_klein import ART
-
-
-def speckle(img, seed, amount=0.14, cells=40):
-    n = noise(*img.size, seed, cells)
-    return img_of(np.asarray(img, np.float32) * (1 - amount / 2 + amount * n)[..., None])
-
-
-def bevel(img, box, light_a=0.55, dark=(0, 0, 0), dark_a=0.45, width=7, inset=18):
-    x0, y0, x1, y1 = box
-    img = lay(img, WHITE, shape(img.size, "line", [(x0 + inset, y0), (x1 - inset, y0)], width=width, blur=2), light_a)
-    img = lay(img, WHITE, shape(img.size, "line", [(x0, y0 + inset), (x0, y1 - inset)], width=width, blur=2), light_a * 0.8)
-    img = lay(img, dark, shape(img.size, "line", [(x0 + inset, y1), (x1 - inset, y1)], width=width, blur=2), dark_a)
-    return lay(img, dark, shape(img.size, "line", [(x1, y0 + inset), (x1, y1 - inset)], width=width, blur=2), dark_a)
 
 
 def blob(cx, cy, r, seed, n=28, wobble=0.18, squash=1.0):
@@ -44,63 +43,113 @@ def blob(cx, cy, r, seed, n=28, wobble=0.18, squash=1.0):
             for t in np.linspace(0, 2 * math.pi, n, endpoint=False)]
 
 
-# ---------------------------------------------------------------- stone pillar
+# ---------------------------------------------------------------- silo
 
-def moss_on(img, moss, pts):
-    light, mid, dark = moss
-    w, h = img.size
-    img = lay(img, (0, 0, 0), shape(img.size, "polygon", [(x + 6, y + 10) for x, y in pts], blur=6), 0.3)
-    body = radial(w, h, 0.0, 0.0, 0.6, [(0, light), (0.6, mid), (1, dark)])
-    img = lay(img, body, shape(img.size, "polygon", pts, blur=1))
-    img = lay(img, scale(dark, 0.7), ring(img.size, "polygon", pts, 5, blur=0.6))
-    return img
+# a silo is no square box: it is painted in the game's whole cell, its body (the
+# middle 3/4 each way, as gemini_atlas `block` frames the others) in true proportion
+CW, CH = W * 4 // 3, (W + front_height(0)) * 4 // 3
+LINE = 20  # the outline, as thick as compose's
 
 
-def stone_top(pal, moss, seed):
-    light, mid, dark = pal
-    img = speckle(img_of(linear(W, W, [(0, light), (0.5, mid), (1, dark)])), seed)
-    i = 46
-    inner = linear(W, W, [(0, mix(light, mid, 0.35)), (0.6, mid), (1, mix(mid, dark, 0.45))])
-    img = lay(img, inner, shape((W, W), "rounded_rectangle", [i, i, W - i, W - i], radius=16, blur=2))
-    img = speckle(img, seed + 1, 0.1, 60)
-    img = bevel(img, (i, i, W - i, W - i), dark=scale(dark, 0.6))
-    # a hairline crack and a chip off the corner
-    crack = [(W - i, W * 0.56), (W * 0.8, W * 0.6), (W * 0.74, W * 0.7), (W * 0.66, W * 0.72)]
-    img = lay(img, scale(dark, 0.5), shape((W, W), "line", crack, width=6, joint="curve", blur=0.6), 0.9)
-    img = lay(img, WHITE, shape((W, W), "line", [(x + 3, y + 4) for x, y in crack], width=3, blur=0.6), 0.35)
-    img = lay(img, WHITE, shape((W, W), "ellipse", [W * 0.12, W * 0.1, W * 0.5, W * 0.3], blur=30), 0.25)
-    if moss:
-        pts = [p for p in blob(0, 0, 175, seed, wobble=0.22)]
-        img = moss_on(img, moss, pts)
-    return img
+def arc_band(size, cx, rx, ry, y0, y1):
+    """The side of an upright cylinder, between its ellipses at y0 and y1."""
+    xs = np.linspace(-1, 1, 60)
+    low = [(cx + rx * t, y1 + ry * math.sqrt(1 - t * t)) for t in xs]
+    return [(cx - rx, y0), *low, (cx + rx, y0)]
 
 
-def masonry(w, h, pal, rows, seed, moss=None):
-    """Courses of stone blocks with mortar between them, each block lit from the top."""
-    light, mid, dark = pal
-    rng = np.random.default_rng(seed)
-    img = img_of(linear(w, h, [(0, scale(dark, 0.7)), (1, scale(dark, 0.5))], 90))
-    rh = h / rows
-    for r in range(rows):
-        x = -rng.uniform(40, 120) if r % 2 else -rng.uniform(0, 30)
-        while x < w:
-            bw = rng.uniform(140, 200)
-            box = [x + 5, r * rh + 5, x + bw - 5, (r + 1) * rh - 5]
-            t = rng.uniform(0.92, 1.08)
-            body = linear(w, h, [(0, scale(light, t)), (0.5, scale(mid, t)), (1, scale(dark, t))], 75)
-            img = lay(img, body, shape((w, h), "rounded_rectangle", box, radius=10, blur=1))
-            img = lay(img, WHITE, shape((w, h), "line", [(box[0] + 10, box[1] + 3), (box[2] - 10, box[1] + 3)], width=5, blur=1.5), 0.45)
-            img = lay(img, scale(dark, 0.6), shape((w, h), "line", [(box[0] + 10, box[3] - 2), (box[2] - 10, box[3] - 2)], width=5, blur=1.5), 0.4)
-            x += bw
-    img = speckle(img, seed + 5, 0.12, 50)
-    if moss:
-        pts = [(0, 0), (150, 0)] + [(150 - k * 15, 26 + 18 * math.sin(k * 1.3) + k * 3) for k in range(11)] + [(0, 70)]
-        img = moss_on(img, moss, pts)
-    return img
+def silo(steel, roof, trim, grain_pal):
+    """A round steel silo on a wooden footing: ringed corrugated sheet, a domed roof with
+    ribs and a cap, the ripe rice in it behind a tall pane, some of it spilt at its foot."""
+    size, cx = (CW, CH), CW / 2
+    x0, x1, y0, y1 = CW / 8, CW * 7 / 8, CH / 8, CH * 7 / 8  # the block's box
+    rx, ry = (x1 - x0) / 2 - 24, 84
+    foot, eaves = y1 - 60 - ry, y0 + 186
+    img = Image.new("RGB", size, INK)
+    alpha = Image.new("L", size, 0)
 
+    def part(colour, pts, what="polygon", **kw):
+        """A part with its ink outline; what it covers becomes solid."""
+        nonlocal img, alpha
+        m = shape(size, what, pts, **kw)
+        alpha.paste(255, mask=m)
+        img = lay(img, colour, m)
+        img = lay(img, INK, ring(size, what, pts, LINE // 2, **kw))
 
-def pillar(pal, moss, seed):
-    return compose(stone_top(pal, moss, seed), masonry(W, front_height(0), pal, 2, seed + 10, moss))
+    # the footing: planks, its front in shade
+    wood = ((250, 196, 120), (214, 142, 72), (140, 84, 38))
+    part(linear(CW, CH, [(0, wood[0]), (1, wood[1])]), [x0, y1 - 230, x1, y1], "rounded_rectangle", radius=12)
+    img = lay(img, scale(wood[2], 0.95), shape(size, "rectangle", [x0 + 9, y1 - 50, x1 - 9, y1 - 9]))
+    img = lay(img, INK, shape(size, "line", [(x0, y1 - 52), (x1, y1 - 52)], width=10))
+    for k in (0.25, 0.5, 0.75):
+        img = lay(img, INK, shape(size, "line", [(x0 + (x1 - x0) * k, y1 - 50), (x0 + (x1 - x0) * k, y1)], width=6), 0.7)
+    img = lay(img, (30, 14, 0), shape(size, "ellipse", [cx - rx + 14, foot - ry + 12, cx + rx + 20, foot + ry + 14], blur=7), 0.45)
+
+    # the body: rolled steel, bright a third of the way round, ringed with corrugations
+    yy, xx = np.mgrid[0:CH, 0:CW].astype(np.float32)
+    u = np.clip((xx - cx) / rx, -1, 1)
+    ring_y = yy - ry * np.sqrt(1 - u * u)
+    light, mid, dark = steel
+    body = ramp((u + 1) / 2, [(0, mid), (0.1, mix(mid, light, 0.5)), (0.27, WHITE), (0.42, light), (0.7, mid), (0.93, dark), (1, mix(dark, mid, 0.4))])
+    body = body * (1 + 0.075 * np.cos(2 * math.pi * ring_y / 34))[..., None]
+    side = arc_band(size, cx, rx, ry, eaves, foot)
+    part(body, side)
+    for k in (0.36, 0.7):  # hoops
+        at = eaves + (foot - eaves) * k
+        for dy, c, a in ((0, scale(dark, 0.62), 0.9), (-9, WHITE, 0.6)):
+            hoop = [(cx + rx * t, at + dy + ry * math.sqrt(1 - t * t)) for t in np.linspace(-0.97, 0.97, 60)]
+            img = lay(img, c, shape(size, "line", hoop, width=8, joint="curve", blur=0.8), a)
+    # the shade of the eaves on it
+    shade = [(cx + rx * t, eaves + 22 + ry * math.sqrt(1 - t * t)) for t in np.linspace(-1, 1, 60)]
+    img = lay(img, scale(dark, 0.4), ImageChops.multiply(shape(size, "line", shade, width=44, joint="curve", blur=9), shape(size, "polygon", side)), 0.55)
+
+    # the pane, the rice behind it nearly up to the top
+    gl, gm, gd = grain_pal
+    w0, w1, t0, t1 = cx - 88, cx + 88, eaves + ry + 50, foot + ry - 42
+    pane = [w0, t0, w1, t1]
+    img = lay(img, linear(CW, CH, [(0, (206, 240, 255)), (1, (120, 190, 232))], 90), shape(size, "rounded_rectangle", pane, radius=34))
+    heap = [(w0, t1), (w0, t0 + 78)] + [(w0 + (w1 - w0) * t, t0 + 78 - 40 * math.sin(math.pi * t) ** 1.4) for t in np.linspace(0, 1, 24)] + [(w1, t1)]
+    inside = ImageChops.multiply(shape(size, "polygon", heap), shape(size, "rounded_rectangle", pane, radius=34))
+    img = lay(img, np.broadcast_to(ramp(np.clip((yy - t0) / (t1 - t0), 0, 1), [(0, gl), (0.45, gm), (1, gd)]), (CH, CW, 3)), inside)
+    rng = np.random.default_rng(4)
+    for tone, a in ((mix(gl, WHITE, 0.55), 0.9), (scale(gd, 0.8), 0.6)):
+        def kernels(d):
+            for _ in range(60):
+                x, y, r = rng.uniform(w0, w1), rng.uniform(t0 + 40, t1), rng.uniform(-0.6, 0.6)
+                d.line([(x, y), (x + 13 * math.cos(r), y + 13 * math.sin(r))], fill=255, width=9)
+        img = lay(img, tone, ImageChops.multiply(mask(size, kernels, 0.6), inside), a)
+    img = lay(img, WHITE, shape(size, "polygon", [(w0 + 30, t0 + 14), (w0 + 62, t0 + 14), (w0 + 40, t1 - 16), (w0 + 8, t1 - 16)], blur=2.5), 0.38)
+    img = lay(img, linear(CW, CH, [(0, trim[0]), (1, trim[2])]), ring(size, "rounded_rectangle", [w0 - 14, t0 - 14, w1 + 14, t1 + 14], 18, radius=44))
+    img = lay(img, INK, ring(size, "rounded_rectangle", [w0 - 20, t0 - 20, w1 + 20, t1 + 20], 7, radius=48))
+    img = lay(img, INK, ring(size, "rounded_rectangle", [w0, t0, w1, t1], 7, radius=34))
+
+    # the dome, lit from the top left, its ribs running up to the cap
+    rl, rm, rd = roof
+    top, rr = y0 + 30, rx + 14
+    dome = [(cx + rr * math.cos(t), eaves - (eaves - top) * math.sin(t)) for t in np.linspace(math.pi, 0, 60)]
+    dome += [(cx + rr * math.cos(t), eaves + (ry + 4) * math.sin(t)) for t in np.linspace(0, math.pi, 60)]
+    part(radial(CW, CH, (cx - rr * 0.42) / CW, (top + 74) / CH, 0.5, [(0, mix(rl, WHITE, 0.65)), (0.28, rl), (0.62, rm), (1, rd)]), dome)
+    inner = shape(size, "polygon", dome)
+    for a in (-0.92, -0.6, -0.2, 0.2, 0.6, 0.92):
+        rib = [(cx + rr * a * math.sin(t), (eaves + (ry + 4) * math.sqrt(max(1 - a * a, 0))) * (1 - math.cos(t)) + top * math.cos(t)) for t in np.linspace(0, math.pi / 2, 30)]
+        img = lay(img, scale(rd, 0.62), ImageChops.multiply(shape(size, "line", rib, width=8, joint="curve", blur=0.8), inner), 0.8)
+        img = lay(img, WHITE, ImageChops.multiply(shape(size, "line", [(x - 8, y + 2) for x, y in rib], width=5, joint="curve", blur=1.2), inner), 0.35)
+    rim = [(cx + rr * math.cos(t), eaves + (ry + 4) * math.sin(t) - 12) for t in np.linspace(0.06, math.pi - 0.06, 60)]
+    img = lay(img, mix(rl, WHITE, 0.4), shape(size, "line", rim, width=7, joint="curve", blur=1), 0.7)
+    img = lay(img, INK, ring(size, "polygon", dome, LINE // 2))
+    img = lay(img, WHITE, shape(size, "ellipse", [cx - rr * 0.62, top + 46, cx - rr * 0.2, top + 104], blur=12), 0.75)
+    # the cap
+    part(linear(CW, CH, [(0.3, trim[0]), (0.55, trim[2])], 0), [cx - 50, top - 20, cx + 50, top + 34], "rounded_rectangle", radius=20)
+    img = lay(img, WHITE, shape(size, "line", [(cx - 28, top - 4), (cx + 4, top - 4)], width=8, blur=1.5), 0.8)
+
+    # rice spilt at its foot
+    hx, hy = cx + rx * 0.66, y1 - 44
+    pile = [(hx - 104, hy), (hx - 62, hy - 42), (hx - 16, hy - 72), (hx + 16, hy - 70), (hx + 52, hy - 36), (hx + 82, hy)]
+    part(linear(CW, CH, [(0.62, gl), (0.8, gm), (0.95, gd)]), pile)
+    for k, (dx, dy) in enumerate(((-52, -18), (-20, -44), (6, -22), (34, -30), (50, -12), (-78, -8))):
+        img = grain(img, hx + dx, hy + dy, 0.5 * (k % 3 - 1), 15, 9, grain_pal)
+    img.putalpha(alpha)
+    return img.resize((SIDE, SIDE), Image.Resampling.LANCZOS)
 
 
 # ---------------------------------------------------------------- tent
@@ -179,7 +228,7 @@ def tent(c1, c2, flag):
     return compose(tent_top(c1, c2, flag), tent_front(c1, c2, front_height(1)))
 
 
-# ---------------------------------------------------------------- straw bale
+# ---------------------------------------------------------------- rice
 
 def straw(img, pal, seed, along="y", count=1400, short=False):
     """Strands of straw in three tones, mostly running one way (or every way, for
@@ -200,37 +249,16 @@ def straw(img, pal, seed, along="y", count=1400, short=False):
     return lay(img, scale(dark, 0.75), mask((w, h), strokes, 0.4), 0.5)
 
 
-def pillow(img, dark, a=0.5, edge=60):
-    """Soft edges: the bale rounds off away from its middle."""
-    return lay(img, dark, ring(img.size, "rectangle", [0, 0, *img.size], edge, blur=edge * 0.6), a)
-
-
-def twine(img, x, pal, shadow=True):
-    light, mid, dark = pal
-    w, h = img.size
-    tw = 22
-    if shadow:
-        img = lay(img, (90, 50, 0), shape((w, h), "rectangle", [x - tw / 2 + 5, 0, x + tw / 2 + 5, h], blur=4), 0.35)
-    img = lay(img, linear(w, h, [(0, light), (1, mid)], 0), shape((w, h), "rectangle", [x - tw / 2, 0, x + tw / 2, h]))
-
-    def hatch(d):
-        for yy in range(-20, h + 20, 12):
-            d.line([(x - tw / 2, yy + 8), (x + tw / 2, yy)], fill=255, width=3)
-    img = lay(img, dark, mask((w, h), hatch, 0.5), 0.6)
-    for xx in (x - tw / 2, x + tw / 2):
-        img = lay(img, scale(dark, 0.6), shape((w, h), "line", [(xx, 0), (xx, h)], width=3))
-    return img
-
-
 def grain(img, cx, cy, ang, a, b, pal):
-    """One rice grain: a small oval along its stem, lit from the top left."""
+    """One rice grain: a small oval along its stem, lit from the top left. Its line is
+    brown, not ink: so many black lines made the gold dull."""
     light, mid, _ = pal
     pts = [(cx + a * math.cos(t) * math.cos(ang) - b * math.sin(t) * math.sin(ang),
             cy + a * math.cos(t) * math.sin(ang) + b * math.sin(t) * math.cos(ang)) for t in np.linspace(0, 2 * math.pi, 18, endpoint=False)]
     w, h = img.size
     body = radial(w, h, (cx - a * 0.4) / w, (cy - b * 0.6) / h, a * 1.4 / max(w, h), [(0, mix(light, WHITE, 0.4)), (0.4, light), (1, mid)])
     img = lay(img, body, shape(img.size, "polygon", pts))
-    return lay(img, INK, ring(img.size, "polygon", pts, 4, blur=0.4))
+    return lay(img, HUSK, ring(img.size, "polygon", pts, 4, blur=0.4))
 
 
 def ear(img, base, angle, length, curl, pal, grains=10, size=1.0):
@@ -243,9 +271,9 @@ def ear(img, base, angle, length, curl, pal, grains=10, size=1.0):
         y += math.sin(a) * length / 16
         a += curl / 16
         pts.append((x, y))
-    img = lay(img, (60, 40, 0), shape(img.size, "line", [(px + 5, py + 7) for px, py in pts], width=12, joint="curve", blur=4), 0.35)
-    img = lay(img, INK, shape(img.size, "line", pts, width=int(13 * size), joint="curve"))
-    img = lay(img, linear(*img.size, [(0, (236, 200, 90)), (1, (170, 126, 30))]), shape(img.size, "line", pts, width=int(7 * size), joint="curve"))
+    img = lay(img, (150, 70, 0), shape(img.size, "line", [(px + 9, py + 12) for px, py in pts], width=int(34 * size), joint="curve", blur=7), 0.5)
+    img = lay(img, HUSK, shape(img.size, "line", pts, width=int(13 * size), joint="curve"))
+    img = lay(img, linear(*img.size, [(0, (255, 232, 110)), (1, (226, 160, 20))]), shape(img.size, "line", pts, width=int(7 * size), joint="curve"))
     for k in range(grains):
         t = 0.35 + 0.65 * k / max(grains - 1, 1)
         i = min(int(t * 16), 15)
@@ -260,139 +288,202 @@ def ear(img, base, angle, length, curl, pal, grains=10, size=1.0):
     return grain(img, pts[-1][0] + math.cos(tang) * 10, pts[-1][1] + math.sin(tang) * 10, tang, 17 * size, 9.5 * size, pal)
 
 
-def rice_bale(hay, rope, grain_pal):
-    """A straw bale bound with two ropes, a bunch of rice ears tucked under the
-    ropes on top, and ears hanging over its front edge."""
-    fh = front_height(3)
-    light, mid, dark = hay
-    top = img_of(linear(W, W, [(0, light), (0.5, mid), (1, dark)]))
-    top = straw(top, hay, 1, along="y", count=1000)
-    top = pillow(top, scale(dark, 0.75))
-    top = lay(top, WHITE, shape((W, W), "ellipse", [W * 0.1, W * 0.08, W * 0.55, W * 0.34], blur=34), 0.3)
-    for x in (W * 0.3, W * 0.7):
-        top = twine(top, x, rope)
-    # a bunch of rice lying on top: stalks tied at the lower left, ears bowing over
-    for ang, ln, curl in ((-1.3, 300, 0.9), (-0.95, 300, 1.0), (-0.6, 280, 1.1)):
-        top = ear(top, (W * 0.2, W * 0.84), ang, ln, curl, grain_pal, grains=11, size=1.2)
-    tie = [W * 0.2 - 4, W * 0.72 - 14, W * 0.2 + 40, W * 0.72 + 14]
-    top = lay(top, linear(W, W, [(0, rope[0]), (1, rope[2])]), shape((W, W), "rounded_rectangle", tie, radius=10))
-    top = lay(top, INK, ring((W, W), "rounded_rectangle", tie, 4))
-    front = img_of(linear(W, fh, [(0, mix(light, mid, 0.5)), (1, dark)], 80))
-    front = straw(front, hay, 2, short=True, count=1600)
-    front = pillow(front, scale(dark, 0.7), 0.4, 34)
-    for x in (W * 0.3, W * 0.7):
-        front = twine(front, x, rope, shadow=False)
-    # ears hanging over the front's top edge
-    for x, ang, ln in ((W * 0.14, 1.75, 120), (W * 0.5, 1.45, 130), (W * 0.86, 1.65, 110)):
-        front = ear(front, (x, -6), ang, ln, 0.5, grain_pal, grains=7, size=1.0)
-    return compose(top, front)
-
-
-# ---------------------------------------------------------------- fruit basket
-
-def weave(w, h, pal, row, stake=40, angle=60):
-    """Wicker: rows of cane woven through upright stakes, each cane swelling out
-    where it passes in front of a stake and sinking where it goes behind."""
+def stalks(w, h, pal, seed, n):
+    """Upright stalks side by side, each round: lit on its left, dark on its right."""
     light, mid, dark = pal
-    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
-    r = np.floor(y / row)
-    v = (y % row) / row  # across a cane: 0 at its top
-    phase = np.cos(math.pi * x / stake + math.pi * r)
-    over = np.clip(phase, 0, 1)
-    base = linear(w, h, [(0, light), (0.5, mid), (1, dark)], angle)
-    round_ = 1.1 - 0.45 * (v - 0.35) ** 2 * 4  # each cane rounded, lit along its top
-    k = (0.76 + 0.34 * over) * np.clip(round_, 0.55, 1.15)
-    px = base * k[..., None]
-    gap = np.clip(1 - np.minimum(v, 1 - v) * row / 2.5, 0, 1)  # dark seam between canes
-    px = px * (1 - 0.6 * gap)[..., None]
-    return img_of(px)
-
-
-def fruit(img, kind, cx, cy, r, seed):
-    w, h = img.size
     rng = np.random.default_rng(seed)
-    pal = {"apple": ((255, 130, 120), (222, 40, 46), (120, 14, 24)),
-           "orange": ((255, 214, 120), (250, 140, 24), (176, 70, 8)),
-           "pear": ((236, 246, 140), (168, 208, 60), (84, 130, 24)),
-           "plum": ((214, 150, 255), (128, 62, 190), (60, 20, 100))}[kind if kind != "grapes" else "plum"]
-    if kind == "grapes":
-        for k in range(7):
-            gx = cx + r * 0.42 * math.cos(k * 0.9 + 0.3) * (0.4 + 0.6 * (k % 2))
-            gy = cy + r * 0.42 * math.sin(k * 0.9 + 0.3) * (0.4 + 0.6 * (k % 2))
-            img = fruit(img, "plum", gx, gy, r * 0.36, seed + k)
-        return img
-    light, mid, dark = pal
-    sq = 1.15 if kind == "pear" else 1.0
-    box = [cx - r, cy - r * sq, cx + r, cy + r * sq]
-    img = lay(img, (40, 20, 10), shape((w, h), "ellipse", [box[0] + 8, box[1] + 12, box[2] + 8, box[3] + 12], blur=6), 0.4)
-    body = radial(w, h, (cx - r * 0.35) / w, (cy - r * 0.4) / h, r * 1.5 / max(w, h), [(0, mix(light, WHITE, 0.3)), (0.35, light), (0.7, mid), (1, dark)])
-    img = lay(img, body, shape((w, h), "ellipse", box))
-    if kind == "orange":
-        def pores(d):
-            for _ in range(10):
-                a, rr = rng.uniform(0, 2 * math.pi), rng.uniform(0.2, 0.8) * r
-                d.ellipse([cx + rr * math.cos(a) - 2.5, cy + rr * math.sin(a) - 2.5, cx + rr * math.cos(a) + 2.5, cy + rr * math.sin(a) + 2.5], fill=255)
-        img = lay(img, scale(dark, 0.8), mask((w, h), pores, 0.5), 0.5)
-    img = lay(img, INK, ring((w, h), "ellipse", box, 5, blur=0.5))
-    img = lay(img, WHITE, shape((w, h), "ellipse", [cx - r * 0.6, cy - r * 0.62 * sq, cx - r * 0.2, cy - r * 0.32 * sq], blur=2), 0.75)
-    if kind in ("apple", "pear"):
-        img = lay(img, (96, 60, 30), shape((w, h), "line", [(cx, cy - r * sq * 0.75), (cx + 6, cy - r * sq * 1.15)], width=6))
-        leaf = blob(cx + r * 0.32, cy - r * sq * 0.98, r * 0.26, seed, n=16, wobble=0.05, squash=0.5)
-        img = lay(img, linear(w, h, [(0, (150, 220, 90)), (1, (40, 120, 40))]), shape((w, h), "polygon", leaf))
-        img = lay(img, INK, ring((w, h), "polygon", leaf, 4))
+    img = img_of(np.broadcast_to(np.array(dark, np.float32), (h, w, 3)))
+    sw = w / n
+    for k in range(n):
+        x, t, lean = k * sw, rng.uniform(0.94, 1.06), rng.uniform(-5, 5)
+        pts = [(x + 1, 0), (x + sw - 1, 0), (x + sw - 1 + lean, h), (x + 1 + lean, h)]
+        across = ramp(np.clip((np.arange(w) - x) / sw, 0, 1), [(0, scale(mid, t)), (0.3, scale(light, t)), (0.65, scale(mid, t)), (1, scale(dark, t))])
+        img = lay(img, np.broadcast_to(across, (h, w, 3)), shape((w, h), "polygon", pts, blur=0.6))
     return img
 
 
-def basket(wicker, cloth, fruits):
-    fh = front_height(4)
-    e = 54
-    top = weave(W, W, wicker, 26, stake=28)
-    # inside: shade, then the fruit heaped from the back to the front
-    top = lay(top, linear(W, W, [(0, (70, 44, 24)), (1, (40, 24, 14))]), shape((W, W), "rectangle", [e, e, W - e, W - e]))
-    top = lay(top, (0, 0, 0), ring((W, W), "rectangle", [e, e, W - e, W - e], 30, blur=14), 0.35)
-    if cloth:
-        cl = [(e, e), (W * 0.5, e), (e + 30, W * 0.42)]
-        top = lay(top, cloth, shape((W, W), "polygon", cl))
+def rice_block(gold, grain_pal, ribbon):
+    """A square sheaf of ripe rice: a fan of heavy ears over its top, its stalks
+    upright down the front, tied round with a ribbon, a few ears bowing over the edge."""
+    fh = front_height(3)
+    light, mid, dark = gold
+    top = img_of(linear(W, W, [(0, mix(light, mid, 0.7)), (0.5, mix(mid, dark, 0.3)), (1, dark)]))
+    top = straw(top, (light, mix(mid, dark, 0.6), dark), 1, along="y", count=260)
+    top = lay(top, WHITE, shape((W, W), "ellipse", [W * 0.04, W * 0.02, W * 0.5, W * 0.3], blur=40), 0.3)
+    # the outer ears first, the middle one over them
+    for dx, ang, curl in ((-0.3, -2.3, -0.5), (0.3, -0.84, 0.5), (-0.15, -1.92, -0.3), (0.15, -1.22, 0.3), (0, -1.57, 0.06)):
+        long = 400 if dx == 0 else 420 if abs(dx) < 0.2 else 360
+        top = ear(top, (W * (0.5 + dx * 0.5), W * 1.02), ang, long, curl, grain_pal, grains=12, size=2.0)
+    front = stalks(W, fh, gold, 2, 15)
+    front = lay(front, scale(dark, 0.6), shape((W, fh), "rectangle", [0, fh - 26, W, fh], blur=12), 0.5)
+    # the ribbon round it
+    y0, y1 = fh * 0.5, fh * 0.76
+    front = lay(front, (120, 50, 0), shape((W, fh), "rectangle", [0, y1, W, y1 + 12], blur=4), 0.5)
+    front = lay(front, np.broadcast_to(ramp(np.clip((np.arange(fh) - y0) / (y1 - y0), 0, 1), [(0, ribbon[0]), (0.45, ribbon[1]), (1, ribbon[2])])[:, None], (fh, W, 3)),
+                shape((W, fh), "rectangle", [0, y0, W, y1]))
+    for y in (y0, y1):
+        front = lay(front, INK, shape((W, fh), "line", [(0, y), (W, y)], width=7))
+    for x, ang, ln in ((W * 0.15, 1.9, 96), (W * 0.39, 1.7, 104), (W * 0.63, 1.44, 104), (W * 0.87, 1.24, 96)):
+        front = ear(front, (x, -26), ang, ln, 0.0, grain_pal, grains=7, size=1.5)
+    return compose(top, front, 0.95)
+
+
+# ---------------------------------------------------------------- fruit crate
+
+FRUIT = {"apple": ((255, 120, 104), (238, 26, 38), (136, 6, 22)),
+         "orange": ((255, 216, 96), (255, 140, 0), (196, 74, 0)),
+         "lemon": ((255, 255, 150), (255, 226, 20), (214, 150, 0)),
+         "pear": ((226, 255, 120), (132, 214, 30), (50, 134, 16)),
+         "peach": ((255, 214, 200), (255, 116, 150), (196, 30, 92)),
+         "plum": ((226, 150, 255), (150, 52, 224), (74, 14, 130))}
+
+
+def fruit(img, kind, cx, cy, r, seed):
+    """One fruit, lit from the top left, with its stalk and leaf; grapes are a bunch."""
+    size = w, h = img.size
+    if kind == "grapes":
+        for dx, dy in ((-0.52, -0.42), (0.02, -0.5), (0.54, -0.4), (-0.28, 0.04), (0.3, 0.06), (0, 0.5)):
+            img = fruit(img, "plum", cx + dx * r, cy + dy * r, r * 0.42, seed)
+        return img
+    light, mid, dark = FRUIT[kind]
+    # a lemon lies on its side, a pear stands
+    a, b = {"lemon": (1.16, 0.9), "pear": (0.94, 1.12)}.get(kind, (1, 1))
+    box = [cx - r * a, cy - r * b, cx + r * a, cy + r * b]
+    img = lay(img, (40, 16, 0), shape(size, "ellipse", [box[0] + 8, box[1] + 12, box[2] + 8, box[3] + 12], blur=6), 0.45)
+    body = radial(w, h, (cx - r * 0.35) / w, (cy - r * 0.4) / h, r * 1.6 / max(w, h), [(0, mix(light, WHITE, 0.35)), (0.3, light), (0.66, mid), (1, dark)])
+    if kind == "lemon":
+        for s in (-1, 1):
+            tip = [cx + s * r * 1.14 - r * 0.24, cy - r * 0.24, cx + s * r * 1.14 + r * 0.24, cy + r * 0.24]
+            img = lay(img, mid, shape(size, "ellipse", tip))
+            img = lay(img, INK, ring(size, "ellipse", tip, 6, blur=0.5))
+    img = lay(img, body, shape(size, "ellipse", box))
+    img = lay(img, INK, ring(size, "ellipse", box, 6, blur=0.5))
+    img = lay(img, WHITE, shape(size, "ellipse", [cx - r * 0.62 * a, cy - r * 0.64 * b, cx - r * 0.14 * a, cy - r * 0.28 * b], blur=2), 0.85)
+    if kind in ("apple", "pear", "peach", "orange"):
+        img = lay(img, (96, 52, 20), shape(size, "line", [(cx, cy - r * b * 0.8), (cx + 7, cy - r * b * 1.14)], width=9))
+        leaf = blob(cx + r * 0.4, cy - r * b * 0.94, r * 0.34, seed, n=16, wobble=0.05, squash=0.52)
+        img = lay(img, linear(w, h, [(0, (150, 240, 70)), (1, (30, 150, 40))]), shape(size, "polygon", leaf))
+        img = lay(img, INK, ring(size, "polygon", leaf, 5))
+    return img
+
+
+def plank(img, box, wood, seed, along="x"):
+    """A board: lit along its top, a few lines of grain, inked round."""
+    light, mid, dark = wood
+    w, h = img.size
+    x0, y0, x1, y1 = box
+    rng = np.random.default_rng(seed)
+    m = shape((w, h), "rounded_rectangle", box, radius=8)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    t = (yy - y0) / (y1 - y0) if along == "x" else (xx - x0) / (x1 - x0)
+    img = lay(img, ramp(np.clip(t, 0, 1), [(0, mix(light, WHITE, 0.35)), (0.22, light), (0.7, mid), (1, dark)]), m)
+
+    def lines(d):
+        for k in (0.36, 0.68):
+            if along == "x":
+                a, b = sorted(rng.uniform(x0, x1, 2))
+                d.line([(a, y0 + (y1 - y0) * k), (max(b, a + 70), y0 + (y1 - y0) * k + rng.uniform(-3, 3))], fill=255, width=5)
+            else:
+                a, b = sorted(rng.uniform(y0, y1, 2))
+                d.line([(x0 + (x1 - x0) * k, a), (x0 + (x1 - x0) * k + rng.uniform(-3, 3), max(b, a + 70))], fill=255, width=5)
+    img = lay(img, dark, ImageChops.multiply(mask((w, h), lines, 0.8), m), 0.6)
+    return lay(img, INK, ring((w, h), "rounded_rectangle", box, 8, radius=8))
+
+
+def fruit_crate(wood, fruits):
+    """A slatted wooden crate heaped with fruit of every colour, the fruit at the bottom
+    of it showing between the slats in front."""
+    fh, e = front_height(4), 46
+    top = img_of(linear(W, W, [(0, (96, 52, 22)), (1, (56, 28, 12))]))
+    for n, box in enumerate(([e - 8, 0, W - e + 8, e], [e - 8, W - e, W - e + 8, W])):
+        top = plank(top, box, wood, n)
+    for n, box in enumerate(([0, 0, e, W], [W - e, 0, W, W])):
+        top = plank(top, box, wood, 5 + n, "y")
     for n, (kind, fx, fy, fr) in enumerate(sorted(fruits, key=lambda f: f[2])):
         top = fruit(top, kind, fx * W, fy * W, fr * W, n)
-    top = lay(top, scale(wicker[2], 0.5), ring((W, W), "rectangle", [e, e, W - e, W - e], 6))
-    top = lay(top, WHITE, shape((W, W), "line", [(14, 12), (W - 14, 12)], width=5, blur=2), 0.35)
-    front = weave(W, fh, wicker, 30, stake=36, angle=80)
-    rim = 34
-    front = lay(front, linear(W, fh, [(0, wicker[0]), (1, wicker[1])], 90), shape((W, fh), "rectangle", [0, 0, W, rim]))
-    front = lay(front, scale(wicker[2], 0.5), shape((W, fh), "line", [(0, rim), (W, rim)], width=6))
-    def braid(d):
-        for xx in range(-20, W + 20, 26):
-            d.line([(xx, rim - 4), (xx + 18, 6)], fill=255, width=5)
-    front = lay(front, scale(wicker[2], 0.7), mask((W, fh), braid, 0.6), 0.6)
-    return compose(top, front)
+    front = img_of(linear(W, fh, [(0, (80, 42, 18)), (1, (46, 22, 10))], 90))
+    for n, kind in enumerate(("orange", "pear", "apple", "lemon", "peach", "plum")):
+        front = fruit(front, kind, W * (0.1 + 0.16 * n), fh * 0.5, 42, n)
+    front = plank(front, [0, 4, W, fh * 0.4], wood, 11)
+    front = plank(front, [0, fh * 0.62, W, fh], wood, 12)
+    for n, x in enumerate((0, W - 54)):
+        front = plank(front, [x, 0, x + 54, fh], wood, 14 + n, "y")
+        for y in (fh * 0.2, fh * 0.8):
+            front = lay(front, INK, shape((W, fh), "ellipse", [x + 18, y - 9, x + 36, y + 9]))
+            front = lay(front, (255, 236, 190), shape((W, fh), "ellipse", [x + 21, y - 7, x + 28, y], blur=0.6), 0.8)
+    return compose(top, front, 0.95)
+
+
+# ---------------------------------------------------------------- cornflowers
+
+def flowers(petal, heart, leaf):
+    """Three small flowers and two leaves, with the white rim round them that the klein
+    sheet's floor things have."""
+    n = 640
+    size = (n, n)
+    blooms = [(190, 250, 112, 0.2), (410, 190, 122, 0.7), (340, 440, 132, 0.0)]
+    leaves = []
+    for x, y, a, long in ((260, 430, 2.75, 200), (430, 370, 0.45, 165)):
+        edge = [(t, side * 0.27 * math.sin(math.pi * t ** 0.8)) for side, ts in ((1, np.linspace(0, 1, 16)), (-1, np.linspace(1, 0, 16))) for t in ts]
+        leaves.append([(x + long * (t * math.cos(a) - q * math.sin(a)), y + long * (t * math.sin(a) + q * math.cos(a))) for t, q in edge])
+
+    def petals(cx, cy, r, turn):
+        for k in range(5):
+            a = turn + k * 2 * math.pi / 5
+            px, py = cx + math.cos(a) * r * 0.56, cy + math.sin(a) * r * 0.56
+            yield [px - r * 0.45, py - r * 0.45, px + r * 0.45, py + r * 0.45]
+
+    def solid(grow):
+        def draw(d):
+            for b in blooms:
+                for box in petals(*b):
+                    d.ellipse([box[0] - grow, box[1] - grow, box[2] + grow, box[3] + grow], fill=255)
+            for pts in leaves:
+                d.polygon(pts, fill=255)
+                d.line([*pts, pts[0]], fill=255, width=2 * grow + 1, joint="curve")
+        return mask(size, draw)
+
+    img = lay(Image.new("RGB", size, WHITE), INK, solid(12))
+    for pts in leaves:
+        img = lay(img, linear(n, n, [(0, leaf[0]), (1, leaf[2])]), shape(size, "polygon", pts))
+    for cx, cy, r, turn in blooms:
+        for box in petals(cx, cy, r, turn):
+            img = lay(img, INK, shape(size, "ellipse", [box[0] - 12, box[1] - 12, box[2] + 12, box[3] + 12]))
+        for box in petals(cx, cy, r, turn):
+            img = lay(img, radial(n, n, cx / n, cy / n, r * 1.05 / n, [(0, petal[2]), (0.45, petal[1]), (1, petal[0])]), shape(size, "ellipse", box))
+        c = [cx - r * 0.3, cy - r * 0.3, cx + r * 0.3, cy + r * 0.3]
+        img = lay(img, INK, shape(size, "ellipse", [c[0] - 9, c[1] - 9, c[2] + 9, c[3] + 9]))
+        img = lay(img, radial(n, n, (cx - 10) / n, (cy - 10) / n, r * 0.45 / n, [(0, heart[0]), (1, heart[1])]), shape(size, "ellipse", c))
+    img.putalpha(solid(26))
+    return img
 
 
 # ---------------------------------------------------------------- the sheet
 
 # (lightest, middle, darkest) of each colour
-STONE = ((226, 220, 206), (170, 162, 150), (100, 94, 92))
-MOSS = ((184, 226, 100), (100, 172, 58), (44, 104, 40))
 RED = ((255, 130, 120), (228, 56, 56), (140, 24, 30))
 GREEN = ((150, 226, 140), (54, 160, 76), (20, 90, 44))
 CREAM = ((255, 253, 244), (246, 238, 216), (196, 182, 156))
 YELLOW = ((255, 238, 140), (246, 198, 44), (176, 122, 12))
-HAY = ((255, 234, 150), (232, 188, 76), (164, 116, 34))
-ROPE = ((176, 112, 62), (128, 72, 34), (72, 38, 16))
-GRAIN = ((255, 232, 96), (246, 186, 26), (172, 108, 6))
-WICKER = ((244, 206, 140), (206, 152, 86), (128, 84, 40))
-# (fruit, x, y, radius) in the basket, as parts of the top
-FRUITS = [("apple", 0.3, 0.28, 0.13), ("orange", 0.56, 0.25, 0.13), ("grapes", 0.77, 0.34, 0.15), ("pear", 0.25, 0.55, 0.12),
-          ("apple", 0.5, 0.5, 0.14), ("orange", 0.76, 0.6, 0.13), ("orange", 0.32, 0.77, 0.13), ("apple", 0.6, 0.78, 0.13)]
+STEEL = ((232, 242, 250), (168, 190, 212), (92, 116, 148))
+SKY = ((120, 206, 255), (30, 136, 236), (10, 66, 160))
+GOLD = ((255, 246, 120), (255, 210, 0), (248, 168, 0))
+GRAIN = ((255, 255, 160), (255, 234, 40), (240, 150, 0))
+HUSK = (140, 66, 0)
+WOOD = ((255, 204, 118), (236, 156, 66), (168, 92, 28))
+BLUE = ((150, 200, 255), (72, 120, 240), (40, 60, 180))
+# (fruit, x, y, radius) in the crate, as parts of the top
+FRUITS = [("lemon", 0.27, 0.24, 0.135), ("apple", 0.54, 0.24, 0.15), ("pear", 0.79, 0.27, 0.14), ("grapes", 0.24, 0.53, 0.185),
+          ("orange", 0.52, 0.52, 0.16), ("peach", 0.8, 0.56, 0.145), ("apple", 0.27, 0.8, 0.145), ("pear", 0.54, 0.8, 0.135), ("lemon", 0.79, 0.82, 0.12)]
 
 
 def main() -> None:
-    walls = [pillar(STONE, MOSS, 3), tent(RED, CREAM, YELLOW), tent(GREEN, CREAM, RED)]
-    crates = [rice_bale(HAY, ROPE, GRAIN), basket(WICKER, None, FRUITS)]
-    things = [fit(cut(ART / "meadow" / "klein-meadow.webp", n, 3, 3, 0.1), 640) for n in range(5, 9)]
-    things[3] = fit(stones(GREY), 640)
+    blocks = [silo(STEEL, SKY, YELLOW, GRAIN), tent(RED, CREAM, YELLOW), tent(GREEN, CREAM, RED),
+              rice_block(GOLD, GRAIN, RED), fruit_crate(WOOD, FRUITS)]
+    things = [fit(cut(ART / "meadow" / "klein-meadow.webp", n, 3, 3, 0.1), 640) for n in range(5, 8)]
+    things.append(flowers(BLUE, YELLOW, GREEN))
     sheet = Image.new("RGBA", (3 * SIDE, 3 * SIDE))
-    for n, c in enumerate(walls + crates + things):
+    for n, c in enumerate(blocks + things):
         sheet.paste(c, (n % 3 * SIDE + (SIDE - c.width) // 2, n // 3 * SIDE + (SIDE - c.height) // 2))
     dest = ART / "meadow" / "faces-meadow.webp"
     sheet.save(dest, quality=92, method=6)

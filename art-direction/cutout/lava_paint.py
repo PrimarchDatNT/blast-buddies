@@ -23,10 +23,10 @@ from PIL import Image, ImageDraw, ImageFilter
 from restyle_klein import ART
 
 
-def ring(size, what, xy, width, blur=0.0):
+def ring(size, what, xy, width, blur=0.0, **kw):
     """The outline of a shape, as a mask."""
     m = Image.new("L", size, 0)
-    getattr(ImageDraw.Draw(m), what)(xy, fill=None, outline=255, width=width)
+    getattr(ImageDraw.Draw(m), what)(xy, fill=None, outline=255, width=width, **kw)
     return m.filter(ImageFilter.GaussianBlur(blur)) if blur else m
 
 
