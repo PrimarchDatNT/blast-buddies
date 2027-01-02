@@ -630,6 +630,7 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
             objs.push((d.gy, 4, Obj::Death(k)));
         }
     }
+    let block = |c: usize| blocks(kind, tiles[c]);
     for (i, p) in st.players.iter().enumerate() {
         if on(p) {
             let (gx, gy) = player_grid(v, i);
@@ -637,12 +638,11 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
             objs.push((hero_order(gy, p.flying(), (gx as i32, gy as i32), open), 5, Obj::Player(i)));
         } else if level != Level::Upper && buried(p) {
             let (gx, gy) = player_grid(v, i);
-            objs.push((fin_order((gx, gy), tiles, boards.map(|d| &d.open[..])).max(gy), 5, Obj::Fin(i)));
+            objs.push((fin_order((gx, gy), block, boards.map(|d| &d.open[..])), 5, Obj::Fin(i)));
         }
     }
     if level != Level::Upper {
-        // on the floor, or on the blocks the fin went under
-        let over = |at: (f64, f64)| fin_order(at, tiles, boards.map(|d| &d.open[..]));
+        let over = |at: (f64, f64)| water_order(at, boards.map(|d| &d.open[..]));
         for (i, s) in fx.swims.iter().enumerate() {
             if let Some(s) = s {
                 objs.push((s.places().map(over).fold(0.0, f64::max), 0, Obj::Wake(i)));
@@ -657,7 +657,7 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
         }
     }
     if level == Level::Ground {
-        let over = |at: (f64, f64)| fin_order(at, tiles, boards.map(|d| &d.open[..]));
+        let over = |at: (f64, f64)| sand_order(at, tiles, boards.map(|d| &d.open[..]));
         for (k, b) in fx.beasts.iter().enumerate() {
             objs.push((b.places().map(over).fold(0.0, f64::max), 0, Obj::Furrow(k)));
         }
@@ -673,6 +673,7 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
         }
     }
     objs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let fin = |i: usize| fin_out(st.players[i].dug) * fin_clear(player_grid(v, i), block);
     for &(_, _, obj) in &objs {
         match obj {
             Obj::Row(ty) => {
@@ -730,11 +731,11 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
             },
             Obj::Fin(i) => match fx.dive(i, true, v.time) {
                 Some(k) => draw_sinking(ctx, v, fx, i, k),
-                None => draw_fin(ctx, v, fx, i),
+                None => draw_fin(ctx, v, fx, i, fin(i)),
             },
             Obj::Wake(i) => {
                 if let (Some(Some(s)), Some(p)) = (fx.swims.get(i), st.players.get(i)) {
-                    wake::draw_wake(ctx, &wake::WATER, s, if buried(p) { fin_out(p.dug) } else { 0.0 }, v.time);
+                    wake::draw_wake(ctx, &wake::WATER, s, if buried(p) { fin(i) } else { 0.0 }, v.time);
                 }
             }
             Obj::Rings(k) => wake::draw_rings(ctx, &wake::WATER, &fx.splashes[k], v.time),

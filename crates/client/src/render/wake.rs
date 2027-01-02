@@ -127,6 +127,8 @@ pub(super) struct Swim {
     turn: f64,
     /// 0 when it keeps still, 1 when it swims.
     pub(super) pace: f64,
+    /// It is not to be seen just now: where it comes up again is another leg.
+    gone: bool,
 }
 
 /// A hero went through the surface: who, where, and when.
@@ -148,7 +150,7 @@ impl Splash {
 
 impl Swim {
     pub(super) fn new(at: (f64, f64), d: Dir, lasts: f64) -> Swim {
-        Swim { head: at, trail: VecDeque::new(), lasts, side: d.delta().0 as f64, turn: 0.0, pace: 0.0 }
+        Swim { head: at, trail: VecDeque::new(), lasts, side: d.delta().0 as f64, turn: 0.0, pace: 0.0, gone: false }
     }
 
     /// On to `now`: the fin is `at` a place and wants to go `d`, or is gone.
@@ -160,9 +162,12 @@ impl Swim {
             self.side += self.turn * h;
         }
         self.pace += (f64::from(moving && at.is_some()) - self.pace) * (dt * 10.0).min(1.0);
+        let back_up = self.gone && at.is_some();
+        self.gone = at.is_none();
         if let Some((x, y)) = at {
             self.head = (x, y);
             match self.trail.back().copied() {
+                Some(b) if back_up => self.trail.push_back(Spot { x, y, way: 0.0, t: now, leg: b.leg + 1 }),
                 Some(b) if (x - b.x).hypot(y - b.y) <= TOO_FAR => {
                     let far = (x - b.x).hypot(y - b.y);
                     if far >= STEP {
@@ -247,8 +252,12 @@ impl Fx {
     /// Moves every fin on to `v.time`, `dt` seconds after the last frame.
     pub(super) fn swim(&mut self, v: &View, dt: f64) {
         self.swims.resize_with(v.st.players.len(), || None);
+        // the floor the viewer sees them through
+        let from = if below(v) { Level::Under.slot() * CELLS } else { 0 };
+        let kind = theme_kind(v.st.theme);
         for (i, p) in v.st.players.iter().enumerate() {
-            let at = buried(p).then(|| player_grid(v, i));
+            // under a crate it stirs up no water
+            let at = buried(p).then(|| player_grid(v, i)).filter(|&at| fin_clear(at, |c| blocks(kind, v.st.tiles[from + c])) > 0.0);
             if let (None, Some(at)) = (&self.swims[i], at) {
                 self.swims[i] = Some(Swim::new(at, p.facing, WAKE_MS));
             }
@@ -536,6 +545,22 @@ mod tests {
             let turn = (w[0].d.0 * w[1].d.0 + w[0].d.1 * w[1].d.1).clamp(-1.0, 1.0).acos();
             assert!(turn < 0.6, "a kink of {turn:.2}");
         }
+    }
+
+    /// Under a crate it leaves no wake: that ends where the fin went in, and another leg
+    /// starts where it comes out.
+    #[test]
+    fn a_wake_stops_at_a_crate() {
+        let (mut s, mut now) = swum(&[(Dir::Right, 40)]);
+        let inn = s.head.0;
+        for k in 1..=24 {
+            now += FRAME * 1000.0;
+            s.step((k > 12).then_some((inn + k as f64 / 12.0, 5.5)), Dir::Right, true, now, FRAME);
+        }
+        let (new, old) = (s.line(1, now), s.line(0, now));
+        assert!(new.len() > 5 && old.len() > 5 && s.legs().count() == 2);
+        let at = |x: f64| floor(x, 5.5).0 + 0.5;
+        assert!(new.iter().all(|r| r.at.0 > at(inn + 1.0)) && old.iter().all(|r| r.at.0 < at(inn)), "water under the crate");
     }
 
     /// Turning right back starts another leg; the one before stays where it was,
