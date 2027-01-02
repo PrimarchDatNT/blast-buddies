@@ -3,7 +3,7 @@
 
 use std::f64::consts::{FRAC_PI_4, PI};
 
-use super::wake::{SAND, Splash, Swim};
+use super::wake::{DUST, SAND, Splash, Swim};
 use super::*;
 use crate::bosses::{self, Body, Drive, What, beat};
 use crate::rig::V3;
@@ -108,19 +108,21 @@ impl Beast {
         if self.dust.iter().all(|d| d.2 != front) {
             return;
         }
+        // it digs with its hands: what treads on points stirs up less
+        let (big, of) = if self.body.digs() { (1.0, &SAND) } else { (0.6, &DUST) };
         ctx.begin_path();
         for &((gx, gy), start, _) in self.dust.iter().filter(|d| d.2 == front) {
             let (k, (x, y)) = (((now - start) / DUST_MS).clamp(0.0, 1.0), pos(gx, gy));
             for n in 0..5 {
                 let (s, c) = (PI * (n as f64 + 0.5) / 5.0 + 0.3 * (gx * 7.0).sin()).sin_cos();
-                let far = 8.0 + 15.0 * (1.0 - (1.0 - k).powi(3));
-                let r = 5.4 * (1.0 - k).sqrt() * if n % 2 == 0 { 1.0 } else { 0.72 };
+                let far = (8.0 + 15.0 * (1.0 - (1.0 - k).powi(3))) * big;
+                let r = 5.4 * big * (1.0 - k).sqrt() * if n % 2 == 0 { 1.0 } else { 0.72 };
                 let (px, py) = (x + c * far, y + s * far * 0.5 - 5.0 * k);
                 ctx.move_to(px + r, py);
                 let _ = ctx.arc(px, py, r, 0.0, TAU);
             }
         }
-        wake::foam(ctx, &SAND);
+        wake::foam(ctx, of);
     }
 
     /// The trail of its fin.
@@ -223,7 +225,7 @@ pub(super) fn draw(ctx: &CanvasRenderingContext2d, m: &Monster, look: &monsters:
 
     let dust = |front: bool| known.iter().for_each(|b| b.draw_dust(ctx, front, time));
 
-    if matches!(beat.what, What::Rise | What::Land) && beat.left > 0.1 {
+    if body.digs() && matches!(beat.what, What::Rise | What::Land) && beat.left > 0.1 {
         boil(ctx, (x, y), beat.k, time);
     }
     crowns(false);

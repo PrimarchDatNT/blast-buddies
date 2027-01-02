@@ -1017,7 +1017,7 @@ fn each_boss_has_its_own_move() {
         (maps::FROST, Boss::Crab),
         (maps::JUNGLE, Boss::Leopard),
         (maps::MEADOW, Boss::Mole),
-        (maps::WORKSHOP, Boss::Beetle),
+        (maps::WORKSHOP, Boss::Spider),
         (maps::LAKE, Boss::Hippo),
         (maps::DESERT, Boss::Sandfin),
     ];
@@ -1048,7 +1048,7 @@ fn each_boss_has_its_own_move() {
             Boss::Crab => &["frost", "spin", "stomp"],
             Boss::Leopard => &["pounce", "stomp"],
             Boss::Mole => &["dig", "stomp"],
-            Boss::Beetle => &["stomp", "zap"],
+            Boss::Spider => &["stomp", "zap"],
             Boss::Hippo => &["spray", "stomp"],
             Boss::Sandfin => &["dig", "stomp"],
         };
@@ -1421,7 +1421,7 @@ fn lightning_strikes_the_rows_and_columns_of_the_players() {
 }
 
 #[test]
-fn the_beetle_marks_every_free_player() {
+fn the_spider_marks_every_free_player() {
     let mut st = arena(&[(2, 2), (20, 2), (2, 12), (20, 12)]);
     st.theme = maps::WORKSHOP;
     st.players[3].trapped = 100;

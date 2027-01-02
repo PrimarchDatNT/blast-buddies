@@ -3,16 +3,16 @@
 //! around their feet at (x, y). All of them are original designs: a jelly,
 //! a grumpy mushroom, a bee, an armoured beetle, the sand twister
 //! and the bosses: the volcano turtle and, only as generated art, the iceberg
-//! crab, the jungle leopard, the meadow mole, the clockwork beetle, the lily
-//! hippo. (The desert's is no picture but a body in motion: `bosses`.) Each of
-//! the last three has two cells of its
-//! own for its own move, where the turtle and the crab have their shell.
+//! crab, the jungle leopard, the meadow mole, the lily hippo. (The desert's
+//! and the workshop's are no pictures but bodies in motion: `bosses`.) Each of
+//! the last three has two cells of its own for its own move, where the turtle
+//! and the crab have their shell.
 
 use std::f64::consts::{PI, TAU};
 
 use bb_sim::monsters::{
     BOSS_DYING_TICKS, BOSS_HURT_TICKS, CROUCH_TICKS, DAZED_TICKS, DIG_TICKS, DYING_TICKS, ERUPT_TICKS, FROST_CHARGE, LAND_TICKS, LEAP_TICKS, RISE_TICKS,
-    ROAR_TICKS, SPIN_TICKS, SPRAY_CHARGE, STOMP_TICKS, ZAP_CHARGE,
+    ROAR_TICKS, SPIN_TICKS, SPRAY_CHARGE, STOMP_TICKS,
 };
 use bb_sim::{Act, Dir, Kind, Monster};
 use web_sys::CanvasRenderingContext2d;
@@ -525,13 +525,13 @@ const MOLE: Boss = Boss {
     spatter: "#a0703f",
     smoke: "#e6d7bf",
 };
-const BEETLE: Boss = Boss {
-    name: "BỌ HUNG CÓT THÉP",
-    kind: bb_sim::Boss::Beetle,
-    sheet: Some(Sheet::Beetle),
+const SPIDER: Boss = Boss {
+    name: "NHỆN MÁY NEON",
+    kind: bb_sim::Boss::Spider,
+    sheet: None,
     vents: [None; 9],
-    spatter: "#7fd8ff",
-    smoke: "#dfe3e8",
+    spatter: "#8dff4a",
+    smoke: "#cfd6e6",
 };
 const HIPPO: Boss = Boss {
     name: "HÀ MÃ HOA SÚNG",
@@ -550,7 +550,7 @@ const SANDFIN: Boss = Boss {
     smoke: "#f1e0b8",
 };
 
-pub const BOSSES: [&Boss; 7] = [&TURTLE, &CRAB, &LEOPARD, &MOLE, &BEETLE, &HIPPO, &SANDFIN];
+pub const BOSSES: [&Boss; 7] = [&TURTLE, &CRAB, &LEOPARD, &MOLE, &SPIDER, &HIPPO, &SANDFIN];
 
 /// The boss of the maps with this theme.
 pub fn boss_of(theme: u8) -> &'static Boss {
@@ -559,7 +559,7 @@ pub fn boss_of(theme: u8) -> &'static Boss {
         bb_sim::Boss::Crab => &CRAB,
         bb_sim::Boss::Leopard => &LEOPARD,
         bb_sim::Boss::Mole => &MOLE,
-        bb_sim::Boss::Beetle => &BEETLE,
+        bb_sim::Boss::Spider => &SPIDER,
         bb_sim::Boss::Hippo => &HIPPO,
         bb_sim::Boss::Sandfin => &SANDFIN,
     }
@@ -653,11 +653,6 @@ fn boss_pose(m: &Monster, look: &Boss, time: f64) -> BossPose {
         // just out of the ground, before the daze sets in
         Act::Dazed(left) if bursting(look, m.act) && left > 0 => {}
         Act::Dazed(_) => p.dazed = true,
-        Act::Zap { t, .. } => {
-            let k = (t as f64 / ZAP_CHARGE as f64).min(1.0);
-            p.glow = 0.5 + k * 0.5;
-            p.shake = if t < ZAP_CHARGE { (time / 28.0).sin() * 2.0 * k } else { 0.0 };
-        }
         Act::Spray { t, .. } => {
             let k = (t as f64 / SPRAY_CHARGE as f64).min(1.0);
             p.shake = (time / if t < SPRAY_CHARGE { 30.0 } else { 18.0 }).sin() * (1.0 + k);
@@ -672,8 +667,8 @@ fn boss_pose(m: &Monster, look: &Boss, time: f64) -> BossPose {
             p.dazed = true;
             p.shake = (time / 22.0).sin() * 3.0 * (1.0 - p.dying);
         }
-        // (only a body has a storm)
-        Act::Roam | Act::Storm(_) => {}
+        // (only a body has a storm, or calls the lightning)
+        Act::Roam | Act::Storm(_) | Act::Zap { .. } => {}
     }
     p
 }
@@ -724,15 +719,10 @@ const BURST: usize = SHUT_TURNED;
 /// The hippo's full cheeks and its jet, seen from the side facing left.
 const PUFFED: usize = SHUT;
 const JET: usize = SHUT_TURNED;
-/// The beetle calling the lightning down, then striking with its horn.
-const CHARGE: usize = SHUT;
-const STRIKE: usize = SHUT_TURNED;
 /// Last ticks of `Act::Rise` in which the mole comes out of the ground, and
 /// ticks after it is out before the daze shows.
 const BURST_TICKS: u16 = 10;
 const BURST_HOLD: u16 = 24;
-/// Ticks before the lightning lands that the beetle strikes with its horn.
-const STRIKE_LEAD: u16 = 8;
 
 /// The mole coming out of the ground, or just out.
 fn bursting(look: &Boss, act: Act) -> bool {
@@ -769,8 +759,6 @@ fn boss_art(c: &Ctx, m: &Monster, look: &Boss, sheet: Sheet, f: &Frame, p: &Boss
             Dir::Down => ROAR,
             Dir::Up => BACK,
         }
-    } else if let Act::Zap { t, .. } = m.act {
-        if t + STRIKE_LEAD < ZAP_CHARGE { CHARGE } else { STRIKE }
     } else if p.hidden {
         // the closed shell turns: two views of it and their mirror images
         let quarter = (p.spin / (TAU / 4.0)) as i64 % 4;
@@ -828,9 +816,6 @@ fn boss_art(c: &Ctx, m: &Monster, look: &Boss, sheet: Sheet, f: &Frame, p: &Boss
     c.restore();
     if matches!(cell, DIVE | BURST) && look.kind == bb_sim::Boss::Mole {
         dirt_ring(c, x, y, t, if cell == DIVE { p.sink } else { 1.0 - p.sink });
-    }
-    if matches!(cell, CHARGE | STRIKE) && look.kind == bb_sim::Boss::Beetle {
-        sparks(c, x, base - if cell == CHARGE { 128.0 } else { 40.0 }, t);
     }
     match cell {
         ROAR if p.roar > 0.9 => sound_waves(c, x, base - 58.0, 0.0, 64.0, t),
@@ -994,24 +979,6 @@ fn mound(c: &Ctx, x: f64, y: f64, w: f64, t: f64, moving: bool) {
             inked(c, "#9a6a3e", 1.2);
         }
         c.set_global_alpha(1.0);
-    }
-}
-
-/// Little blue sparks crackling round (x, y).
-fn sparks(c: &Ctx, x: f64, y: f64, t: f64) {
-    let flick = (t * 20.0) as i64;
-    for k in 0..4 {
-        let a = k as f64 / 4.0 * TAU + (flick % 7) as f64 * 0.9;
-        let (sx, sy) = (x + a.cos() * 18.0, y + a.sin() * 12.0);
-        let (ex, ey) = (x + a.cos() * 34.0, y + a.sin() * 24.0);
-        let (mx, my) = ((sx + ex) / 2.0 + a.sin() * 6.0, (sy + ey) / 2.0 - a.cos() * 6.0);
-        for (color, width) in [(INK, 4.5), ("#8fe3ff", 2.4), ("#ffffff", 1.0)] {
-            c.begin_path();
-            c.move_to(sx, sy);
-            c.line_to(mx, my);
-            c.line_to(ex, ey);
-            stroke(c, color, width);
-        }
     }
 }
 

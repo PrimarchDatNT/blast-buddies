@@ -1,0 +1,116 @@
+# Nhện Máy: the boss of the workshop, a cyberpunk machine spider, standing (README, "Boss là
+# thân thể chuyển động"). Sculta builds it; spider.py makes the game's model of it.
+#
+# Lengths are its own: x forward, y to a side, z up. The first word of a part's name is the
+# bone that holds it, its material says what it is made of. What a leg is made of is drawn
+# once, along x from its joint, z out of its back, and put on the legs by inst().
+# Look at it: sculta eval --strict --scene --render spider.png --size 1024 < spider.sculta
+
+# ---------------------------------------------------------------- what it is made of
+def frame(m) = m | mat("frame", color=(0.055, 0.114, 0.082), metallic=0.8, roughness=0.5)
+def plate(m) = m | mat("plate", color=(0.114, 0.353, 0.188), metallic=0.7, roughness=0.5)
+def paint(m) = m | mat("paint", color=(0.96, 0.80, 0.06), metallic=0.1, roughness=0.6)
+def steel(m) = m | mat("steel", color=(0.60, 0.67, 0.60), metallic=0.9, roughness=0.4)
+def neon(m) = m | mat("neon", color=(0.24, 1.0, 0.31), emissive=(0.24, 1.0, 0.31))
+def sign(m) = m | mat("sign", color=(0.95, 1.0, 0.22), emissive=(0.95, 1.0, 0.22))
+def lens(m) = m | mat("lens", color=(1.0, 0.18, 0.22), emissive=(1.0, 0.18, 0.22))
+
+# ---------------------------------------------------------------- the chest, and the sockets of its legs
+_plan = [(0.44,-0.17),(0.44,0.17),(0.27,0.35),(-0.20,0.39),(-0.44,0.21),(-0.44,-0.21),(-0.20,-0.39),(0.27,-0.35)]
+chest_hull = frame(loft([(0.40, offset2d(_plan,-0.13)), (0.50, _plan), (0.68, _plan), (0.76, offset2d(_plan,-0.07))]))
+_deck = loft([(0.72, offset2d(_plan,-0.03)), (0.81, offset2d(_plan,-0.045)), (0.92, offset2d(_plan,-0.16))])
+chest_deck = plate(_deck | cut(box(0.9,0.09,0.3,at=(0.0,0,0.92))) | cut(box(0.05,1.0,0.3,at=(0.12,0,0.95))))
+chest_spine = neon(box(0.56,0.06,0.05,at=(-0.02,0,0.79)))
+chest_trim = paint(union([extrude2d([(-0.16,0.06),(0.07,0.06),(0.07,0.20),(-0.10,0.235)],0.86,0.935) | scale(1,s,1) for s in [1,-1]]))
+_hips = [(0.30,0.33),(0.10,0.40),(-0.13,0.40),(-0.33,0.31)]
+chest_sockets = steel(union([cyl(0.125,0.10,segs=12,at=(h[0],s*h[1],0.60)) for h in _hips for s in [-1,1]]))
+
+# ---------------------------------------------------------------- the head: a helmet whose slope looks up at the viewer, eight eyes in it
+_side = extrude2d(fillet2d([(0.36,0.46,0.02),(0.36,0.80,0.03),(0.56,0.89,0.04),(0.90,0.58,0.04),(0.82,0.44,0.03)],segs=3),-0.45,0.45,plane="xz")
+_top = extrude2d(fillet2d([(0.34,-0.25,0.02),(0.56,-0.37,0.05),(0.80,-0.26,0.04),(0.94,-0.11,0.03),(0.94,0.11,0.03),(0.80,0.26,0.04),(0.56,0.37,0.05),(0.34,0.25,0.02)],segs=3),0.2,1.1)
+head_helm = plate(_side | intersect(_top) | cut(box(0.30,0.035,0.5,at=(0.84,0,0.52))) | cut([box(0.30,1.0,0.030,at=(0.50,0,z)) for z in [0.54,0.60]] | intersect(union([box(0.4,0.1,0.4,at=(0.50,s*0.37,0.56)) for s in [1,-1]]))))
+head_cheeks = paint(union([extrude2d([(0.58,0.47),(0.80,0.47),(0.86,0.56),(0.70,0.68),(0.60,0.64)],-0.03,0.03,plane="xz") | move(-0.68,0,0) | rot(0,0,-26*s) | move(0.68,s*0.315,0) for s in [1,-1]]))
+_eyes = [(0.098,0.60,0.112),(0.060,0.42,0.252),(0.046,0.20,0.068),(0.040,0.13,0.190)]
+_head_rim = frame(cyl(1,0.05,segs=18))
+_head_eye = lens(sphere(1,segs=18,rings=8) | scale(1,1,0.55))
+_sight = [(e[0],e[1],s*e[2]) for e in _eyes for s in [-1,1]]
+head_rims = inst(_head_rim, at=[(0.553+0.34*e[1],e[2],0.878-0.31*e[1]) for e in _sight], rot=[(0,42.4,0) for e in _sight], scale=[(e[0]+0.024,e[0]+0.024,1) for e in _sight])
+head_eyes = inst(_head_eye, at=[(0.56+0.34*e[1],e[2],0.885-0.31*e[1]) for e in _sight], rot=[(0,42.4,0) for e in _sight], scale=[(e[0],e[0],e[0]) for e in _sight])
+_horn = extrude2d([(0.44,0.80),(0.60,0.86),(0.34,1.22),(0.02,1.42),(0.22,1.08)],-0.03,0.03,plane="xz") | rot(-20,0,0) | move(0,-0.10,0.045)
+head_horns = paint(union([_horn | scale(1,s,1) for s in [1,-1]]))
+
+# ---------------------------------------------------------------- its two fangs
+def fang(s) = sweep(ellipse2d(0.078,0.064,segs=10), bezier([(0.78,s*0.15,0.50),(1.00,s*0.25,0.52),(1.12,s*0.21,0.25),(0.98,s*0.05,0.09)],segs=12), scales=[0.9,1.0,0.78,0.05])
+fangL_horn = steel(fang(1))
+fangR_horn = steel(fang(-1))
+fangL_root = frame(sphere(0.10,segs=12,rings=8) | move(0.78,0.16,0.50))
+fangR_root = frame(sphere(0.10,segs=12,rings=8) | move(0.78,-0.16,0.50))
+
+# ---------------------------------------------------------------- the pod behind: a reactor under two wing cases
+def pod(m) = m | rot(0,14,0) | move(-0.97,0,0.93)
+def band(k,a,b) = ellipsoid(0.63*k,0.53*k,0.46*k) | cut(ellipsoid(0.56,0.46,0.39)) | intersect(box(b-a,1.3,1.3,at=((a+b)/2,0,0)))
+def half(m,s) = m | intersect(box(3,1,0.9,at=(0,s*0.535,0.45)))
+abdomen_neck = frame(cyl(0.16,0.40,segs=12,axis=x,at=(-0.50,0,0.68)))
+abdomen_core = frame(pod(ellipsoid(0.56,0.46,0.39) | cut(box(0.50,0.42,0.5,at=(0.02,0,0.36)))))
+_low = intersect(union([band(0.95,-0.60,-0.33), band(1.0,-0.29,0.14), band(0.96,0.18,0.60)]), box(1.4,1.3,0.6,at=(0,0,-0.35)))
+abdomen_bowl = plate(pod(_low))
+abdomen_belt = neon(pod(ellipsoid(0.585,0.485,0.42) | intersect(box(1.3,1.2,0.055,at=(0,0,-0.025)))))
+abdomen_nozzle = steel(pod(revolve([(0.11,0),(0.215,0),(0.175,0.14),(0.12,0.16),(0.11,0.06)],segs=16) | rot(0,-90,0) | move(-0.53,0,0.03)))
+abdomen_burn = sign(pod(cyl(0.125,0.06,segs=16,axis=x,at=(-0.59,0,0.03))))
+abdomen_pipes = steel(pod(union([cyl(0.055,0.24,segs=10,axis=x,at=(-0.57,s*0.27,0.03)) | add(cyl(0.072,0.05,segs=10,axis=x,at=(-0.68,s*0.27,0.03))) for s in [1,-1]])))
+coil_post = steel(pod(cyl(0.065,0.26,segs=10,at=(0.02,0,0.20)) | add(torus(0.115,0.028,segs=16,rings=6),at=[(0.02,0,0.14),(0.02,0,0.215)])))
+coil_ball = neon(pod(sphere(0.115,segs=14,rings=8) | move(0.02,0,0.31)))
+
+_whole = [(0.243,-0.235),(0.243,0.235),(-0.03,0.07),(-0.303,0.26),(-0.303,-0.26),(-0.03,-0.07)]
+_mark = extrude2d(_whole,0.1,0.7)
+_bands = union([band(0.95,-0.60,-0.33), band(1.0,-0.29,0.14), band(0.96,0.18,0.60)])
+_stripes = union([box(0.085,2,2) | deform("shear",axis=z,factor=0.45,dir=x) | move(q,0,0) for q in [-0.72,-0.55,-0.38]]) | intersect(box(0.43,1.3,0.20,at=(-0.075,0,0.12)))
+_hazard = band(1.012,-0.29,0.14) | intersect(_stripes)
+_sign = ellipsoid(0.618,0.518,0.448) | cut(ellipsoid(0.56,0.46,0.39)) | intersect(extrude2d(offset2d(_whole,-0.004),0.1,0.7))
+caseL_shell = plate(pod(half(_bands | cut(_mark), 1)))
+caseR_shell = plate(pod(half(_bands | cut(_mark), -1)))
+caseL_hazard = paint(pod(half(_hazard, 1)))
+caseR_hazard = paint(pod(half(_hazard, -1)))
+caseL_sign = sign(pod(half(_sign, 1)))
+caseR_sign = sign(pod(half(_sign, -1)))
+
+# ---------------------------------------------------------------- a leg: thigh, shin, blade
+_thigh_frame = frame(extrude2d(fillet2d([(-0.02,-0.06),(0.12,-0.10),(0.50,-0.08),(0.66,-0.05),(0.66,0.05),(0.50,0.09),(0.14,0.10),(-0.02,0.06)],r=0.02,segs=2),-0.06,0.06,plane="xz") | add(sphere(0.115,segs=12,rings=8)))
+_thigh_plate = plate(extrude2d([(0.10,0.05),(0.55,0.04),(0.52,0.135),(0.36,0.195),(0.14,0.16)],-0.105,0.105,plane="xz") | bevel(sharp,0.018))
+_thigh_knee = steel(cyl(0.11,0.20,segs=14,axis=y,at=(0.66,0,0)))
+_thigh_hub = neon(cyl(0.058,0.225,segs=12,axis=y,at=(0.66,0,0)))
+_thigh_tube = neon(box(0.36,0.145,0.032,at=(0.32,0,-0.005)))
+_shin_frame = frame(extrude2d(fillet2d([(0.0,-0.06),(0.12,-0.08),(0.64,-0.05),(0.74,-0.045),(0.74,0.045),(0.62,0.05),(0.14,0.07),(0.0,0.06)],r=0.02,segs=2),-0.052,0.052,plane="xz"))
+_shin_guard = paint(extrude2d([(0.10,0.03),(0.62,0.02),(0.48,0.095),(0.24,0.155),(0.06,0.12)],-0.09,0.09,plane="xz") | bevel(sharp,0.016))
+_shin_tube = neon(box(0.42,0.125,0.030,at=(0.40,0,-0.014)))
+_shin_ankle = steel(cyl(0.080,0.15,segs=12,axis=y,at=(0.74,0,0)))
+_blade_edge = steel(extrude2d([(-0.02,-0.05),(0.13,-0.085),(0.45,0.0),(0.15,0.095),(-0.02,0.055)],-0.042,0.042,plane="xz") | bevel(sharp,0.012))
+_blade_scythe = steel(extrude2d([(-0.03,-0.055),(0.12,-0.095),(0.30,-0.060),(0.62,0.0),(0.46,0.105),(0.26,0.165),(0.08,0.145),(-0.03,0.06)],-0.045,0.045,plane="xz") | bevel(sharp,0.012))
+_blade_glow = neon(extrude2d([(0.06,0.0),(0.26,0.02),(0.48,0.018),(0.44,0.055),(0.26,0.075),(0.06,0.055)],-0.052,0.052,plane="xz"))
+
+# how it stands: each leg out of its socket by its own yaw; the knee and the ankle so far
+# out and up, the thigh, the shin and the blade so far down from level
+_legs = [(i,s) for i in range(4) for s in [1,-1]]
+_yaw = [36, 70, 104, 136]
+_knee = [(0.342,1.165),(0.451,1.082),(0.451,1.082),(0.451,1.082)]
+_ankle = [(0.82,0.60),(0.82,0.44),(0.82,0.44),(0.82,0.44)]
+_down = [(-58.8,49.8,75.1),(-46.9,60.1,77.2),(-46.9,60.1,77.2),(-46.9,60.1,77.2)]
+def out(i,s,to) = (_hips[i][0]+to[0]*cos(_yaw[i]*pi/180), s*(_hips[i][1]+to[0]*sin(_yaw[i]*pi/180)), to[1])
+_at1 = [out(l[0],l[1],(0,0.60)) for l in _legs]
+_at2 = [out(l[0],l[1],_knee[l[0]]) for l in _legs]
+_at3 = [out(l[0],l[1],_ankle[l[0]]) for l in _legs]
+_r1 = [(0,_down[l[0]][0],l[1]*_yaw[l[0]]) for l in _legs]
+_r2 = [(0,_down[l[0]][1],l[1]*_yaw[l[0]]) for l in _legs]
+_r3 = [(0,_down[l[0]][2],l[1]*_yaw[l[0]]) for l in _legs]
+thigh_frame = inst(_thigh_frame, at=_at1, rot=_r1)
+thigh_plate = inst(_thigh_plate, at=_at1, rot=_r1)
+thigh_knee = inst(_thigh_knee, at=_at1, rot=_r1)
+thigh_hub = inst(_thigh_hub, at=_at1, rot=_r1)
+thigh_tube = inst(_thigh_tube, at=_at1, rot=_r1)
+shin_frame = inst(_shin_frame, at=_at2, rot=_r2)
+shin_guard = inst(_shin_guard, at=_at2, rot=_r2)
+shin_tube = inst(_shin_tube, at=_at2, rot=_r2)
+shin_ankle = inst(_shin_ankle, at=_at2, rot=_r2)
+blade_scythe = inst(_blade_scythe, at=_at3[0:2], rot=_r3[0:2])
+blade_glow = inst(_blade_glow, at=_at3[0:2], rot=_r3[0:2])
+blade_edge = inst(_blade_edge, at=_at3[2:8], rot=_r3[2:8])

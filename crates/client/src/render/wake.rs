@@ -60,6 +60,9 @@ pub(super) const SAND: Sea = Sea {
     line: 1.2,
 };
 
+/// What comes off the floor of a workshop under a machine: dust, light and grey.
+pub(super) const DUST: Sea = Sea { foam: "#f2f4fa", edge: "#8a90a6", ..SAND };
+
 /// A place a fin went by: where, how many cells it had swum by then, when, and on
 /// which leg: a new one starts where it turns right back.
 #[derive(Clone, Copy)]

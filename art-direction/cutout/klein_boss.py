@@ -49,18 +49,6 @@ BOSSES = {
               ("bursting up out of a round hole in a ring of brown dirt: only its head, shoulders and both big front paws "
               "are out of the ground, paws raised high"),
               BEATEN + ", its helmet fallen off beside it"]),
-    "beetle": (("a huge clockwork rhinoceros beetle: a big domed shell of polished brass and copper plates with rivets, a "
-               "big brass wind-up key on the top of its shell, one long curved horn tipped with a glowing blue copper "
-               "coil, a dark steel-blue face with big angry yellow eyes, six stubby steel legs"),
-               [STAND, SIDE_WALK, ("seen from directly behind: the back of its brass shell and the wind-up key, no face "
-                "visible"), ("rearing its head back with its horn pointing up and its blue coil glowing bright, mouth open "
-                "in a roar"), REARING, DIZZY,
-                # its own move is the lightning, not the turtle's slide in its shell
-                ("rearing back on its hind legs, its horn pointing up at the sky, the copper coil on its horn glowing "
-                "bright blue, both front legs spread wide, mouth open"),
-                ("slamming its horn down to the ground in front of it, leaning far forward, head low, the copper coil "
-                "on its horn glowing bright blue, its back legs braced"),
-                BEATEN + ", its wind-up key drooping"]),
     "hippo": (("a huge chubby grumpy hippo: smooth lavender-purple skin with a pale pink belly and muzzle, tiny round ears, "
               "big nostrils, two small square tusks, and a crown of green lily pads with one big pink water lily on top "
               "of its head"),
@@ -87,7 +75,6 @@ BOSSES = {
 # with the prompts as they are now.
 PICKS: dict[str, dict[int, int | tuple[int, int]]] = {
     "mole": {0: 8},
-    "beetle": {0: 9, 6: 22, 7: 20},
     "hippo": {0: 9, 6: 12},
     "scorpion": {0: 9, 5: 12},
 }

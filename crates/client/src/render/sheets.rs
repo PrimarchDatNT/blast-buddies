@@ -113,7 +113,7 @@ pub(super) const BOSS_COLUMNS: [[&str; 8]; 5] = [
     ["trước", "bước", "nghiêng", "sau", "dậm (gồng)", "phun bom", "xoay mai", "gầm"],
     ["đang rơi", "choáng", "trúng đòn", "giận", "chết 25%", "chết 55%", "chết 80%", ""],
     ["gồng băng", "phóng băng", "rình", "rình phải", "lấy đà", "bay", "bay phải", "sắp đáp"],
-    ["đào xuống", "dưới đất", "trồi lên", "vừa trồi", "tích điện", "phồng má", "phun nước", "bão cát"],
+    ["đào xuống", "dưới đất", "trồi lên", "vừa trồi", "", "phồng má", "phun nước", "bão cát"],
     ["bước 1", "bước 2", "sải", "đổi chân", "đi lên 1", "đi lên 2", "dậm chạm đất", "trúng bom"],
 ];
 /// What a boss that is a body in motion (`beasts`) is shown at, in as many cells: its
@@ -162,6 +162,56 @@ const BODY_CELLS: [(&str, Dir, Act); 40] = {
         ("giận, trái", Left, Act::Roam),
         ("trúng đòn", Down, Act::Roam),
         ("trúng đòn, sau", Up, Act::Roam),
+    ]
+};
+/// The same for the spider of the workshop.
+const SPIDER_CELLS: [(&str, Dir, Act); 40] = {
+    use bb_sim::monsters::{BOSS_DYING_TICKS as DEATH, DAZED_TICKS, LAND_TICKS, ROAR_TICKS, ZAP_SHOW};
+    use Dir::{Down, Left, Right, Up};
+    const fn zap(t: u16) -> Act {
+        Act::Zap { t, at: [None; 4] }
+    }
+    [
+        ("trước", Down, Act::Roam),
+        ("trái", Left, Act::Roam),
+        ("phải", Right, Act::Roam),
+        ("sau", Up, Act::Roam),
+        ("dậm (gồng)", Down, Act::Stomp(STOMP_TICKS / 3)),
+        ("dậm chạm đất", Down, Act::Stomp(1)),
+        ("gồng, trái", Left, Act::Stomp(STOMP_TICKS / 3)),
+        ("chạm đất, trái", Left, Act::Stomp(1)),
+        ("lấy hơi", Down, Act::Roar(ROAR_TICKS - 4)),
+        ("gầm", Down, Act::Roar(ROAR_TICKS / 2)),
+        ("gầm, trái", Left, Act::Roar(ROAR_TICKS / 2)),
+        ("gầm, sau", Up, Act::Roar(ROAR_TICKS / 2)),
+        ("tích điện", Down, zap(ZAP_CHARGE - 2)),
+        ("tích điện, trái", Left, zap(ZAP_CHARGE - 2)),
+        ("tích điện, phải", Right, zap(ZAP_CHARGE - 2)),
+        ("tích điện, sau", Up, zap(ZAP_CHARGE - 2)),
+        ("sét nổ", Down, zap(ZAP_CHARGE + ZAP_SHOW / 2)),
+        ("sét nổ, trái", Left, zap(ZAP_CHARGE + ZAP_SHOW / 2)),
+        ("sét nổ, phải", Right, zap(ZAP_CHARGE + ZAP_SHOW / 2)),
+        ("sét nổ, sau", Up, zap(ZAP_CHARGE + ZAP_SHOW / 2)),
+        ("đu tơ", Down, Act::Land(LAND_TICKS / 6)),
+        ("sắp đáp", Down, Act::Land(4)),
+        ("sắp đáp, trái", Left, Act::Land(4)),
+        ("sắp đáp, sau", Up, Act::Land(4)),
+        ("gồng, phải", Right, Act::Stomp(STOMP_TICKS / 3)),
+        ("gồng, sau", Up, Act::Stomp(STOMP_TICKS / 3)),
+        ("chạm đất, phải", Right, Act::Stomp(1)),
+        ("chạm đất, sau", Up, Act::Stomp(1)),
+        ("choáng", Down, Act::Dazed(DAZED_TICKS / 2)),
+        ("choáng, trái", Left, Act::Dazed(DAZED_TICKS / 2)),
+        ("choáng, phải", Right, Act::Dazed(DAZED_TICKS / 2)),
+        ("choáng, sau", Up, Act::Dazed(DAZED_TICKS / 2)),
+        ("chết 25%", Down, Act::Dying(DEATH / 4 * 3)),
+        ("chết 60%", Down, Act::Dying(DEATH / 5 * 2)),
+        ("chết 60%, trái", Left, Act::Dying(DEATH / 5 * 2)),
+        ("chết 80%", Up, Act::Dying(DEATH / 5)),
+        ("giận", Down, Act::Roam),
+        ("giận, trái", Left, Act::Roam),
+        ("trúng đòn", Down, Act::Roam),
+        ("giận, sau", Up, Act::Roam),
     ]
 };
 pub(super) const BEAST_KINDS: [Kind; 5] = [Kind::Slime, Kind::Shroom, Kind::Bee, Kind::Beetle, Kind::Twister];
@@ -222,7 +272,7 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
         let moves = look.sheet.is_none();
         for (col, label) in BOSS_COLUMNS[row].iter().enumerate() {
             let x = 20.0 + (col as f64 + 0.5) * cw;
-            let (posed, facing, act) = BODY_CELLS[row * 8 + col];
+            let (posed, facing, act) = if look.kind == bb_sim::Boss::Spider { SPIDER_CELLS } else { BODY_CELLS }[row * 8 + col];
             let label = if moves { &posed } else { label };
             if label.is_empty() {
                 ink_text(ctx, look.name, (x, y0 + 20.0 + BOSS_ROW / 2.0), 13.0, 800, INK, "center");
@@ -239,6 +289,7 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
                     (m.facing, m.act) = (facing, act);
                     match row * 8 + col {
                         36 | 37 => m.hp = 2,
+                        39 if look.kind == bb_sim::Boss::Spider => m.hp = 2,
                         38 | 39 => m.hurt = bb_sim::monsters::BOSS_HURT_TICKS - 4,
                         _ => {}
                     }
@@ -275,7 +326,6 @@ pub fn draw_monster_sheet(ctx: &CanvasRenderingContext2d, scale: f64, time: f64)
                 }
                 (3, 2) => m.act = Act::Rise { t: 4, to: (0, 0) },
                 (3, 3) => m.act = Act::Dazed(bb_sim::monsters::DAZED_TICKS - 4),
-                (3, 4) => m.act = Act::Zap { t: ZAP_CHARGE - 4, at: [None; 4] },
                 (3, 5) => m.act = Act::Spray { t: 10, dir: Dir::Down },
                 (3, 6) => {
                     m.facing = Dir::Left;
