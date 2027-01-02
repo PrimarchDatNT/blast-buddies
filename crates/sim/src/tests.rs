@@ -1194,31 +1194,46 @@ fn a_spider_throws_webs_about_the_players() {
     }
 }
 
-/// Whoever steps on a web is held for WEBBED_TICKS, with a shield as without one, and the
-/// shield is gone; the web is torn and holds nobody else.
+/// Whoever steps on a web is held for WEBBED_TICKS; the web is torn and holds nobody else.
 #[test]
-fn a_web_holds_whoever_steps_on_it_and_breaks_a_shield() {
-    for shield in [0, 1, 2] {
+fn a_web_holds_whoever_steps_on_it() {
+    let mut st = arena(&[(2, 2), (12, 10)]);
+    web_at(&mut st, 4, 2);
+    let mut steps = 0;
+    while st.players[0].webbed == 0 {
+        hold(&mut st, 0, go(Dir::Right), 1);
+        steps += 1;
+        assert!(steps < 120, "never caught");
+    }
+    let p = &st.players[0];
+    assert!((p.x - center(4)).abs() < HALF && p.trapped == 0 && p.invuln == 0);
+    assert!(st.webs.is_empty());
+    let x = p.x;
+    let all = Input { dir: Some(Dir::Right), bomb: true, needle: true, blink: true, dig: true };
+    for t in 0..WEBBED_TICKS as u32 - 1 {
+        hold(&mut st, 0, if t % 2 == 0 { all } else { go(Dir::Right) }, 1);
+    }
+    assert_eq!((st.players[0].x, st.bombs.len(), st.players[0].webbed), (x, 0, 0));
+    hold(&mut st, 0, go(Dir::Right), 5);
+    assert!(st.players[0].x > x && st.players[0].webbed == 0, "free again");
+}
+
+/// A shield takes the web: both are gone, one shield to a web, and the player walks on.
+#[test]
+fn a_shield_and_a_web_take_each_other() {
+    for shield in [1, 2] {
         let mut st = arena(&[(2, 2), (12, 10)]);
         st.players[0].shield = shield;
         web_at(&mut st, 4, 2);
-        let mut steps = 0;
-        while st.players[0].webbed == 0 {
+        let mut last = st.players[0].x;
+        for _ in 0..90 {
             hold(&mut st, 0, go(Dir::Right), 1);
-            steps += 1;
-            assert!(steps < 120, "never caught");
+            let p = &st.players[0];
+            assert!(p.webbed == 0 && p.trapped == 0 && p.x > last, "it is not held up");
+            last = p.x;
         }
-        let p = &st.players[0];
-        assert!((p.x - center(4)).abs() < HALF && p.trapped == 0 && p.invuln == 0);
-        assert_eq!((p.shield, st.webs.len()), (shield.saturating_sub(1), 0));
-        let x = p.x;
-        let all = Input { dir: Some(Dir::Right), bomb: true, needle: true, blink: true, dig: true };
-        for t in 0..WEBBED_TICKS as u32 - 1 {
-            hold(&mut st, 0, if t % 2 == 0 { all } else { go(Dir::Right) }, 1);
-        }
-        assert_eq!((st.players[0].x, st.bombs.len(), st.players[0].webbed), (x, 0, 0));
-        hold(&mut st, 0, go(Dir::Right), 5);
-        assert!(st.players[0].x > x && st.players[0].webbed == 0, "free again");
+        assert!(last > center(5), "past the web");
+        assert_eq!((st.players[0].shield, st.webs.len()), (shield - 1, 0));
     }
 }
 
