@@ -91,7 +91,7 @@ pub(super) fn draw_block_shadows(ctx: &CanvasRenderingContext2d, kind: usize, ti
         };
         add_block_shadow(ctx, tx as f64 + 1.0 - m, ty as f64 + m, ty as f64 + 1.0 - m, reach);
     }
-    ctx.set_fill_style_str(SHADOW);
+    ctx.set_fill_style_str(if kind == MEADOW { GRASS_SHADOW } else { SHADOW });
     ctx.fill();
 }
 
