@@ -314,9 +314,10 @@ impl Monster {
     }
 }
 
-/// The boss's health for a round with `players` players.
+/// The boss's health for a round with `players` players. Much more than 6 for each, and eight
+/// of them run out of the round's 5 minutes.
 pub fn boss_hp(players: usize) -> u8 {
-    (10 + 3 * players).min(40) as u8
+    (10 + 6 * players) as u8
 }
 
 fn opposite(d: Dir) -> Dir {

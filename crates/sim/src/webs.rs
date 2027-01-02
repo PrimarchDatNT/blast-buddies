@@ -1,7 +1,7 @@
 //! The spider's webs: traps it throws on the floor around the players. Whoever steps onto one
-//! on foot is tied up for a while and loses a shield to it: a shield does not keep a web off,
-//! the web breaks it. It holds one player, then it is torn. Any fire burns it away, and left
-//! alone it falls apart by itself.
+//! on foot is tied up for a while; a shield takes it instead, and is gone with the web. It
+//! holds one player, then it is torn. Any fire burns it away, and left alone it falls apart by
+//! itself.
 
 use serde::{Deserialize, Serialize};
 
@@ -97,11 +97,14 @@ impl Player {
         self.alive && self.trapped == 0 && self.invuln == 0 && self.webbed == 0 && self.mount.is_none() && self.layer == Layer::Ground
     }
 
-    /// A web has the player: it breaks a shield and ties it up all the same.
+    /// A web has the player: it is tied up, unless its shield takes the web with it.
     fn tie(&mut self) {
-        self.shield = self.shield.saturating_sub(1);
-        self.webbed = WEBBED_TICKS;
-        self.moving = false;
+        if self.shield > 0 {
+            self.hit();
+        } else {
+            self.webbed = WEBBED_TICKS;
+            self.moving = false;
+        }
     }
 
     /// Held where it is, in ice or in a web: it cannot move or act.
