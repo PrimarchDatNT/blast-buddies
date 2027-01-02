@@ -41,10 +41,11 @@ impl Sound {
 }
 
 /// The theme whose tune is played under `theme`: a toy set shares its theme's,
-/// and the practice ground has the workshop's.
+/// the practice ground has the workshop's and the farm the meadow's.
 pub fn tune(theme: u8) -> u8 {
     match maps::base(theme) {
         maps::PLAIN => maps::WORKSHOP,
+        maps::FARM => maps::MEADOW,
         own => own,
     }
 }

@@ -30,6 +30,9 @@ pub(super) fn draw_on_floor(ctx: &CanvasRenderingContext2d, kind: usize, tiles: 
         draw_moss(ctx, tiles);
         draw_holes(ctx, theme(kind), tiles);
     }
+    for l in landmarks(kind, tiles) {
+        l.draw_yard(ctx, kind);
+    }
     draw_ways(ctx, tiles);
     draw_block_shadows(ctx, kind, tiles);
     if let Some(open) = deck {
@@ -67,9 +70,18 @@ pub(super) fn draw_block_shadows(ctx: &CanvasRenderingContext2d, kind: usize, ti
     if toy(kind) {
         return draw_toy_shadows(ctx, kind, tiles);
     }
+    let built = landmarks(kind, tiles);
     ctx.begin_path();
+    for l in &built {
+        // one shadow for all of it, longer than a wall's
+        let (x, y, n) = (l.x as f64, l.y as f64, l.n() as f64);
+        add_block_shadow(ctx, x + n - 0.02, y + 0.02, y + n - 0.02, 0.42);
+    }
     for (c, tile) in tiles.iter().enumerate() {
         let (tx, ty) = cell_grid(c);
+        if built.iter().any(|l| l.covers(tx, ty)) {
+            continue;
+        }
         let (m, reach) = match tile {
             // a hole casts none
             Tile::Wall if base(kind) == LAKE => continue,
@@ -108,10 +120,9 @@ pub(super) fn draw_toy_shadows(ctx: &CanvasRenderingContext2d, kind: usize, tile
 
 /// The walls and crates of row `ty`; with `cols`, where their pictures are
 /// kept, a column of cells at a time at its alpha (`Layers::paint_cols`).
-pub(super) fn lay_row(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usize, ty: i32, tiles: &[Tile], zoom: f64, cols: Option<&[f64]>) {
-    let from = (ty * W) as usize;
-    let tiles: &RowTiles = &std::array::from_fn(|tx| tiles[from + tx]);
-    if tiles.iter().all(|&t| matches!(t, Tile::Floor | Tile::Void | Tile::Stairs | Tile::Hole)) {
+pub(super) fn lay_row(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers>, kind: usize, ty: i32, blocks: &Blocks, zoom: f64, cols: Option<&[f64]>) {
+    let tiles: &RowTiles = &blocks.row(ty);
+    if tiles.iter().all(|&(t, _)| matches!(t, Tile::Floor | Tile::Void | Tile::Stairs | Tile::Hole)) {
         return;
     }
     match layers {
@@ -122,12 +133,15 @@ pub(super) fn lay_row(ctx: &CanvasRenderingContext2d, layers: Option<&mut Layers
 
 pub(super) fn draw_row(ctx: &CanvasRenderingContext2d, kind: usize, ty: i32, tiles: &RowTiles) {
     let th = theme(kind);
-    for (tx, tile) in tiles.iter().enumerate() {
+    for (tx, (tile, part)) in tiles.iter().enumerate() {
         let c = ty as usize * W as usize + tx;
-        match tile {
-            Tile::Wall => draw_wall(ctx, th, kind, c),
-            Tile::Crate => draw_crate(ctx, th, kind, c, 0.0),
-            Tile::Floor | Tile::Void | Tile::Stairs | Tile::Hole => {}
+        match (tile, part) {
+            (_, Part::Slice(what, row)) => draw_slice(ctx, *what, *row, (tx as i32, ty)),
+            // the rest of that slice's cells
+            (_, Part::Taken) => {}
+            (Tile::Wall, _) => draw_wall(ctx, th, kind, c),
+            (Tile::Crate, _) => draw_crate(ctx, th, kind, c, 0.0),
+            (Tile::Floor | Tile::Void | Tile::Stairs | Tile::Hole, _) => {}
         }
     }
 }
@@ -834,6 +848,9 @@ pub(super) fn draw_break(ctx: &CanvasRenderingContext2d, th: &Theme, kind: usize
     }
     let (gx, gy) = cell_center(c);
     let (cx, cy) = pos3(gx, gy, 10.0);
+    if kind == FARM {
+        draw_crops(ctx, c, t);
+    }
     ctx.set_global_alpha((1.0 - t).clamp(0.0, 1.0));
     for i in 0..6 {
         let a = i as f64 / 6.0 * TAU + c as f64;

@@ -57,10 +57,17 @@ pub enum Sheet {
     /// The shark's fin over a digging hero, going right and seen edge on (klein_items.py).
     /// Has no tinted row.
     Fin,
+    /// The farm, laid out like the jungle, with a second row as the toy sets have.
+    Farm,
+    /// The buildings on four or nine cells, and their moving or nearer parts
+    /// (farm_paint.py; `render::landmarks`). Has no tinted row.
+    Landmarks,
+    /// The farm's animals, then what grows in its four crates. Has no tinted row.
+    Critters,
 }
 
 /// File name and cell side in pixels, in the order of `Sheet`.
-const SHEETS: [(&str, f64); 29] = [
+const SHEETS: [(&str, f64); 32] = [
     ("planes", 256.0),
     ("boss", 320.0),
     ("crab", 320.0),
@@ -90,6 +97,9 @@ const SHEETS: [(&str, f64); 29] = [
     ("storm", 192.0),
     ("eye", 192.0),
     ("fin", 160.0),
+    ("farm", 160.0),
+    ("landmarks", 408.0),
+    ("critters", 128.0),
 ];
 /// Pixels between cells and around the sheet.
 const GAP: f64 = 4.0;
@@ -159,6 +169,7 @@ mod tests {
         let all = [
             Planes, Boss, Crab, Leopard, Bombs, Jungle, Lake, Desert, Meadow, Mole, Beetle, Hippo, Frost, Workshop, Lava, Christmas, MeadowBrush,
             FrostBrush, WorkshopBrush, LavaBrush, JungleBrush, LakeBrush, DesertBrush, Airdrop, Energy, Emerald, Storm, Eye, Fin,
+            Farm, Landmarks, Critters,
         ];
         assert_eq!(all.len(), SHEETS.len());
         for (k, sheet) in all.into_iter().enumerate() {

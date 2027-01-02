@@ -33,6 +33,8 @@ pub const CHRISTMAS: u8 = 7;
 pub const BRUSH: u8 = 8;
 /// The practice ground's: a flat checkerboard and plain crates, with no set at all.
 pub const PLAIN: u8 = 15;
+/// The farm's. It came after the toy sets and has none.
+pub const FARM: u8 = 16;
 
 /// The theme whose rules a map plays by: `theme`, or the one its toy set is of.
 pub fn base(theme: u8) -> u8 {

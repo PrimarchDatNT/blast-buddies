@@ -54,6 +54,7 @@ mod beasts;
 mod burrow;
 mod muns;
 mod wake;
+mod landmarks;
 
 pub(crate) use fx::*;
 pub(crate) use themes::*;
@@ -67,7 +68,7 @@ use hud::*;
 pub(crate) use sheets::*;
 use layers::*;
 use burrow::*;
-
+use landmarks::*;
 
 /// Size of a floor tile.
 pub(crate) const T: f64 = 48.0;
@@ -195,8 +196,8 @@ fn canvas_size(ctx: &CanvasRenderingContext2d) -> (u32, u32) {
     ctx.canvas().map_or((0, 0), |c| (c.width(), c.height()))
 }
 
-/// The tiles of one row.
-type RowTiles = [Tile; W as usize];
+/// The tiles of one row, and what each shows of a landmark.
+type RowTiles = [(Tile, Part); W as usize];
 
 /// What the picture of a row depends on: theme, whether its art has loaded,
 /// canvas width and tiles.
@@ -433,6 +434,8 @@ fn begin(ctx: &CanvasRenderingContext2d, zoom: f64) {
 enum Obj {
     /// The walls and crates of a row.
     Row(i32),
+    /// What moves on a landmark.
+    Landmark(usize),
     /// A row of the upper floor's boards.
     Deck(i32),
     Break(usize, f64),
@@ -603,9 +606,14 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
     }
 
     // everything standing up, from the back row forward
+    let scenery = Blocks::of(kind, tiles);
     let mut objs: Vec<(f64, u8, Obj)> = Vec::new();
     for ty in 0..H {
         objs.push((ty as f64 + 0.5, 0, Obj::Row(ty)));
+    }
+    for (k, l) in scenery.built.iter().enumerate() {
+        // right after the front row of it
+        objs.push(((l.y + l.n()) as f64 - 0.5, 0, Obj::Landmark(k)));
     }
     let boards = deck.filter(|_| level == Level::Ground);
     if let Some(d) = boards {
@@ -678,8 +686,9 @@ fn draw_level(ctx: &CanvasRenderingContext2d, mut layers: Option<&mut Layers>, v
         match obj {
             Obj::Row(ty) => {
                 let cols = deck.map(|d| if level == Level::Ground { d.over_ground(ty) } else { d.over_blocks(ty, tiles) });
-                lay_row(ctx, layers.as_deref_mut(), kind, ty, tiles, zoom, cols.as_ref().map(|c| &c[..]));
+                lay_row(ctx, layers.as_deref_mut(), kind, ty, &scenery, zoom, cols.as_ref().map(|c| &c[..]));
             }
+            Obj::Landmark(k) => scenery.built[k].draw_moving(ctx, v.time),
             Obj::Deck(ty) => match (boards, layers.as_deref_mut()) {
                 (Some(d), Some(l)) => l.paint_deck(ctx, d, ty, zoom),
                 (Some(d), None) => d.draw_row(ctx, ty, Some(&d.fade)),
