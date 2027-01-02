@@ -200,6 +200,9 @@ SCENES = {
                       "a few rounded grey stones"), "calm muddy green water"),
     "13-thung-lung-sa-ngu": ("tall rounded orange canyon rocks along the edges, a few small cacti, small sand dunes",
                              "pale smooth sand"),
+    "24-nong-trai": (("a winding brown dirt path, neat rows of green crops and golden wheat in dark soil beds, a few big round hay bales, a "
+                      "low wooden rail fence along part of the edge, a few round apple trees, a corner of a red barn roof"),
+                     "soft fresh green grass"),
 }
 
 
@@ -253,7 +256,7 @@ PICKS: dict[str, dict] = {
     # the crate with its wooden lid showing
     "meadow": {3: 12},
     # dark open water at dusk, lilies down both sides, no sunlight
-    "backdrops": {"08-ho-hoa-sung": 50, "12-dam-ha-ma": 60},
+    "backdrops": {"08-ho-hoa-sung": 50, "12-dam-ha-ma": 60, "24-nong-trai": 9},
 }
 
 

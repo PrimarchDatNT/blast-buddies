@@ -202,6 +202,17 @@ const PLAIN_THEME: Theme = Theme {
     trim: "#a96d25",
     decor: "#c8d0dd",
 };
+/// The farm: grass a little deeper than the meadow's, and brown beds of crops.
+const FARM_THEME: Theme = Theme {
+    floor: ["#aee06c", "#a0d55e"],
+    strokes: ["#d8f0a0", "#4f8a3a"],
+    seam: "#8ac44e",
+    side: "#8f5c30",
+    wall: ["#6cc247", "#3f9a38", "#23702c"],
+    crate_: ["#e09a52", "#a8662c", "#6b3d1c"],
+    trim: "#6b3d1c",
+    decor: "#4c9a30",
+};
 pub(super) const MEADOW: usize = bb_sim::maps::MEADOW as usize;
 pub(super) const FROST: usize = bb_sim::maps::FROST as usize;
 pub(super) const WORKSHOP: usize = bb_sim::maps::WORKSHOP as usize;
@@ -214,6 +225,7 @@ pub(super) const CHRISTMAS: usize = bb_sim::maps::CHRISTMAS as usize;
 /// and the maps' files still name them `<theme>-brush`).
 pub(super) const BRUSH: usize = bb_sim::maps::BRUSH as usize;
 pub(super) const PLAIN: usize = bb_sim::maps::PLAIN as usize;
+pub(super) const FARM: usize = bb_sim::maps::FARM as usize;
 
 /// The theme whose rules and layout `kind` has: itself, or for a toy set the
 /// theme it is of.
@@ -229,6 +241,7 @@ pub(super) fn toy(kind: usize) -> bool {
 pub(super) fn theme(kind: usize) -> &'static Theme {
     match kind {
         PLAIN => &PLAIN_THEME,
+        FARM => &FARM_THEME,
         BRUSH.. => &TOY_THEMES[kind - BRUSH],
         _ => &THEMES[kind],
     }
@@ -237,7 +250,7 @@ pub(super) fn theme(kind: usize) -> &'static Theme {
 /// The kind of a game's `theme`, the meadow for one this client does not know.
 pub(super) fn theme_kind(theme: u8) -> usize {
     let kind = theme as usize;
-    if kind <= PLAIN { kind } else { MEADOW }
+    if kind <= FARM { kind } else { MEADOW }
 }
 
 /// The generated blocks and floor things of a theme: every theme but the plain
@@ -248,7 +261,12 @@ pub(super) fn tile_sheet(kind: usize) -> Option<Sheet> {
     use Sheet::*;
     const CLASSIC: [Sheet; 8] = [Meadow, Frost, Workshop, Lava, Jungle, Lake, Desert, Christmas];
     const TOYS: [Sheet; 7] = [MeadowBrush, FrostBrush, WorkshopBrush, LavaBrush, JungleBrush, LakeBrush, DesertBrush];
-    if kind >= BRUSH { TOYS.get(kind - BRUSH).copied() } else { CLASSIC.get(kind).copied() }
+    match kind {
+        PLAIN => None,
+        FARM => Some(Farm),
+        BRUSH.. => Some(TOYS[kind - BRUSH]),
+        _ => Some(CLASSIC[kind]),
+    }
 }
 
 /// `tile_sheet`, once it has loaded.
@@ -257,7 +275,7 @@ pub(super) fn art(kind: usize) -> Option<Sheet> {
 }
 
 /// Cells in a row of a tile sheet. A toy set has a second row: the same things in
-/// other colours, half of the blocks each (`look`).
+/// other colours, half of the blocks each (`look`). The farm's has other crops there.
 pub(super) const ART_ROW: usize = 9;
 pub(super) const ART_CRATES: usize = 3;
 pub(super) const ART_FLOOR: usize = 5;

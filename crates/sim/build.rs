@@ -8,8 +8,9 @@ use std::{env, fs};
 const W: usize = 23;
 const H: usize = 15;
 /// In the order of `THEMES` in the client's render.rs, then the toy sets
-/// of the first seven (`TOY_THEMES`), from `maps::BRUSH` on, then `maps::PLAIN`.
-const THEMES: [&str; 16] = [
+/// of the first seven (`TOY_THEMES`), from `maps::BRUSH` on, then `maps::PLAIN`
+/// and those that came later.
+const THEMES: [&str; 17] = [
     "meadow",
     "frost",
     "workshop",
@@ -26,6 +27,7 @@ const THEMES: [&str; 16] = [
     "lake-brush",
     "desert-brush",
     "plain",
+    "farm",
 ];
 
 fn main() {
