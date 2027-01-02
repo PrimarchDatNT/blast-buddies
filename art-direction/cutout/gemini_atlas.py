@@ -1,6 +1,6 @@
 """Cuts Gemini's sheets out and packs them for the game.
 
-    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle lake desert meadow frost workshop lava christmas
+    python3 art-direction/cutout/gemini_atlas.py [planes boss bombs jungle lake desert frost workshop lava christmas
         meadow-brush frost-brush workshop-brush lava-brush jungle-brush lake-brush desert-brush backdrops]
 
 Needs numpy and Pillow, any OS. Reads art-direction/<planes|boss|bombs|jungle|lake|desert>/:
@@ -251,19 +251,13 @@ def toy(theme: str, name: str) -> None:
     pack(name, [sheet.crop((n * 160, v * 160, (n + 1) * 160, (v + 1) * 160)) for v in (0, 1) for n in range(9)], None, 9)
 
 
-def tiles(theme: str, body: float = 0.8, spill: float = 0, lone: tuple[int, ...] = (), extra: tuple[int, ...] = (), framed: tuple[int, ...] = ()) -> None:
+def tiles(theme: str, body: float = 0.8, spill: float = 0, lone: tuple[int, ...] = (), extra: tuple[int, ...] = ()) -> None:
     """A map's scenery: five blocks (three walls, two crates), then four floor things.
     The cells in `lone` are pictures on their own, fitted like the floor things; those
-    in `extra`, among the floor things, are blocks (faces.py EXTRA); those in `framed`
-    were painted with their margin, as the game has it: a round tower is not as solid
-    at its sides as `block` looks for."""
+    in `extra`, among the floor things, are blocks (faces.py EXTRA)."""
     path = ART / theme / f"gemini-{theme}.webp"
 
     def cell(n: int) -> Image.Image:
-        if n in framed:
-            img = Image.open(source(path))
-            side = img.width // 3
-            return resize(img.crop((n % 3 * side, n // 3 * side, (n % 3 + 1) * side, (n // 3 + 1) * side)), (160, 160))
         c = cut(path, n, 3, 3, spill)
         return fit(c, 160) if n in lone or (n >= 5 and n not in extra) else block(c, 160, body)
 
@@ -292,8 +286,8 @@ if __name__ == "__main__":
     sheets = {"planes": planes, "boss": boss, "bombs": bombs, "backdrops": backdrops,
               # the lake's blocks stand low in their cells, and frames and handles stick out of them
               "jungle": partial(tiles, "jungle"), "lake": partial(tiles, "lake", 0.7, 0.1, (0, 1, 2), (7,)), "desert": partial(tiles, "desert", 0.7, 0.1),
-              # klein-meadow.webp only: no Gemini picture of the meadow
-              "meadow": partial(tiles, "meadow", 0.7, 0.1, framed=(0,)), "frost": partial(tiles, "frost", 0.7, 0.1),
+              # the meadow's and the farm's sheets are packed by klein_meadow.py and farm_paint.py
+              "frost": partial(tiles, "frost", 0.7, 0.1),
               "workshop": partial(tiles, "workshop", 0.7, 0.1), "lava": partial(tiles, "lava", 0.7, 0.1),
               # toy_paint.py's only: never drawn by Gemini or klein
               "christmas": partial(toy, "christmas", "christmas")}

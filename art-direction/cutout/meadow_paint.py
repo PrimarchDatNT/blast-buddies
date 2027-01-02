@@ -9,8 +9,11 @@ slatted wooden crate heaped with fruit of every colour. No stone anywhere: on th
 floor blue flowers took the place of the pebbles; the daisies, grass and mushroom are
 the klein sheet's.
 
+The game no longer shows these blocks: since 2027-01-02 the meadow's sheet is that of
+klein_meadow.py. The farm still takes its flowers and grass from this one, and its
+planks and colours from this file (farm_paint.py).
+
     cvpy art-direction/cutout/meadow_paint.py         # art-direction/meadow/faces-meadow.webp
-    cvpy art-direction/cutout/gemini_atlas.py meadow  # web/assets/meadow.webp
 """
 import math
 

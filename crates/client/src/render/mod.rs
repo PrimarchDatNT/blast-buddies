@@ -89,6 +89,8 @@ const FEET: f64 = 2.0;
 /// Outline width of the scenery.
 const LW: f64 = 2.6;
 const SHADOW: &str = "rgba(42,37,33,0.2)";
+/// The shadows of the meadow's blocks: green, as grey ones made its grass look dull.
+const GRASS_SHADOW: &str = "rgba(28,92,30,0.3)";
 /// The toy blocks' shadows.
 const TOY_SHADOW: &str = "rgba(30,24,60,0.26)";
 /// How far below the cell's centre a bomb rests, so it sits in its cell.

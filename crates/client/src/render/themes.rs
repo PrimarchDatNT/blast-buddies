@@ -26,10 +26,10 @@ pub(super) struct Theme {
 /// set only.
 pub(super) const THEMES: [Theme; 8] = [
     Theme {
-        floor: ["#c0ea8c", "#b1e077"],
+        floor: ["#a8e25f", "#9ad950"],
         strokes: ["#ecdf8a", "#4f8a62"],
-        seam: "#98ce64",
-        side: "#ae7e42",
+        seam: "#8fce46",
+        side: "#9c6430",
         wall: ["#8ed74b", "#5fa637", "#418624"],
         crate_: ["#febf49", "#e49524", "#b06f24"],
         trim: "#8e571c",
